@@ -43,7 +43,8 @@ export class WorldPass {
     }); return t;
   }
   private buffer(data: ArrayBufferView, usage: number): GPUBuffer { const b = this.device.createBuffer({ size: (data.byteLength + 3) & ~3, usage: usage | GPUBufferUsage.COPY_DST, mappedAtCreation: true }); new Uint8Array(b.getMappedRange()).set(new Uint8Array(data.buffer, data.byteOffset, data.byteLength)); b.unmap(); return b; }
-  private shape(g: THREE.BufferGeometry): Shape {
+  /** Whether blades stand on the lawns, which then draw what is under them (grass.wgsl.ts). */ grassy = false;
+  shape(g: THREE.BufferGeometry): Shape {
     let s = this.shapes.get(g); if (s) return s; const names = ["position", "normal", "tint", "leafUv"].filter((n) => g.hasAttribute(n)), made = new Map<ArrayBufferLike, GPUBuffer>();
     s = { buffers: [], layouts: [], key: "", index: null, wide: false, count: 0 };
     for (const n of names) {
@@ -95,7 +96,7 @@ export class WorldPass {
       if (capacity === this.capacity) break; this.draws.length = 0; this.used = 0;
     }
     this.draws.sort((a, b) => Number(a.late) - Number(b.late) || a.order - b.order);
-    for (const m of seen) { const i = this.slot(m) * MATERIAL_FLOATS, f = surfaceOf(m), e = m.emissive, k = m.emissiveIntensity; this.table.set([m.color.r, m.color.g, m.color.b, m.roughness, e.r * k, e.g * k, e.b * k, f.kind, f.detail ? this.layerOf.get(f.detail)! : 0, f.scale, f.more, 0], i); }
+    for (const m of seen) { const i = this.slot(m) * MATERIAL_FLOATS, f = surfaceOf(m), e = m.emissive, k = m.emissiveIntensity; this.table.set([m.color.r, m.color.g, m.color.b, m.roughness, e.r * k, e.g * k, e.b * k, f.kind, f.detail ? this.layerOf.get(f.detail)! : 0, f.scale, f.more, this.grassy ? 1 : 0], i); }
     const q = this.device.queue; q.writeBuffer(this.materials, 0, this.table, 0, this.slots.size * MATERIAL_FLOATS);
     if (this.scheduleVersion !== this.scheduleTexture.version) { this.scheduleVersion = this.scheduleTexture.version; const s = this.scheduleTexture.image; q.writeTexture({ texture: this.schedule }, s.data as unknown as Uint8Array<ArrayBuffer>, { bytesPerRow: s.width * 4 }, [s.width, s.height]); }
   }

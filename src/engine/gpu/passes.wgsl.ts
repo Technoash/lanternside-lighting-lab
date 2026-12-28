@@ -39,10 +39,11 @@ fn bounced(p: Pixel, i: i32) -> vec4f {
   return vec4f(B, clamp(h.t / reach, 0.0, 1.0));
 }
 fn glossy(p: Pixel) -> bool { return F.flags.z > 0.5 && p.coat.rough < 0.4 && p.coat.glow == 0.0; }
-fn mirrored(p: Pixel) -> vec3f {
+/** Its light, and one more than how far away what it shows is. */
+fn mirrored(p: Pixel) -> vec4f {
   var r = coneDir(reflect(p.view, p.N), p.u, p.coat.rough * p.coat.rough * 1.5); if (dot(r, p.N) < 0.01) { r = normalize(r + p.N * 0.05); }
-  let m = trace(p.O, r, 260.0); if (!m.found) { return min(skyRadiance(r), vec3f(6.0)); }
-  return mix(min(m.albedo * lightHit(p.O + r * m.t + m.normal * 0.02, m.normal) + emissionOf(m), vec3f(6.0)), F.horizon.rgb, 1.0 - exp(-m.t * 0.0012));
+  let m = trace(p.O, r, 260.0); if (!m.found) { return vec4f(min(skyRadiance(r), vec3f(6.0)), 261.0); }
+  return vec4f(mix(min(m.albedo * lightHit(p.O + r * m.t + m.normal * 0.02, m.normal) + emissionOf(m), vec3f(6.0)), F.horizon.rgb, 1.0 - exp(-m.t * 0.0012)), 1.0 + m.t);
 }`;
 const HEAD = `@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {\n  if (any(id.xy >= vec2u(F.size.xy))) { return; } let at = vec2i(id.xy); let vUv = (vec2f(id.xy) + 0.5) / F.size.xy;`;
 const traced = SURFACE_WGSL + RAYS_WGSL() + PIXEL;
@@ -50,7 +51,7 @@ const traced = SURFACE_WGSL + RAYS_WGSL() + PIXEL;
 export const RAYS_ONE = traced + /* wgsl */ `
 ${HEAD}
   let p = pixelAt(at); var D = vec3f(0.0); var B = vec4f(0.0); var R = vec4f(0.0);
-  if (!p.sky) { seed(id.xy, u32(F.eye.w)); let n = i32(F.topOffset.w); for (var i = 0; i < n; i++) { D += direct(p, i); B += bounced(p, i); } D /= f32(n); B /= f32(n); if (glossy(p)) { R = vec4f(mirrored(p), 1.0); } }
+  if (!p.sky) { seed(id.xy, u32(F.eye.w)); let n = i32(F.topOffset.w); for (var i = 0; i < n; i++) { D += direct(p, i); B += bounced(p, i); } D /= f32(n); B /= f32(n); if (glossy(p)) { R = mirrored(p); } }
   textureStore(oDirect, at, vec4f(D, 1.0)); textureStore(oBounce, at, B); textureStore(oMirror, at, R);
 }`;
 /** The same rays as three jobs, so each kind runs beside its own kind, and reflections only where something is glossy. */
@@ -74,7 +75,7 @@ export const MIRROR_ARGS = /* wgsl */ `@compute @workgroup_size(1) fn main() { l
 export const RAYS_MIRROR = traced + /* wgsl */ `
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= todoCount.count) { return; } let q = list[id.x]; let at = vec2i(i32(q & 0xffffu), i32(q >> 16u));
-  seed(vec2u(at) + vec2u(0u, 4099u), u32(F.eye.w)); textureStore(oMirror, at, vec4f(mirrored(pixelAt(at)), 1.0));
+  seed(vec2u(at) + vec2u(0u, 4099u), u32(F.eye.w)); textureStore(oMirror, at, mirrored(pixelAt(at)));
 }`;
 
 /**
@@ -97,7 +98,7 @@ fn turn(at: vec2i) -> u32 { let a = array<u32, 4>(0u, 3u, 2u, 1u); return a[(at.
       }
       let t = (turn(at) + u32(F.eye.w)) & 3u; let quarter = t == 0u; let half = (t & 1u) == 0u; var gloss = F.flags.z > 0.5 && coat.rough < 0.4 && coat.glow == 0.0;
       // A settled reflection is asked for by turns: every other frame, or every fourth where so little of it shows (looking down at a wet road).
-      if (gloss) { let k = 1.0 - abs(dot(normalize(worldAt(uv0, depth) - F.eye.xyz), octDecode(textureLoad(gMotion, at, 0).xy))); let faint = k * k * k * k * k < 0.06; if (n >= 10.0) { gloss = select(half, quarter, faint); } else if (faint && n >= 4.0) { gloss = half; } }
+      if (gloss && length(m * size) < 0.6) { let k = 1.0 - abs(dot(normalize(worldAt(uv0, depth) - F.eye.xyz), octDecode(textureLoad(gMotion, at, 0).xy))); let faint = k * k * k * k * k < 0.06; if (n >= 10.0) { gloss = select(half, quarter, faint); } else if (faint && n >= 4.0) { gloss = half; } }
       want = vec3<bool>(n < 14.0 || stir > 0.04 || quarter, nb < 6.0 || (nb < 12.0 && half) || quarter, gloss);
     }
     textureStore(oDirect, at, vec4f(0.0)); textureStore(oBounce, at, vec4f(0.0)); textureStore(oMirror, at, vec4f(0.0));
@@ -114,7 +115,7 @@ const listed = (k: number, body: string): string => traced + /* wgsl */ `
 }`;
 export const LIST_DIRECT = listed(0, "seed(vec2u(at), u32(F.eye.w)); var D = vec3f(0.0); for (var i = 0; i < n; i++) { D += direct(p, i); } textureStore(oDirect, at, vec4f(D / f32(n), 1.0));");
 export const LIST_BOUNCE = listed(1, "seed(vec2u(at) + vec2u(4099u, 0u), u32(F.eye.w)); var B = vec4f(0.0); for (var i = 0; i < n; i++) { B += bounced(p, i); } textureStore(oBounce, at, vec4f(B.rgb / f32(n), 1.0));");
-export const LIST_MIRROR = listed(2, "seed(vec2u(at) + vec2u(0u, 4099u), u32(F.eye.w)); textureStore(oMirror, at, vec4f(mirrored(p), 1.0));");
+export const LIST_MIRROR = listed(2, "seed(vec2u(at) + vec2u(0u, 4099u), u32(F.eye.w)); textureStore(oMirror, at, mirrored(p));");
 
 const PATTERN = /* wgsl */ `
 fn probeRay(i: i32, row: u32) -> vec3f {
@@ -175,12 +176,17 @@ ${shared ? block(2, [{ name: "nearD", type: "vec4f", read: "textureLoad(tDirect,
   } }
   var n = 1.0; var nb = select(0.0, 1.0, got);
   // What the neighbourhood's direct light is this frame, and how much it varies there.
-  var a = vec3f(0.0); var a2 = vec3f(0.0); var k = vec3f(0.0); var k2 = vec3f(0.0); var count = 0.0; var kn = 0.0;
-  for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) { ${shared ? "let e = cell(vec2i(x, y)); let s = nearD[e];" : "let c = inFrame(at + vec2i(x, y)); let s = textureLoad(tDirect, c, 0);"} a += s.rgb * s.a; a2 += s.rgb * s.rgb * s.a; count += s.a; if (abs(x) < 2 && abs(y) < 2) { let t = ${shared ? "nearR[e]" : "textureLoad(tMirror, c, 0)"}; k += t.rgb * t.a; k2 += t.rgb * t.rgb * t.a; kn += t.a; } } }
+  var a = vec3f(0.0); var a2 = vec3f(0.0); var k = vec3f(0.0); var k2 = vec3f(0.0); var count = 0.0; var kn = 0.0; var away = 0.0;
+  for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) { ${shared ? "let e = cell(vec2i(x, y)); let s = nearD[e];" : "let c = inFrame(at + vec2i(x, y)); let s = textureLoad(tDirect, c, 0);"} a += s.rgb * s.a; a2 += s.rgb * s.rgb * s.a; count += s.a; if (abs(x) < 2 && abs(y) < 2) { let t = ${shared ? "nearR[e]" : "textureLoad(tMirror, c, 0)"}; let g = min(t.a, 1.0); k += t.rgb * g; k2 += t.rgb * t.rgb * g; kn += g; away += max(t.a - 1.0, 0.0) * g; } } }
   a /= max(count, 1.0); let sd = sqrt(max(a2 / max(count, 1.0) - a * a, vec3f(0.0))); if (!fired) { d = a; } k /= max(kn, 1.0); if (!shone) { r = k; }
   textureStore(oStir, at, vec4f(dot(sd, vec3f(0.33)) / (dot(a, vec3f(0.33)) + 0.01), 0.0, 0.0, 0.0));
   if (total > 0.02) {
-    hd /= total; hb /= total; hr /= total; n = min(hd.a + select(0.0, 1.0, fired), 64.0); nb = min(hr.a + nb, 64.0);
+    hd /= total; hb /= total; hr /= total; let seen = hr.a;
+    // What a smooth surface shows does not move with the surface but as if it stood behind it, as far again: look there for last frame's.
+    let coat = decodeSurface(textureLoad(gColour, at, 0).a); if (coat.rough < 0.3 && kn > 0.5) {
+      let c5 = F.prevVP * vec4f(P + normalize(P - F.eye.xyz) * (away / kn) * (1.0 - smoothstep(0.12, 0.3, coat.rough)), 1.0); let vr = c5.xy / c5.w * 0.5 + 0.5; let pr = vr * size - 0.5; let fr = fract(pr); let qr = vec2i(floor(pr)); var hs = vec3f(0.0); var ts = 0.0;
+      if (c5.w > 0.0 && all(vr > vec2f(0.0)) && all(vr < vec2f(1.0))) { for (var i = 0; i < 4; i++) { let o = vec2i(i & 1, i >> 1u); let c = inFrame(qr + o); let wt = select(1.0 - fr.x, fr.x, o.x == 1) * select(1.0 - fr.y, fr.y, o.y == 1) * step(abs(textureLoad(pBounce, c, 0).a - was), 0.35 * was); hs += textureLoad(pMirror, c, 0).rgb * wt; ts += wt; } }
+      if (ts > 0.05) { hr = vec4f(hs / ts, seen); } } n = min(hd.a + select(0.0, 1.0, fired), 64.0); nb = min(hr.a + nb, 64.0);
     // Direct light may really have changed (a shadow went by): keep memory within what the neighbourhood shows.
     let kept = select(hd.rgb, clamp(hd.rgb, a - sd * 1.1 - 0.004, a + sd * 1.1 + 0.004), count > 0.5);
     let kd = sqrt(max(k2 / max(kn, 1.0) - k * k, vec3f(0.0))); let mirror = select(hr.rgb, clamp(hr.rgb, k - kd * 1.5 - 0.01, k + kd * 1.5 + 0.01), kn > 1.5);
@@ -211,7 +217,7 @@ ${near ? block(stride, [{ name: "nearD", type: "vec3f", read: "textureLoad(tDire
     let s = ${near ? "nearD[e0]" : "textureLoad(tDirect, c, 0).rgb"}; let ls = dot(s, ${L3}); let e = w * exp(-abs(ls - ld) / (sd * (max(ld, ls * min(1.0, 4.0 / n)) + 0.02)))${stride > 2 ? " * clamp(6.0 / n, 0.15, 1.0)" : ""}; sumD += s * e; wd += e;
     // Judged against the brighter of the two, or one unlucky black pixel would refuse all its neighbours and stay black.
     let lsb = dot(sb.rgb, ${L3}); var k = w; if (tight) { k = w${stride > 1 ? " * clamp(10.0 / nB, 0.06, 1.0)" : ""} * exp(-abs(lsb - lb) / ((0.12 + 3.0 / nB) * max(lb, lsb) + 0.004)); } sumB += sb.rgb * k; wb += k;
-    ${stride < 3 ? "if (coat.rough < 0.4) { let g = w * clamp(coat.rough * 6.0 + 1.5 / n, 0.0, 1.0); sumR += textureLoad(tMirror, c, 0).rgb * g; wr += g; }" : ""}
+    ${stride < 3 ? "if (coat.rough < 0.4) { let g = w * clamp(coat.rough * coat.rough * 16.0 + 1.2 / n, 0.0, 1.0); sumR += textureLoad(tMirror, c, 0).rgb * g; wr += g; }" : ""}
   } }
   textureStore(oDirect, at, vec4f(sumD / wd, n)); textureStore(oBounce, at, vec4f(sumB / wb, b.a)); textureStore(oMirror, at, vec4f(sumR / wr, r.a));
 }`; };

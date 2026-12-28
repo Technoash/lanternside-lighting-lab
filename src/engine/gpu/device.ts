@@ -5,13 +5,16 @@ import { checkRays } from "./check.js";
 import { FRAME_WGSL } from "./light.wgsl.js";
 
 export interface Gpu { device: GPUDevice; format: GPUTextureFormat; name: string; timed: boolean; /** What the start-up check of the rays found, in words. */ rays: string; raysRight: boolean }
+/** What has gone wrong on the card so far, each thing once, for the report under Speed. */
+export const wrong: string[] = [];
+export const went = (m: string): void => { const s = m.replace(/\s+/g, " ").slice(0, 260); if (wrong.length < 8 && !wrong.includes(s)) wrong.push(s); };
 /** The device, or why there is none. */
 export async function openGpu(): Promise<Gpu | string> {
   if (!navigator.gpu) return "This browser doesn't offer WebGPU.";
   try {
     const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" }); if (!adapter) return "This browser has WebGPU, but no graphics card it will use.";
     const timed = adapter.features.has("timestamp-query"), device = await adapter.requestDevice({ requiredFeatures: timed ? ["timestamp-query"] : [], requiredLimits: { maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize, maxBufferSize: adapter.limits.maxBufferSize } });
-    device.addEventListener("uncapturederror", (e) => console.error(`[webgpu] ${(e as GPUUncapturedErrorEvent).error.message.slice(0, 900)}`));
+    device.addEventListener("uncapturederror", (e) => { const m = (e as GPUUncapturedErrorEvent).error.message; went(m); console.error(`[webgpu] ${m.slice(0, 900)}`); });
     const i = adapter.info, name = [i.vendor, i.architecture, i.description].filter(Boolean).join(" ") || "unnamed", rays = await checkRays(device, /[#&]careful\b/.test(location.hash) || /qualcomm|adreno/i.test(name)); return { device, format: navigator.gpu.getPreferredCanvasFormat(), name, timed, ...rays };
   } catch (e) { return `WebGPU would not start: ${(e as Error).message}`; }
 }
@@ -63,7 +66,7 @@ export class Kernel {
   readonly binds: Binds; private pipeline!: GPUComputePipeline; readonly ready: Promise<void>;
   constructor(device: GPUDevice, readonly name: string, list: string[], code: string, types = "") {
     this.binds = new Binds(device, list, GPUShaderStage.COMPUTE, types); const source = this.binds.wgsl + (stacks.shared ? sharedStack(code) : code);
-    this.ready = compiled(device, name, source).then((module) => device.createComputePipelineAsync({ label: name, layout: this.binds.layout, compute: { module } })).then((p) => { this.pipeline = p; });
+    this.ready = compiled(device, name, source).then((module) => device.createComputePipelineAsync({ label: name, layout: this.binds.layout, compute: { module } })).then((p) => { this.pipeline = p; }).catch((e: Error) => { const m = `shader "${name}": ${e.message}`; went(m); throw new Error(m); });
   }
   run(pass: GPUComputePassEncoder, set: Record<string, Resource>, x: number | GPUBuffer, y = 1): void { pass.setPipeline(this.pipeline); pass.setBindGroup(0, this.binds.with(set)); if (typeof x === "number") pass.dispatchWorkgroups(x, y); else pass.dispatchWorkgroupsIndirect(x, y === 1 ? 0 : y); }
 }

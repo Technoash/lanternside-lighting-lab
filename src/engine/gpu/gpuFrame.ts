@@ -8,6 +8,8 @@ import { ProbeCache } from "../lighting/probes.js";
 import type { RayScene } from "../rays/rayScene.js";
 import type { RawTexture } from "../rays/raw.js";
 import { Extras } from "./extras.js";
+import { Grass } from "./grass.js";
+import { checkTown } from "./check.js";
 import { Binds, Clock, Kernel, Sheet, type Gpu } from "./device.js";
 import * as FSR from "./fsr3.wgsl.js";
 import { People } from "./people.js";
@@ -20,7 +22,7 @@ export interface GpuInput {
   sky: Record<string, THREE.IUniform>; sunRadius: number; exposure: number; sharpen: number; view: number; mirrors: boolean; bounce: number; samples: number; tight: boolean; steps: number; mipBias: number; split: boolean; bounceRate: 1 | 2 | 4; /** Rays only where the light is not yet settled. */ smart: boolean; /** Neighbours read once a group instead of once a pixel. */ shared: boolean;
   /** Wet ground 0 to 1; haze a metre; glow 0 to 1; the wind; the person and her hair's colour. */
   /** The finish and the eye (Frame.camera, Frame.meter). */ camera_: number[]; meter: number[]; /** Frame.face, but for the hair's colour. */ faces: Float32Array; /** Seconds since the last frame, in steps the simulations can take. */ dt: number; jump: boolean; heads: Float32Array; bones: Float32Array;
-  wet: number; haze: number; glow: number; wind: THREE.Vector3; person: boolean; hairColour: [number, number, number]; time: number;
+  wet: number; haze: number; glow: number; /** Blades, and what treads on them: x, y, z and how wide, eight at most. */ grass: boolean; push: Float32Array; wind: THREE.Vector3; person: boolean; hairColour: [number, number, number]; time: number;
   width: number; height: number; shownWidth: number; shownHeight: number;
 }
 const RAY = ["F", "nodes<array<vec4u>", "tris<array<vec2u>", "instances<array<vec4f>", "lightTable<array<vec4f>", "lightGrid<array<vec2u>", "probes<array<vec2u>", "tex:schedule"], BUFFERS = ["tex:gColour", "tex:gMotion", "depth:gDepth"], LIGHT = ["tex:tDirect", "tex:tBounce", "tex:tMirror"], OUTS = ["out:oDirect", "out:oBounce", "out:oMirror"];
@@ -35,12 +37,12 @@ export class GpuFrame {
   readonly world: WorldPass; readonly extras: Extras; private crop: [number, number, number, number] | null = null; private readonly linear: GPUSampler; private readonly eye: GPUBuffer; private readonly todo: GPUBuffer; private list!: GPUBuffer; private readonly probes: GPUBuffer; private readonly rows: GPUBuffer; private readonly rayLight: GPUBuffer; private readonly rowData = new Float32Array(2064 * 8);
   private readonly s: Record<"colour" | "motion" | "depth" | "lit" | "change" | "flick", Sheet>; private readonly rays: Sheet[]; private readonly low: Sheet; private past: Sheet[]; private now: Sheet[]; private work: Sheet[]; private spare: Sheet[];
   private surface: Sheet[]; private luma: Sheet[]; private masks: Sheet; private keep: Sheet[]; private flicker: Sheet[]; private picture: Sheet[]; private readonly wasJitter = new THREE.Vector2(); private last = -1; private snap = true;
-  readonly people: People;
+  readonly people: People; readonly grass: Grass;
   constructor(readonly gpu: Gpu, private readonly scene: RayScene, private readonly lights: LightField, private readonly cache: ProbeCache, leafMap: THREE.Texture) {
     const d = (this.device = gpu.device); this.context = this.canvas.getContext("webgpu")!; this.context.configure({ device: d, format: gpu.format, alphaMode: "opaque" }); this.canvas.style.pointerEvents = "none"; this.canvas.hidden = true; this.clock = new Clock(gpu); void d.lost.then((i) => { if (i.reason !== "destroyed") this.lost = i.message || "the graphics card dropped WebGPU"; });
     const store = (size: number, more = 0): GPUBuffer => d.createBuffer({ size, usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | more });
     this.frame = d.createBuffer({ size: FRAME_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }); this.eye = store(16); this.todo = store(48, GPUBufferUsage.INDIRECT); this.probes = store(ProbeCache.count * 40); this.rows = store(this.rowData.byteLength); this.rayLight = store(2064 * ProbeCache.rays * 16); this.linear = d.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear" });
-    this.extras = new Extras(gpu, this.frame); this.people = new People(gpu, this.frame); this.world = new WorldPass(gpu, this.frame, lights.uniforms.schedule!.value as THREE.DataTexture, leafMap);
+    this.extras = new Extras(gpu, this.frame); this.people = new People(gpu, this.frame); this.world = new WorldPass(gpu, this.frame, lights.uniforms.schedule!.value as THREE.DataTexture, leafMap); this.grass = new Grass(gpu, this.frame, this.world);
     const sheet = (): Sheet => new Sheet(d), three = (): Sheet[] => [sheet(), sheet(), sheet()], two = (): Sheet[] => [sheet(), sheet()], draw = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC;
     this.s = { colour: new Sheet(d, "rgba8unorm", draw), motion: new Sheet(d, "rgba16float", draw), depth: new Sheet(d, "depth32float", draw), lit: sheet(), change: new Sheet(d, "rgba16float", undefined, 3), flick: sheet() };
     this.rays = three(); this.low = sheet(); this.past = [...three(), sheet()]; this.now = [...three(), sheet()]; this.work = three(); this.spare = three(); this.surface = two(); this.luma = two(); this.masks = sheet(); this.keep = two(); this.flicker = two(); this.picture = two();
@@ -51,7 +53,7 @@ export class GpuFrame {
       aim: make("aim", ["F", ...BUFFERS, "tex:pDirect", "tex:pBounce", "tex:pMirror", "tex:pStir", ...OUTS, "todo=array<atomic<u32>, 12>", "list=array<u32>"], P.AIM), aimArgs: make("aim args", ["todo=array<atomic<u32>, 12>"], P.AIM_ARGS),
       listDirect: make("listed direct", [...RAY, ...BUFFERS, "out:oDirect", ...LISTED], P.LIST_DIRECT), listBounce: make("listed bounce", [...RAY, ...BUFFERS, "out:oBounce", ...LISTED], P.LIST_BOUNCE), listMirror: make("listed mirror", [...RAY, ...BUFFERS, "out:oMirror", ...LISTED], P.LIST_MIRROR),
       ...Object.fromEntries([false, true].flatMap((on) => { const s = on ? " shared" : ""; return [
-        [`join${s}`, make(`join${s}`, ["F", ...LIGHT, "tex:pDirect", "tex:pBounce", "tex:pMirror", "tex:gMotion", "depth:gDepth", ...OUTS, "out:oStir"], P.joinWgsl(on))],
+        [`join${s}`, make(`join${s}`, ["F", ...LIGHT, "tex:pDirect", "tex:pBounce", "tex:pMirror", "tex:gMotion", "tex:gColour", "depth:gDepth", ...OUTS, "out:oStir"], P.joinWgsl(on))],
         [`prepare${s}`, make(`prepare${s}`, ["F", "tex:lit", "tex:gMotion", "depth:gDepth", "out:oSurface", "out:oLuma"], FSR.prepareWgsl(on))],
         [`react${s}`, make(`react${s}`, ["F", "tex:surface", "tex:surfaceWas", "tex:change", "tex:lumaNow", "tex:keepWas", "depth:gDepth", "samp:linear", "out:oMasks", "out:oKeep"], FSR.reactWgsl(on))],
         [`accumulate${s}`, make(`accumulate${s}`, ["F", "tex:lit", "tex:history", "tex:surface", "tex:masks", "tex:keep", "tex:flicker", "samp:linear", "out:oPicture"], FSR.accumulateWgsl(on))],
@@ -64,7 +66,9 @@ export class GpuFrame {
     const o = new Binds(d, ["F", "tex:picture", "eye4<vec4f", "tex:glow", "tex:wide", "tex:hair", "samp:linear"], GPUShaderStage.FRAGMENT), module = d.createShaderModule({ label: "output", code: o.wgsl + P.OUTPUT });
     this.outputKernel = { bind: o, ready: d.createRenderPipelineAsync({ label: "output", layout: o.layout, vertex: { module }, fragment: { module, targets: [{ format: gpu.format }] }, primitive: { topology: "triangle-list" } }).then((p) => { this.output = p; }) };
   }
-  async ready(): Promise<void> { await Promise.all([...Object.values(this.k).map((k) => k.ready), ...this.smooth.flat().map((k) => k.ready), this.outputKernel.ready, this.extras.ready, this.people.ready]); }
+  async ready(): Promise<void> { const all = await Promise.allSettled([...Object.values(this.k).map((k) => k.ready), ...this.smooth.flat().map((k) => k.ready), this.outputKernel.ready, this.extras.ready, this.people.ready]), bad = all.find((r) => r.status === "rejected"); if (bad) throw (bad as PromiseRejectedResult).reason; }
+  /** Rays at the town as it stands, on this card (gpu/check.ts). */
+  checkTown(eye: THREE.Vector3, cast: (o: THREE.Vector3, d: THREE.Vector3, far: number) => number | null): Promise<string> { return checkTown(this.device, this.scene, eye, cast); }
   /** The town's light has to be gathered again: this copy of the probes has not been kept while the other frame ran. */
   wake(): void { this.restart = this.snap = true; this.cache.forget(); }
   reset(): void { this.restart = this.snap = true; }
@@ -102,8 +106,8 @@ export class GpuFrame {
     const part = (name: string, f: (p: GPUComputePassEncoder) => void): void => { const p = e.beginComputePass({ label: name, ...this.clock.part(name) }); f(p); p.end(); };
 
     if (i.person) { this.people.step(part, e, i.bones, i.jump); this.world.people = this.people.buffers; const b = this.people.buffers; x.body = b && { now: b.now, index: b.index, count: this.people.indices }; }
-    this.world.gather(i.scene, i.camera); this.world.gatherGlass(i.glass);
-    const g = e.beginRenderPass({ label: "world", colorAttachments: [{ view: v(s.colour), loadOp: "clear", storeOp: "store" }, { view: v(s.motion), loadOp: "clear", storeOp: "store" }], depthStencilAttachment: { view: v(s.depth), depthLoadOp: "clear", depthClearValue: 1, depthStoreOp: "store" }, ...this.clock.part("world") }); this.world.render(g); g.end();
+    this.world.grassy = i.grass; if (i.grass) this.grass.gather(e, i.scene, i.camera, this.scene.revision, i.push); this.world.gather(i.scene, i.camera); this.world.gatherGlass(i.glass);
+    const g = e.beginRenderPass({ label: "world", colorAttachments: [{ view: v(s.colour), loadOp: "clear", storeOp: "store" }, { view: v(s.motion), loadOp: "clear", storeOp: "store" }], depthStencilAttachment: { view: v(s.depth), depthLoadOp: "clear", depthClearValue: 1, depthStoreOp: "store" }, ...this.clock.part("world") }); this.world.render(g); if (i.grass) this.grass.render(g); g.end();
     if (traced) {
       const { rowData, rowBlend } = this.cache, r = this.rowData, n = (traced + 15) & ~15; for (let j = 0; j < n; j++) { const a = j * 8, b = j * 4; if (j < traced) { r[a] = rowData[b]!; r[a + 1] = rowData[b + 1]!; r[a + 2] = rowData[b + 2]!; r[a + 3] = rowData[b + 3]!; r[a + 4] = rowBlend[j]!; } else r[a + 3] = -1; } q.writeBuffer(this.rows, 0, r, 0, n * 8);
       part("probes", (p) => { k.probeTrace!.run(p, { ...ray, rows: this.rows, rayLight: this.rayLight }, 1, Math.ceil(traced / 4)); k.probeGather!.run(p, { F, rows: this.rows, rayLight: this.rayLight, probes: this.probes }, Math.ceil(traced / 16)); });
@@ -123,7 +127,7 @@ export class GpuFrame {
     if (this.crop) { x.hairStep(part, ray); x.restyled = false; } else x.restyled = true; if (i.haze > 0 && !i.view) x.hazeStep(part, ray, v(s.depth));
     let lit = this.now;
     part("denoise", (p) => {
-      k[`join${s2}`]!.run(p, { F, tDirect: v(this.rays[0]!), tBounce: v(low), tMirror: v(this.rays[2]!), pDirect: v(this.past[0]!), pBounce: v(this.past[1]!), pMirror: v(this.past[2]!), gMotion: v(s.motion), gDepth: v(s.depth), ...outs(this.now), oStir: v(this.now[3]!) }, X, Y);
+      k[`join${s2}`]!.run(p, { F, tDirect: v(this.rays[0]!), tBounce: v(low), tMirror: v(this.rays[2]!), pDirect: v(this.past[0]!), pBounce: v(this.past[1]!), pMirror: v(this.past[2]!), gMotion: v(s.motion), gColour: v(s.colour), gDepth: v(s.depth), ...outs(this.now), oStir: v(this.now[3]!) }, X, Y);
       for (let j = 0; j < i.steps; j++) { const to = j % 2 ? this.spare : this.work; this.smooth[i.shared ? 1 : 0]![j]!.run(p, { F, ...light(lit), gMotion: v(s.motion), gColour: v(s.colour), ...outs(to) }, X, Y); lit = to; }
     });
     // Her skin, then colour; then glass; then the air in front of it all.
