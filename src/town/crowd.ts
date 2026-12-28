@@ -10,11 +10,12 @@ import { specOf } from "./materials.js";
 import type { Library } from "./motion.js";
 import { Moves } from "./motion.js";
 import { load, Person, solid, type BodyHead, type HairHead } from "./person.js";
-import type { Town } from "./town.js";
+import { Solids } from "./solids.js";
+import type { Block, Body, Town } from "./town.js";
 import { Walker, type Ground } from "./walker.js";
 const FRAMES = 28, SHADES = 7, KINDS = ["skin", "top", "legs", "shoes", "hair"] as const;
 type Kind = (typeof KINDS)[number];
-interface Reel { frames: Record<Kind, THREE.BufferGeometry>[]; rays: Placed[]; seconds: number; speed: number }
+interface Reel { frames: Record<Kind, THREE.BufferGeometry>[]; rays: Placed[]; seconds: number; speed: number; /** When in it the feet pass each other: a walk can stop or start there. */ close: number[] }
 interface Cast { sex: "f" | "m"; walk: Reel; stand: Reel }
 const V = new THREE.Vector3(), M = new THREE.Matrix4(), nap = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 const LEVEL: Ground = { under: () => 0, ahead: () => null };
@@ -50,33 +51,74 @@ async function film(v: Viewer, town: Town, lib: Library, sex: "f" | "m", fit: st
       put("hair", hp.length / 3, (j) => [[4, 1, 0, 0, 0, 0, 0, 0], hp[j * 3]!, hp[j * 3 + 1]!, hp[j * 3 + 2]!, hn[j * 3]!, hn[j * 3 + 1]!, hn[j * 3 + 2]!], hairT, hairI); frames.push(frame);
       if (n % (FRAMES / SHADES) === 0 && (speed || n === 0)) { const c: [number, number, number][] = [[0.45, 0.27, 0.19], [0.25, 0.25, 0.27], [0.10, 0.12, 0.17], [0.2, 0.2, 0.2], [0.07, 0.045, 0.03]]; solids.push(solid(new Float32Array(all), new Uint32Array(allI), (t3) => c[whose[t3 / 3]!]!, 0)); } if (n % 3 === 2) await nap();
     }
-    return { frames, rays: v.rays.placeAll(solids) ?? [], seconds: speed ? long / 30 : 9, speed: speed ? where[b0]!.distanceTo(where[a0]!) / (long / 30) : 0 };
+    const apartFeet = (n: number): number => { const s = shots[Math.min(shots.length - 1, Math.round(a0 + (n / FRAMES) * long))]!; return Math.hypot(s[15]!.elements[12]! - s[18]!.elements[12]!, s[15]!.elements[14]! - s[18]!.elements[14]!); }, close = [0, FRAMES / 2].map((n0) => { let at = n0; for (let n = n0; n < n0 + FRAMES / 2; n++) if (apartFeet(n) < apartFeet(at)) at = n; return at / FRAMES; });
+    return { close, frames, rays: v.rays.placeAll(solids) ?? [], seconds: speed ? long / 30 : 9, speed: speed ? where[b0]!.distanceTo(where[a0]!) / (long / 30) : 0 };
   };
   return { sex, walk: await reel(sex === "f" ? 1.25 : 1.35), stand: await reel(0) };
 }
-/** Where people walk: a line of places along each side of each street, felt out on the pavement when the street has come. */
-interface Step { x: number; z: number; h: number; y: number; seen: boolean }
+/** Where people can walk: along each side of each street, how far out from the middle of the road the pavement is clear,
+ *  two metres at a time, felt out when the street has come. Walls, windows and furniture have been taken off already, with
+ *  room for a pair of shoulders, so whoever keeps inside it is in nothing. */
+interface Spot { x: number; z: number; /** Out from the road. */ ox: number; oz: number; tries: number; done: boolean; kerb: number; /** Heights, every ROW out from `from`. */ from: number; y: Float32Array | null; wall: number }
+interface Span { lo: number; hi: number }
+interface Street { spots: Spot[]; /** Between one spot and the next; undefined is not looked at yet, null is no way through. */ spans: (Span | null | undefined)[]; /** Which way along it has the wall on the left. */ left: 1 | -1 }
+const ROW = 0.2, BODY = 0.3, GAP = 2;
 class Ways {
-  readonly lines: Step[][] = []; private i = 0; private j = 0;
-  constructor(roads: number[][][], private readonly props: Map<string, [number, number][]>) {
-    for (const l of roads) { const pts: [number, number, number][] = []; let left = 0; for (let i = 1; i < l.length; i++) { const a = l[i - 1]!, b = l[i]!, d = Math.hypot(b[0]! - a[0]!, b[1]! - a[1]!); if (d < 0.01) continue; for (; left < d; left += 2.5) pts.push([a[0]! + ((b[0]! - a[0]!) * left) / d, a[1]! + ((b[1]! - a[1]!) * left) / d, Math.atan2(-(b[0]! - a[0]!), -(b[1]! - a[1]!))]); left -= d; } if (pts.length > 6) for (const s of [0, Math.PI]) this.lines.push(pts.map(([x, z, h]) => ({ x, z, h: h + s, y: NaN, seen: false }))); }
+  readonly lines: Street[] = []; private i = 0; private j = 0;
+  constructor(roads: number[][][]) {
+    for (const l of roads) { const pts: [number, number, number][] = []; let left = 0; for (let i = 1; i < l.length; i++) { const a = l[i - 1]!, b = l[i]!, d = Math.hypot(b[0]! - a[0]!, b[1]! - a[1]!); if (d < 0.01) continue; for (; left < d; left += GAP) pts.push([a[0]! + ((b[0]! - a[0]!) * left) / d, a[1]! + ((b[1]! - a[1]!) * left) / d, Math.atan2(-(b[0]! - a[0]!), -(b[1]! - a[1]!))]); left -= d; }
+      if (pts.length > 7) for (const s of [1, -1] as const) this.lines.push({ left: s, spans: [], spots: pts.map(([x, z], i) => { /* Square to the bend, not to either side of it. */ const p = pts[Math.max(0, i - 1)]!, n = pts[Math.min(pts.length - 1, i + 1)]!, q = Math.hypot(n[0] - p[0], n[1] - p[1]) || 1; return { x, z, ox: (s * (n[1] - p[1])) / q, oz: (-s * (n[0] - p[0])) / q, tries: 0, done: false, kerb: 0, from: 0, y: null, wall: 0 }; }) }); }
   }
-  private near(x: number, z: number): number { let best = 9; for (const q of this.props.get(`${Math.floor(x / 4)},${Math.floor(z / 4)}`) ?? []) best = Math.min(best, Math.hypot(q[0] - x, q[1] - z)); return best; }
-  private feel(town: Town, s: Step): void {
-    const f = [-Math.sin(s.h), -Math.cos(s.h)] as const, ox = f[1], oz = -f[0], down = (b: number, from = 60): number | null => { const h = town.cast(V.set(s.x + ox * b, from, s.z + oz * b), DOWN, 90); return h ? from - h.distance : null; }; const mid = down(0.4); if (mid === null) return; s.seen = true; // The road falls to its gutter; past that, wherever the ground has come up by a kerb's height, stepped or sloped, is pavement.
-    let last = mid, low = mid, kerb = 0; for (let b = 1.6; b < 9.5; b += 0.15) { const y = down(b, mid + 1.6); if (y === null) return; if (Math.abs(y - last) > 0.3) { if (b < 3) return; continue; } low = Math.min(low, y); last = y; if (y - low > 0.055) { kerb = b; break; } } if (!kerb) return;
-    const wall = town.cast(V.set(s.x + ox * (kerb + 0.15), last + 1, s.z + oz * (kerb + 0.15)), SIDE.set(ox, 0, oz), 5)?.distance ?? 5; let best = -1, at = 0, y = 0; for (let b = kerb + 0.55; b < kerb + Math.min(3.2, wall - 0.35); b += 0.3) { const g = down(b, last + 1.7); if (g === null || Math.abs(g - last) > 0.22) continue; const c = Math.min(1.1, this.near(s.x + ox * b, s.z + oz * b)) - Math.abs(b - kerb - 1.35) * 0.12; if (c > best) { best = c; at = b; y = g; } } if (best < 0.45) return; s.x += ox * at; s.z += oz * at; s.y = y;
+  static height(s: Spot, b: number): number { const y = s.y!, k = Math.max(0, Math.min(y.length - 1.001, (b - s.from) / ROW)), i = Math.floor(k); return y[i]! + (y[i + 1]! - y[i]!) * (k - i); }
+  /** The kerb, the ground past it, and the first wall. */
+  private feel(town: Town, s: Spot, hint: number): void {
+    const down = (b: number, from: number): number | null => { const h = town.cast(V.set(s.x + s.ox * b, from, s.z + s.oz * b), DOWN, 90); return h ? from - h.distance : null; }, mid = down(0.4, 60); if (mid === null) { s.done = ++s.tries > 3; return; } s.done = true;
+    // The road falls to its gutter; past that, wherever the ground has come up by a kerb's height, stepped or sloped, is pavement. Next door's kerb says where to begin.
+    let kerb = 0, last = mid; const scan = (start: number, end: number): void => { let low = mid; for (let b = start; b < end; b += 0.15) { const y = down(b, mid + 1.6); if (y === null) return; if (Math.abs(y - last) > 0.3) { if (b < 3) return; continue; } low = Math.min(low, y); last = y; if (y - low > 0.055) { kerb = b; return; } } };
+    if (hint) scan(hint - 0.75, hint + 0.8); if (!kerb) { last = mid; scan(1.6, 9.5); } if (!kerb) return; s.kerb = kerb;
+    let wall = 4; for (const up of [0.45, 1.25]) wall = Math.min(wall, town.wall(V.set(s.x + s.ox * (kerb + 0.1), last + up, s.z + s.oz * (kerb + 0.1)), SIDE.set(s.ox, 0, s.oz), 4) ?? 4); s.wall = kerb + 0.1 + wall; s.from = Math.floor(kerb / ROW) * ROW; const n = Math.min(20, Math.ceil((s.wall - s.from) / ROW) + 1), y = new Float32Array(n + 1).fill(NaN); let was = last;
+    for (let k = 0; k <= n; k += 2) { const b = Math.max(kerb + 0.05, s.from + k * ROW), g = b > s.wall - 0.05 ? null : down(b, was + 1.7); if (g !== null && Math.abs(g - was) < 0.24) y[k] = was = g; } for (let k = 1; k < n; k += 2) y[k] = (y[k - 1]! + y[k + 1]!) / 2; for (let k = n; k >= 0 && Number.isNaN(y[k]!); k--) y[k] = was; s.y = y;
   }
-  step(eye: THREE.Vector3, town: Town): void { for (let k = 0, n = 0; k < 220 && n < 5; k++) { const l = this.lines[this.i]; if (!l) return; const s = l[this.j]; if (s && !s.seen && Math.hypot(s.x - eye.x, s.z - eye.z) < 120) { this.feel(town, s); n++; } if (++this.j >= l.length) { this.j = 0; this.i = (this.i + 1) % this.lines.length; } } }
+  /** Which part of the pavement is clear from one spot to the next. */
+  private between(town: Town, a: Spot, b: Spot, before: Span | null | undefined): Span | null {
+    if (!a.y || !b.y || Math.abs(a.kerb - b.kerb) > 1.2) return null; const lo = Math.max(a.kerb, b.kerb) + 0.35, hi = Math.min(a.wall - BODY - 0.04, b.wall - BODY - 0.04, lo + 3.2); if (hi < lo) return null; const n = Math.floor((hi - lo) / ROW) + 1, hit: boolean[] = [], shut: boolean[] = [];
+    const things = town.solids.near((a.x + b.x) / 2 + a.ox * (lo + 1.5), (a.z + b.z) / 2 + a.oz * (lo + 1.5), 3.4).slice();
+    // One row past the last as well: something that begins there still has elbows in it.
+    for (let k = 0; k <= n + 1; k++) { const o = lo + k * ROW, x = a.x + a.ox * o, z = a.z + a.oz * o, y = Ways.height(a, o), dx = b.x + b.ox * o - x, dz = b.z + b.oz * o - z, y2 = Ways.height(b, o), l = Math.hypot(dx, dz); let bad = !(Math.abs(y2 - y) < 0.4) || l < 0.3; const rise = (y2 - y) / l; if (!bad) { /* Is there anything at all in this row, from the shins to the head, and a little past both its ends? */ E1.set(dx / l, rise, dz / l).normalize(); E3.set(-dz / l, 0, dx / l); E2.crossVectors(E3, E1); bad = town.filled(M.makeBasis(E1, E2, E3).setPosition(x + dx / 2 + E2.x * 0.95, (y + y2) / 2 + 0.95, z + dz / 2 + E2.z * 0.95), HALF.set(l / 2 + 0.25, 0.62, ROW / 2)); } hit.push(bad); let close = bad; for (const q of things) { if (close) break; if (q.top < y + 0.15 || q.y > y + 1.6) continue; for (let t = 0; t <= 1.001 && !close; t += 0.1) close = Solids.gap(q, x + dx * t, z + dz * t) < BODY; } shut.push(close); }
+    { let best: Span | null = null, most = 0.05; for (let k = 0; k < n; k++) { const open = (j: number): boolean => { if (j < 0 || j >= n || shut[j]) return false; return !hit[j] && !hit[j - 1] && !hit[j + 1]; }; if (!open(k)) continue; let e = k; while (open(e + 1)) e++; const s = { lo: lo + k * ROW, hi: lo + e * ROW }, score = Math.min(1.6, s.hi - s.lo) + 0.2 - (s.lo - lo) * 0.25 + (before && Math.min(before.hi, s.hi) >= Math.max(before.lo, s.lo) ? 0.8 : 0); if (score > most) { most = score; best = s; } k = e; } return best; }
+  }
+  /** Can you get from one stretch into the next? */
+  joined(l: Street, i: number, j: number): boolean { const a = l.spans[i], b = l.spans[j]; return Boolean(a && b && Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo) >= -1e-6); }
+  /** The same place on another street's pavement, with a walk in it: how people get round a corner. */
+  corner(from: Street, x: number, z: number, pick: () => number): { line: Street; along: number; out: number; way: 1 | -1 } | null {
+    let best: ReturnType<Ways["corner"]> = null, most = 3; for (const l of this.lines) { if (l === from) continue; for (let i = 0; i < l.spans.length; i++) {
+      const span = l.spans[i], a = l.spots[i]!; if (!span || Math.abs(a.x - x) + Math.abs(a.z - z) > 14) continue; const b = l.spots[i + 1]!; let u = 0.5, o = span.lo; for (let n = 0; n < 5; n++) { const ox = a.ox + (b.ox - a.ox) * u, oz = a.oz + (b.oz - a.oz) * u; o = ((x - a.x - (b.x - a.x) * u) * ox + (z - a.z - (b.z - a.z) * u) * oz) / (ox * ox + oz * oz); const px = a.x + a.ox * o, pz = a.z + a.oz * o, dx = b.x + b.ox * o - px, dz = b.z + b.oz * o - pz; u = ((x - px) * dx + (z - pz) * dz) / (dx * dx + dz * dz || 1); }
+      if (u < 0 || u >= 1 || o < span.lo || o > span.hi) continue; for (const way of [1, -1] as const) { let long = 0; for (let j = i; long < 12 && this.joined(l, j, j + way); j += way) long++; const s = long + pick() * 6; if (long > 3 && s > most) { most = s; best = { line: l, along: i + u, out: o, way }; } } } } return best;
+  }
+  /** Look at one spot, and at the ways from it to its neighbours. Says whether there was anything to do. */
+  private look(town: Town, l: Street, j: number): boolean {
+    const s = l.spots[j]!; let did = false; if (!s.done) { if (!town.here(s.x, s.z) || !town.here(s.x + s.ox * 7, s.z + s.oz * 7)) return false; this.feel(town, s, l.spots[j - 1]?.kerb || l.spots[j + 1]?.kerb || 0); did = true; }
+    for (const k of [j - 1, j]) if (s.done && l.spots[k]?.done && l.spots[k + 1]?.done && l.spans[k] === undefined) { l.spans[k] = this.between(town, l.spots[k]!, l.spots[k + 1]!, l.spans[k - 1] ?? l.spans[k + 1]); did ||= l.spans[k] !== null; } return did;
+  }
+  private readonly from = new THREE.Vector3(1e9, 0, 0); private queue: [Street, number, number][] = []; private since = 0;
+  /** Enough is known round here for people to be put out on every side of it, and not all on the first pavement found. */ ready = false;
+  /** Somewhere new, the nearest first and a good few each frame; after that one now and then, as the eye moves on. */
+  step(eye: THREE.Vector3, town: Town): void {
+    if (this.from.distanceTo(eye) > 60) { this.ready = false; this.since = 0; this.queue = this.lines.flatMap((l) => l.spots.flatMap((s, j): [Street, number, number][] => { const d = Math.hypot(s.x - eye.x, s.z - eye.z); return d < 80 ? [[l, j, d]] : []; })).sort((a, b) => a[2] - b[2]); this.from.copy(eye); }
+    if (!this.ready) { this.since++; let n = 0; for (const q of this.queue) if (n < 4 && this.look(town, q[0], q[1])) n++; if (!n && (this.since > 400 || this.queue.every((q) => q[0].spots[q[1]]!.done))) { this.ready = true; this.queue = []; } return; }
+    if (this.from.distanceTo(eye) > 20) this.from.copy(eye); for (let k = 0; k < 200; k++) { const l = this.lines[this.i]; if (!l) return; const j = this.j, s = l.spots[j]!; if (++this.j >= l.spots.length) { this.j = 0; this.i = (this.i + 1) % this.lines.length; } if (Math.hypot(s.x - eye.x, s.z - eye.z) < 125 && this.look(town, l, j)) return; }
+  }
 }
-const DOWN = new THREE.Vector3(0, -1, 0), SIDE = new THREE.Vector3();
-interface Passer { root: THREE.Group; prev: THREE.IUniform<THREE.Matrix4>; meshes: Record<Kind, THREE.Mesh>; cast: Cast; line: Step[]; at: number; way: 1 | -1; t: number; pace: number; yaw: number; side: number; wait: number; stood: number; live: boolean }
+const DOWN = new THREE.Vector3(0, -1, 0), SIDE = new THREE.Vector3(), E1 = new THREE.Vector3(), E2 = new THREE.Vector3(), E3 = new THREE.Vector3(), HALF = new THREE.Vector3(), wrap = (a: number): number => a - Math.PI * 2 * Math.round(a / (Math.PI * 2)), clamp = THREE.MathUtils.clamp;
+/** Somebody to be stepped round, whoever they are. */
+export interface Folk { at: THREE.Vector3; vel: THREE.Vector3 }
+interface Passer extends Folk {
+  root: THREE.Group; prev: THREE.IUniform<THREE.Matrix4>; meshes: Record<Kind, THREE.Mesh>; cast: Cast; line: Street; /** Along the street in spots, out from its middle in metres, and where they mean to be. */ along: number; out: number; goal: number; way: 1 | -1; t: number; pace: number; yaw: number; turn: number; v: number; /** Which part of the pavement they like. */ lane: number; wait: number; /** Making for the wall to stop at, for so long. */ halt: number; still: boolean; think: number; stuck: number; live: boolean; body: Body;
+}
 const CLOTH = [[0.62, 0.60, 0.56], [0.55, 0.56, 0.58], [0.20, 0.20, 0.21], [0.03, 0.03, 0.035], [0.08, 0.12, 0.22], [0.32, 0.06, 0.05], [0.10, 0.18, 0.13], [0.42, 0.33, 0.20], [0.24, 0.26, 0.28], [0.50, 0.36, 0.38], [0.16, 0.30, 0.40], [0.40, 0.30, 0.09]], LEGS = [[0.05, 0.08, 0.15], [0.10, 0.15, 0.25], [0.03, 0.03, 0.035], [0.28, 0.24, 0.17], [0.17, 0.18, 0.19], [0.21, 0.28, 0.38]], HAIR = [[0.05, 0.03, 0.02], [0.012, 0.010, 0.010], [0.16, 0.085, 0.04], [0.33, 0.21, 0.10], [0.25, 0.24, 0.23]], TONE = [[1, 1, 1], [0.80, 0.72, 0.66], [0.52, 0.42, 0.36], [0.33, 0.25, 0.21], [0.92, 0.84, 0.74]], SHOES = [[0.6, 0.6, 0.58], [0.03, 0.03, 0.03], [0.15, 0.08, 0.05]];
 export class Crowd {
-  readonly root = new THREE.Group(); private readonly people: Passer[] = []; private casts: Cast[] = []; private readonly ways: Ways; private seed = 11; on = true;
-  constructor(private readonly v: Viewer, private readonly town: Town, roads: number[][][]) {
-    this.root.matrixAutoUpdate = false; const props = new Map<string, [number, number][]>(); for (const p of town.manifest.protos) for (const [x, , z] of p.at) for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const k = `${Math.floor(x! / 4) + i},${Math.floor(z! / 4) + j}`; (props.get(k) ?? props.set(k, []).get(k)!).push([x!, z!]); } this.ways = new Ways(roads, props);
-  }
+  readonly root = new THREE.Group(); private readonly people: Passer[] = []; private casts: Cast[] = []; private readonly ways: Ways; private seed = 11; on = true; /** Those who are out, for others to bump into. */ bodies: Body[] = [];
+  constructor(private readonly v: Viewer, private readonly town: Town, roads: number[][][]) { this.root.matrixAutoUpdate = false; this.ways = new Ways(roads); }
   private random(): number { return (this.seed = (this.seed * 48271) % 2147483647) / 2147483647; }
   /** Film the bodies, then cast the street from them. Takes a few seconds, between frames. */
   async fill(lib: Library, count: number): Promise<void> {
@@ -85,31 +127,65 @@ export class Crowd {
   private add(cast: Cast): void {
     const root = new THREE.Group(), prev = { value: new THREE.Matrix4() }, pick = (l: number[][]): number[] => l[Math.floor(this.random() * l.length)]!, colours: Record<Kind, number[]> = { skin: pick(TONE), top: pick(CLOTH), legs: pick(LEGS), shoes: pick(SHOES), hair: pick(HAIR) }, mats = { skin: "person.skin", top: "crowd.cloth", legs: "crowd.cloth", shoes: "crowd.shoe", hair: "crowd.hair" } as const, meshes = {} as Passer["meshes"]; root.matrixAutoUpdate = false; root.visible = false;
     for (const k of KINDS) { const s = specOf(mats[k]), m = new THREE.MeshStandardMaterial({ color: new THREE.Color().setRGB(...(colours[k] as [number, number, number])), roughness: s.roughness, side: s.both ? THREE.DoubleSide : THREE.FrontSide }); patchSurface(m, s, null, this.v.surface); patchGbuffer(m, this.v.surface, prev); const mesh = (meshes[k] = new THREE.Mesh(cast.walk.frames[0]![k], m)); mesh.matrixAutoUpdate = false; root.add(mesh); }
-    const size = 0.95 + this.random() * 0.09; root.scale.setScalar(size); this.root.add(root); this.people.push({ root, prev, meshes, cast, line: [], at: 0, way: 1, t: this.random() * 9, pace: 0.9 + this.random() * 0.22, yaw: 0, side: (this.random() - 0.5) * 0.7, wait: 0, stood: 0, live: false });
+    const size = 0.95 + this.random() * 0.09, at = root.position; root.scale.setScalar(size); this.root.add(root); const p: Passer = { root, prev, meshes, cast, at, vel: new THREE.Vector3(), line: this.ways.lines[0]!, along: 0, out: 0, goal: 0, way: 1, t: this.random() * 9, pace: (0.9 + this.random() * 0.22) * size * cast.walk.speed, yaw: 0, turn: 0, v: 0, lane: this.random(), wait: 0, halt: 0, still: false, think: this.random() * 0.25, stuck: 0, live: false, body: { at, r: 0.22, who: null } }; p.body.who = p; this.people.push(p);
   }
   /** Set somebody down somewhere out of the way of the camera's eye, or anywhere at the start. */
-  private enter(p: Passer, eye: THREE.Vector3, look: THREE.Vector3, any: boolean): void {
-    // Of a few places they might come from, the one nearest where you are looking.
-    let best = 1e9, line: Step[] | null = null, at = 0; for (let tries = 0, n = 0; tries < 60 && n < 5; tries++) { const l = this.ways.lines[Math.floor(this.random() * this.ways.lines.length)]; if (!l) return; const i = Math.floor(this.random() * (l.length - 2)) + 1, s = l[i]!; if (Number.isNaN(s.y) || Number.isNaN(l[i + 1]!.y)) continue; const dx = s.x - eye.x, dz = s.z - eye.z, d = Math.hypot(dx, dz); if (d < 5 || d > 105) continue; if (!any && d < 55 && (dx * look.x + dz * look.z) / d > 0.4) continue; n++; const far = Math.hypot(dx - look.x * 28, dz - look.z * 28); if (far < best) { best = far; line = l; at = i; } }
-    if (!line) return; p.line = line; p.at = at; p.way = this.random() < 0.5 ? 1 : -1; p.live = true; p.wait = this.random() < 0.16 ? 6 + this.random() * 20 : 0; p.yaw = this.heading(p); this.pose(p, 0); p.prev.value.copy(p.root.matrixWorld);
+  private enter(p: Passer, eye: THREE.Vector3, look: THREE.Vector3, any: boolean, folk: Folk[]): void {
+    // Of a few places they might come from, one near where you are looking, and not all in a bunch.
+    const w = this.ways; let best = 1e9, line: Street | null = null, at = 0, out = 0; for (let tries = 0, n = 0; tries < 60 && n < 5; tries++) {
+      const l = w.lines[Math.floor(this.random() * w.lines.length)]; if (!l) return; const i = Math.floor(this.random() * (l.spots.length - 1)), s = l.spots[i]!, span = l.spans[i]; if (!span) continue; const dx = s.x + s.ox * span.lo - eye.x, dz = s.z + s.oz * span.lo - eye.z, d = Math.hypot(dx, dz); if (d < 5 || d > 105) continue; if (!any && d < 55 && (dx * look.x + dz * look.z) / d > 0.4) continue;
+      // Somewhere with a walk in it, and nobody and nothing there already.
+      let long = 1; for (const k of [1, -1]) for (let j = i; long < 6 && w.joined(l, j, j + k); j += k) long++; if (long < 5) continue; const b = span.lo + this.random() * (span.hi - span.lo), n2 = l.spots[i + 1]!, x = (s.x + s.ox * b + n2.x + n2.ox * b) / 2, z = (s.z + s.oz * b + n2.z + n2.oz * b) / 2, near = (q: THREE.Vector3): boolean => Math.hypot(q.x - x, q.z - z) < 1.5; if (folk.some((o) => near(o.at)) || this.people.some((o) => o !== p && o.live && near(o.at)) || this.town.blocks.some((c) => c.root.visible && this.car(c, x, z) < 0.5)) continue;
+      n++; let far = Math.max(30, Math.hypot(dx - look.x * 28, dz - look.z * 28)); for (const o of this.people) if (o !== p && o.live) { const q = Math.hypot(o.at.x - x, o.at.z - z); if (q < 12) far += 12 - q; } if (far < best) { best = far; line = l; at = i + 0.5; out = b; } }
+    if (!line) return; p.line = line; p.along = at; p.out = p.goal = out; p.way = this.random() < 0.5 ? 1 : -1; p.live = true; p.halt = 0; p.stuck = 0; p.turn = 0; p.still = this.random() < 0.16; p.wait = p.still ? 6 + this.random() * 20 : 0; p.v = p.still ? 0 : p.pace; const [x, z] = this.ahead(p); p.yaw = Math.atan2(x * p.way, z * p.way) + (p.still ? 0.9 * (this.random() - 0.5) : 0); this.pose(p, 0); p.prev.value.copy(p.root.matrixWorld);
   }
-  private heading(p: Passer): number { const s = p.line[Math.floor(p.at)]!, n = p.line[Math.floor(p.at) + 1] ?? s; return Math.atan2((n.x - s.x) * p.way, (n.z - s.z) * p.way); }
+  /** How far a place is outside a car. */
+  private car(c: Block, x: number, z: number): number { const dx = x - c.root.position.x, dz = z - c.root.position.z; if (Math.abs(dx) + Math.abs(dz) > 9) return 9; const s = Math.sin(c.heading), k = Math.cos(c.heading), [lo, hi] = c.boxes[0]!, X = dx * k - dz * s, Z = dx * s + dz * k, a = Math.max(lo[0]! - X, X - hi[0]!), b = Math.max(lo[2]! - Z, Z - hi[2]!); return a > 0 && b > 0 ? Math.hypot(a, b) : Math.max(a, b); }
+  /** Which way the street goes from where they are, and how long this stretch of it is out there. */
+  private readonly dir: [number, number, number] = [0, 0, 0];
+  private ahead(p: Passer): [number, number, number] { const i = Math.floor(p.along), a = p.line.spots[i]!, b = p.line.spots[i + 1]!, x = b.x + b.ox * p.out - a.x - a.ox * p.out, z = b.z + b.oz * p.out - a.z - a.oz * p.out, l = Math.max(0.3, Math.hypot(x, z)), d = this.dir; d[0] = x / l; d[1] = z / l; d[2] = l; return d; }
   private pose(p: Passer, dt: number): void {
-    const i = Math.floor(p.at), u = p.at - i, a = p.line[i]!, b = p.line[i + 1] ?? a, to = this.heading(p) + (p.stood > 0.5 ? 0.9 * Math.sign(p.side) : 0); let d = to - p.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); p.yaw += d * (dt ? 1 - Math.exp(-5 * dt) : 1); const ox = Math.cos(to) * p.side, oz = -Math.sin(to) * p.side, k = p.stood > 0.5 ? p.cast.stand : p.cast.walk; p.t += dt * (p.stood > 0.5 ? 1 : p.pace); const f = Math.floor(((p.t / k.seconds) % 1) * FRAMES), frame = k.frames[f]!; for (const n of KINDS) p.meshes[n].geometry = frame[n];
-    p.root.position.set(a.x + (b.x - a.x) * u + ox, a.y + (b.y - a.y) * u, a.z + (b.z - a.z) * u + oz); p.root.rotation.y = p.yaw; p.root.updateMatrix(); p.root.matrixWorld.copy(p.root.matrix); for (const m of p.root.children) m.matrixWorld.copy(p.root.matrix);
+    const i = Math.floor(p.along), u = p.along - i, a = p.line.spots[i]!, b = p.line.spots[i + 1]!, k = p.still ? p.cast.stand : p.cast.walk, x = p.at.x, y = p.at.y, z = p.at.z; const frame = k.frames[Math.floor((((p.t / k.seconds) % 1) + 1) % 1 * FRAMES)]!; for (const n of KINDS) p.meshes[n].geometry = frame[n];
+    const ya = Ways.height(a, p.out), yb = Ways.height(b, p.out); p.at.set(a.x + a.ox * p.out + (b.x + b.ox * p.out - a.x - a.ox * p.out) * u, dt > 0 ? y + (ya + (yb - ya) * u - y) * (1 - Math.exp(-14 * dt)) : ya + (yb - ya) * u, a.z + a.oz * p.out + (b.z + b.oz * p.out - a.z - a.oz * p.out) * u); if (dt > 0) p.vel.set((p.at.x - x) / dt, 0, (p.at.z - z) / dt); else p.vel.set(0, 0, 0);
+    p.root.rotation.y = p.yaw; p.root.updateMatrix(); p.root.matrixWorld.copy(p.root.matrix); for (const m of p.root.children) m.matrixWorld.copy(p.root.matrix);
   }
-  /** `near`: people and cars to step round or wait for. */
-  step(dt: number, eye: THREE.Vector3, look: THREE.Vector3, near: THREE.Vector3[], first: boolean): void {
-    this.root.visible = this.on; if (!this.on || !this.casts.length) return; this.ways.step(eye, this.town);
+  /** Which part of the pavement to make for: their own, unless that is shut further on or there is somebody coming along it. */
+  private choose(p: Passer, others: Folk[]): void {
+    const l = p.line, i = Math.floor(p.along), here = l.spans[i]!, w = this.ways, k = p.way, next = w.joined(l, i, i + k) ? l.spans[i + k]! : here, later = [2, 3].map((n) => (w.joined(l, i + k * (n - 1), i + k * n) ? l.spans[i + k * n]! : null)), [dx, dz, long] = this.ahead(p), fx = dx * k, fz = dz * k, s = l.spots[i]!, lo = Math.max(here.lo, next.lo), hi = Math.min(here.hi, next.hi), off = (o: Span | null, b: number): number => (o ? Math.max(0, o.lo - b, b - o.hi) : 0), x0 = p.at.x, z0 = p.at.z;
+    // To the left of whoever is met, as cars are.
+    const like = k === l.left ? 0.5 + 0.5 * p.lane : 0.5 * p.lane, want = p.halt > 0 ? next.hi : next.lo + (next.hi - next.lo) * like, met: { out: number; when: number }[] = [];
+    for (const o of others) { const x = o.at.x - x0, z = o.at.z - z0; if (o === p || x * x + z * z > 49) continue; const on = x * fx + z * fz; if (on < -0.2) continue; const goes = o.vel.x * fx + o.vel.z * fz, close = Math.max(0.25, p.pace - goes), when = Math.max(0, on - 0.5) / close; if (when > 4.5 || (goes > p.pace * 0.93 && on > 1.2)) continue; const q = o as Passer, side = x * s.ox + z * s.oz + p.out; met.push({ out: q.line === l && !q.still ? q.goal : side + (o.vel.x * s.ox + o.vel.z * s.oz) * Math.min(1, when), when }); if (q.line === l) met.push({ out: side, when: when + 1 }); }
+    const cars = this.town.blocks.filter((c) => c.root.visible && Math.abs(c.root.position.x - x0) + Math.abs(c.root.position.z - z0) < 10);
+    let best = p.goal, least = 1e9; const n = Math.max(0, Math.ceil((hi - lo) / 0.2)); for (let j = 0; j <= n; j++) { const b = n ? lo + ((hi - lo) * j) / n : (lo + hi) / 2; let c = Math.abs(b - want) * 0.5 + Math.abs(b - p.out) * 0.25 + Math.abs(b - p.goal) * 0.25 + off(later[0]!, b) * 1.2 + off(later[1]!, b) * 0.7; for (const m of met) { const d = Math.abs(m.out - b); if (d < 0.75) c += (0.75 - d) * 5 * (1 - m.when / 5.5); } for (const q of cars) for (const a of [0.6, 1.6, 3]) if (this.car(q, x0 + fx * a + s.ox * (b - p.out), z0 + fz * a + s.oz * (b - p.out)) < 0.35) c += 3; if (c < least) { least = c; best = b; } }
+    p.goal = best;
+  }
+  private readonly others: Folk[] = [];
+  /** `folk`: the people who are played, to be stepped round like anybody else. */
+  step(dt: number, eye: THREE.Vector3, look: THREE.Vector3, folk: Folk[], first: boolean): void {
+    this.root.visible = this.on; this.bodies.length = 0; if (!this.on) return; const w = this.ways; w.step(eye, this.town); if (!this.casts.length) return; const others = this.others; others.length = 0; for (const p of this.people) if (p.live) others.push(p); others.push(...folk);
     for (const p of this.people) {
-      const was = p.live; if (p.live && p.root.position.distanceTo(eye) > 125) p.live = false; if (!p.live) { this.enter(p, eye, look, first || !was); p.root.visible = p.live; if (!p.live) continue; } p.root.visible = true; p.prev.value.copy(p.root.matrixWorld); if (dt <= 0) continue;
-      p.wait -= dt; p.stood += ((p.wait > 0 ? 1 : 0) - p.stood) * (1 - Math.exp(-6 * dt)); if (p.wait < -40 && this.random() < dt * 0.02) p.wait = 5 + this.random() * 14; if (p.stood > 0.5) { this.pose(p, dt); continue; }
-      // Round whoever is in the way; the slower of two going the same way is passed.
-      const h = this.heading(p), fx = Math.sin(h), fz = Math.cos(h), q = p.root.position; let push = 0; const see = (x: number, z: number, r: number): void => { const dx = x - q.x, dz = z - q.z, on = dx * fx + dz * fz, off = dx * fz - dz * fx; if (on > -0.3 && on < 2.6 && Math.abs(off) < r) push += (off > 0 ? -1 : 1) * (r - Math.abs(off)); }; for (const o of this.people) if (o !== p && o.live) see(o.root.position.x, o.root.position.z, 0.75); for (const o of near) see(o.x, o.z, 0.8); p.side += (THREE.MathUtils.clamp(p.side + push, -0.75, 0.75) - p.side) * (1 - Math.exp(-3 * dt));
-      const i = Math.floor(p.at), a = p.line[i]!, b = p.line[i + 1] ?? a, long = Math.max(0.5, Math.hypot(b.x - a.x, b.z - a.z)); p.at += (p.way * p.cast.walk.speed * p.pace * p.root.scale.x * dt) / long; const j = Math.floor(p.at), s = p.line[j], n = p.line[j + 1], gap = !s || !n || Number.isNaN(s.y) || Number.isNaN(n.y) || Math.abs(s.y - n.y) > 0.5 || Math.hypot(s.x - n.x, s.z - n.z) > 4.5; if (gap) { p.way = p.way > 0 ? -1 : 1; p.at = i + (p.way > 0 ? 0.02 : 0.98); } this.pose(p, dt);
+      const was = p.live; if (p.live && p.at.distanceTo(eye) > 125) p.live = false; if (!p.live) { if (w.ready) this.enter(p, eye, look, first || !was, folk); p.root.visible = p.live; if (!p.live) continue; } p.root.visible = true; this.bodies.push(p.body); p.prev.value.copy(p.root.matrixWorld); if (dt <= 0) continue;
+      let l = p.line; const reel = p.cast.walk; p.wait -= dt; if (p.still) { p.t += dt; if (p.wait < 0) { p.still = false; p.think = 0; p.t = reel.close[0]! * reel.seconds; } this.pose(p, dt); continue; }
+      if (p.wait < -40 && !p.halt && this.random() < dt * 0.02) p.halt = 2.5; let i = Math.floor(p.along); if ((p.think -= dt) < 0) { p.think = 0.22 + this.random() * 0.06; this.choose(p, others); }
+      // Round the corner where the pavement ends, or back the way they came.
+      let [dx, dz, long] = this.ahead(p), u = p.along - i, left = (p.way > 0 ? 1 - u : u) * long, on = w.joined(l, i, i + p.way); if (!on && left < 0.7) { const c = this.random() < 0.85 ? w.corner(l, p.at.x, p.at.z, () => this.random()) : null; if (c) { p.line = l = c.line; p.along = c.along; p.out = p.goal = c.out; p.way = c.way; i = Math.floor(c.along); [dx, dz, long] = this.ahead(p); u = p.along - i; left = (p.way > 0 ? 1 - u : u) * long; on = w.joined(l, i, i + p.way); } else p.way = p.way > 0 ? -1 : 1; p.think = 0; }
+      // Toward a point a little way on. If the way on is narrower than where they are, they get over before it.
+      const s = l.spots[i]!, next = on ? l.spans[i + p.way]! : null, shut = next !== null && (p.out < next.lo - 1e-3 || p.out > next.hi + 1e-3), over = p.goal - p.out, reach = shut ? Math.min(1.2, Math.max(0.05, left - 0.25)) : 1.3, side = shut ? over : clamp(over, -0.62, 0.62); let e = wrap(Math.atan2(dx * p.way * reach + s.ox * side, dz * p.way * reach + s.oz * side) - p.yaw); if (Math.abs(e) > 2.4) { /* Turning right about: toward the roomier side, and not one way and then the other. */ const r = l.spans[i]!, to = Math.sign(Math.cos(p.yaw) * s.ox - Math.sin(p.yaw) * s.oz) * (r.hi - p.out > p.out - r.lo ? 1 : -1); e = Math.abs(e) * (Math.abs(p.turn) > 0.3 ? Math.sign(p.turn) : to || 1); }
+      let v = p.pace * clamp(1.3 - Math.abs(e) * 0.8, 0.3, 1); const sx = Math.sin(p.yaw), cz = Math.cos(p.yaw); let held = false;
+      for (const o of others) { if (o === p) continue; const x = o.at.x - p.at.x, z = o.at.z - p.at.z; if (x * x + z * z > 6) continue; const a = x * sx + z * cz, b = Math.abs(x * cz - z * sx); if (a < 0.05 || b > 0.46) continue; const go = Math.max(0, Math.max(0, o.vel.x * sx + o.vel.z * cz) + (a - 0.68) * 1.3); if (go < v) { v = go; held = true; } }
+      for (const c of this.town.blocks) { if (!c.root.visible || Math.abs(c.root.position.x - p.at.x) + Math.abs(c.root.position.z - p.at.z) > 8) continue; for (const a of [0.35, 0.8]) if (this.car(c, p.at.x + sx * a, p.at.z + cz * a) < 0.26 && this.car(c, p.at.x + sx * a, p.at.z + cz * a) < this.car(c, p.at.x, p.at.z)) { v = Math.min(v, a > 0.5 ? 0.4 : 0); held = true; } }
+      if (p.halt > 0) { p.halt = Math.max(0.01, p.halt - dt); if (p.halt <= 0.8) v = 0; }
+      p.v += clamp(v - p.v, -3.2 * dt, 1.5 * dt); const quick = p.v > 0.25 ? 2.3 : 1.7; p.turn += (clamp(e * 3.2, -quick, quick) - p.turn) * (1 - Math.exp(-9 * dt)); p.yaw += p.turn * dt;
+      // Along the street and across it, never out of what is clear, and never closer to somebody they already touch.
+      let go = p.v * dt; const mx = Math.sin(p.yaw), mz = Math.cos(p.yaw); for (const o of others) if (o !== p) { const x = o.at.x - p.at.x, z = o.at.z - p.at.z; if (x * x + z * z < 0.24 && x * mx + z * mz > 0) go = 0; } if (!go) p.v = 0;
+      let along = p.along + (go * (mx * dx + mz * dz)) / long, out = p.out + go * (mx * s.ox + mz * s.oz); const j = Math.floor(along); if (j !== i) { const to = l.spans[j]; if (!w.joined(l, i, j) || !to || out < to.lo - 0.02 || out > to.hi + 0.02) along = clamp(along, i + 1e-4, i + 1 - 1e-4); else i = j; } const span = l.spans[i]!; out = Math.abs(out - clamp(out, span.lo, span.hi)) < 0.03 ? clamp(out, span.lo, span.hi) : clamp(out, Math.min(p.out, span.lo), Math.max(p.out, span.hi)); p.along = along; p.out = out;
+      // Held up for long, they turn back, some sooner than others, so that one of two who meet at a narrow place gives way. Stopped, their feet come together and then they stand.
+      p.stuck = held && p.v < 0.2 ? p.stuck + dt : Math.max(0, p.stuck - dt * 2); if (p.stuck > 1.6 + 2.4 * p.lane) { p.stuck = 0; if (w.joined(l, i, i - p.way)) { p.way = p.way > 0 ? -1 : 1; p.think = 0; } }
+      const stop = p.v < 0.08 && ((p.halt > 0 && p.halt <= 0.8) || (p.stuck > 0.5 && Math.abs(e) < 0.5)), was2 = (p.t / reel.seconds) % 1; p.t += dt * Math.max(p.v / (reel.speed * p.root.scale.x), stop ? 0.7 : Math.min(0.5, Math.abs(p.turn) * 0.4)); if (stop) { const is = (p.t / reel.seconds) % 1; if (reel.close.some((c) => (was2 <= is ? was2 < c && c <= is : c > was2 || c <= is))) { p.still = true; p.t = this.random() * 4; p.wait = p.halt ? 5 + this.random() * 14 : 0.9; if (!p.halt) p.stuck += 0.9; p.halt = 0; p.turn = 0; } }
+      this.pose(p, dt);
     }
   }
   /** What the rays should know of them: the nearest, in the shape of this moment. */
-  instances(eye: THREE.Vector3, most: number): Instance[] { if (!this.on) return []; return this.people.filter((p) => p.live && p.root.position.distanceTo(eye) < 70).sort((a, b) => a.root.position.distanceTo(eye) - b.root.position.distanceTo(eye)).slice(0, most).flatMap((p) => { const k = p.stood > 0.5 ? p.cast.stand : p.cast.walk, r = k.rays[Math.floor(((p.t / k.seconds) % 1) * k.rays.length)]; return r ? [{ structure: r, matrix: p.root.matrixWorld }] : []; }); }
+  instances(eye: THREE.Vector3, most: number): Instance[] { if (!this.on) return []; return this.people.filter((p) => p.live && p.at.distanceTo(eye) < 70).sort((a, b) => a.at.distanceTo(eye) - b.at.distanceTo(eye)).slice(0, most).flatMap((p) => { const k = p.still ? p.cast.stand : p.cast.walk, r = k.rays[Math.floor(((p.t / k.seconds) % 1) * k.rays.length)]; return r ? [{ structure: r, matrix: p.root.matrixWorld }] : []; }); }
   get live(): number { return this.people.filter((p) => p.live).length; }
 }

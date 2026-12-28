@@ -2,7 +2,7 @@
 // (jump, vault, climb, fall), which are recordings bent to fit what is in the way.
 import * as THREE from "three";
 import { blend, copyPose, Moves, pose, Seam, type Pose } from "./motion.js";
-export interface Ground { /** Height of what is under a point, or null for nothing near. */ under(p: THREE.Vector3, from: number, reach: number): number | null; /** Distance to a wall this way, or null, and which way it faces. */ ahead(p: THREE.Vector3, dir: THREE.Vector3, reach: number, normal?: THREE.Vector3): number | null }
+export interface Ground { /** Height of what is under a point, or null for nothing near. */ under(p: THREE.Vector3, from: number, reach: number): number | null; /** Distance to a wall this way, or null, and which way it faces. */ ahead(p: THREE.Vector3, dir: THREE.Vector3, reach: number, normal?: THREE.Vector3): number | null; /** Out of whatever is thinner or lower than looking ahead finds. */ apart?(p: THREE.Vector3, v: THREE.Vector3, dt: number): void }
 type Clip = ReturnType<Moves["clip"]>;
 /** The fastest each is recorded running steadily, metres a second. */ const RUN = [3.6, 4.0];
 const LN2 = 0.6931, TAU = Math.PI * 2, wrap = (a: number): number => a - TAU * Math.round(a / TAU), clamp = THREE.MathUtils.clamp, smooth = THREE.MathUtils.smoothstep;
@@ -21,7 +21,7 @@ export class Walker {
   jump(dt: number): void {
     if (this.act) return; const go = Math.hypot(this.vel.x, this.vel.z), f = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw)), p = this.at, reach = 1.0 + go * 0.5; let near: number | null = null; for (const y of [0.35, 0.7, 1.1]) { const d = this.ground.ahead(p.clone().setY(p.y + y), f, reach); if (d !== null && (near === null || d < near)) near = d; }
     if (near !== null) {
-      const over = (d: number): number | null => { const h = this.ground.under(p.clone().addScaledVector(f, near! + d), p.y + 2.45, 3.4); return h === null ? null : h - p.y; }, h = Math.max(over(0.08) ?? -9, over(0.22) ?? -9), far = over(0.95) ?? 9; this.wall.copy(p).addScaledVector(f, near);
+      const over = (d: number): number | null => { const h = this.ground.under(p.clone().addScaledVector(f, near! + d), p.y + 2.45, 3.4); return h === null ? null : h - p.y; }, h = Math.max(over(0.015) ?? -9, over(0.08) ?? -9, over(0.22) ?? -9), far = over(0.95) ?? 9; this.wall.copy(p).addScaledVector(f, near);
       if (h > 0.3 && h < 1.15 && far < h - 0.25 && far > -0.6 && go > 1) { const c = this.moves.clip("vault", 0), [a, b] = c.air!, v = Math.max(1.8, go); this.top = h; this.cut(c, clamp((a + b) / 2 - ((near + 0.12) / v) * 30, 0, a), 0, 0.1, dt); this.begin("vault", v); return; }
       if (h > 0.3 && h < 2.3 && far > h - 0.35 && far < h + 0.35) { this.top = h; this.start.copy(p); this.u = 0; this.phase = 0; this.span = 0.75 + 0.42 * h; const s = new THREE.Vector3(f.z, 0, -f.x); for (const k of [0, 1]) this.hands[k]!.copy(this.wall).addScaledVector(f, 0.05).addScaledVector(s, k ? -0.23 : 0.23).setY(p.y + h + 0.03); const c = this.moves.clip("hop"); this.cut(c, 2, 0, 0.1, dt); this.begin("climb", 0); return; }
     }
@@ -51,7 +51,8 @@ export class Walker {
     const now = this.clip.kind === "move" ? (this.clip.first + Math.floor(this.t)) * 2 + this.side : -1, got = this.moves.find(this.moves.ask(this.shown, this.was, dt * this.rate, [...path, ...heads]), must ? -1 : now), f = this.moves.frame(got.id); if (f.clip === this.clip && f.side === this.side && Math.abs(f.at - this.t) < 6 && !must) return; this.cut(f.clip, f.at, f.side, 0.13, dt);
   }
   /** Along walls, whichever way they face, and never nearer than a shoulder: what is taken from the speed is only the part of it that goes into the wall. */
-  private slide(p: THREE.Vector3, v: THREE.Vector3, dt: number): void {
+  private slide(p: THREE.Vector3, v: THREE.Vector3, dt: number): void { this.along(p, v, dt); this.ground.apart?.(p, v, dt); }
+  private along(p: THREE.Vector3, v: THREE.Vector3, dt: number): void {
     const n = new THREE.Vector3(), d = new THREE.Vector3(), from = new THREE.Vector3(), wall = new THREE.Vector3();
     for (let turn = 0; ; turn++) {
       const l = Math.hypot(v.x, v.z); if (l * dt < 1e-5) return; if (turn === 4) { v.x = v.z = 0; return; } d.set(v.x / l, 0, v.z / l); let room = 1e9, into = 0;

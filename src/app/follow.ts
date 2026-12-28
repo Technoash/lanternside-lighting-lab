@@ -36,7 +36,7 @@ export class Follow {
     const s = this.t, drift = k * (0.0034 + 0.0016 * run), dy = drift * (Math.sin(s * 0.53) + 0.6 * Math.sin(s * 0.91 + 1.3)), dp = drift * 0.7 * (Math.sin(s * 0.67 + 0.7) + 0.6 * Math.sin(s * 1.13 + 2.9));
     this.lean += (clamp(jump || d === 0 ? 0 : (wrap(this.yaw - was) / d) * 0.012 * run, -0.016, 0.016) * k - this.lean) * ease(3);
     const yaw = this.yaw + dy, pitch = clamp(this.pitch + dp, -1.4, 1.2), back = new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), -Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
-    const far = 2.75 + k * (0.65 * run + 0.35 * smooth(-this.pitch, 0.3, 1)), gap = Math.max(0.5, free(at, back, far, 0.25)); this.away += (gap - this.away) * ease(gap < this.away ? 22 : 3);
+    const far = 2.75 + k * (0.65 * run + 0.35 * smooth(-this.pitch, 0.3, 1)), gap = Math.max(0.5, town.past(at, back, free(at, back, far, 0.25), 0.16)); this.away += (gap - this.away) * ease(gap < this.away ? 22 : 3);
     this.wide += (k * 7 * run - this.wide) * ease(2.4); cam.fov = BASE + this.wide; cam.position.copy(at).addScaledVector(back, this.away); cam.rotation.set(pitch, yaw, this.lean, "YXZ"); this.snap = false;
   }
 }

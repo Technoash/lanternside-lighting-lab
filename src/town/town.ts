@@ -6,6 +6,7 @@ import type { Placed, RayScene } from "../engine/rays/rayScene.js";
 import { patchGbuffer, patchSurface, type SurfaceUniforms } from "../engine/render/surface.js";
 import { detailTexture } from "./details.js";
 import { boardsIn, Signs } from "./signs.js";
+import { shapesOf, Solids } from "./solids.js";
 import { isClearGlass, isDecal, specOf } from "./materials.js";
 import type { Built, ExtraBox, Manifest, Part, Request, TileSpec } from "./types.js";
 
@@ -80,6 +81,7 @@ export class Town {
     const built = await this.ask({ url: this.url(this.manifest.props.file), key: this.manifest.props.hash, packs: [...near, ...far], collide: false }); let f = near.length;
     const traced = built.slice(0, near.length).filter((b) => b.structure), slots = this.rays.placeAll(traced.map((b) => ({ structure: b.structure!, quant: b.quant })));
     list.forEach((spec, i) => {
+      { const k = spec.at[0]?.[4] ?? 1, shapes = shapesOf(spec.name, built[i]!.parts, built[i]!.quant, k); for (const [x, y, z, yaw, s] of spec.at) this.solids.add(shapes, spec.near.meshes[0]!.mat, x!, y!, z!, yaw!, s ?? 1); }
       const b = built[i]!, back = spec.far ? built[f++]! : null, at = spec.at.map(([x, y, z, yaw, s]) => ({ m: new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw!), new THREE.Vector3(s, s, s)), p: new THREE.Vector3(x, y, z), tile: this.nameAt(x!, z!) }));
       const radius = Math.hypot(...b.quant.size) * 0.5 * (spec.at[0]?.[4] ?? 1), swap = back ? 55 : 1e9, reach = Math.min(900, 60 + radius * 170);
       const instanced = (q: Built): THREE.InstancedMesh[] => q.parts.map((p) => { const pair = this.material(p.mat), g = this.geometry(p, q.quant), m = new THREE.InstancedMesh(g, pair[this.mode], at.length); m.userData.pair = pair; m.userData.fit = new THREE.Matrix4().makeScale(q.quant.size[0]!, q.quant.size[1]!, q.quant.size[2]!).setPosition(q.quant.min[0]!, q.quant.min[1]!, q.quant.min[2]!); m.frustumCulled = false; m.castShadow = m.receiveShadow = true; const dm = this.depthFor(p.mat); if (dm) m.customDepthMaterial = dm; m.matrixAutoUpdate = false; m.count = 0; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); this.drawn.add(m); this.root.add(m); return m; });
@@ -142,11 +144,31 @@ export class Town {
     for (const t of this.tiles.values()) { if (!t.collision) continue; this.ray.set(o, d); if (!t.collision.box.containsPoint(o) && (!this.ray.intersectBox(t.collision.box, hit) || hit.distanceTo(o) > far)) continue; const h = t.collision.bvh.raycastFirst(this.ray, THREE.DoubleSide); if (h && h.distance < far && (!best || h.distance < best.distance)) best = { distance: h.distance, normal: h.face!.normal.clone(), mat: t.collision.made.find((m) => h.faceIndex! < m.end)?.mat ?? "" }; }
     return best;
   }
-  /** Everything on wheels (vehicles.ts), so that nobody walks through a car. */ blocks: Block[] = [];
-  /** The nearest thing a body can't pass: the town, its glass, and cars. For a camera, only what is standing still, or each car going by would push it about. */
-  block(o: THREE.Vector3, d: THREE.Vector3, far: number, still = false): { distance: number; normal: THREE.Vector3 } | null {
-    let best: { distance: number; normal: THREE.Vector3 } | null = this.cast(o, d, far);
-    for (const t of this.tiles.values()) { const g = t.collision?.panes; if (!g) continue; this.ray.set(o, d); if (!t.collision!.box.containsPoint(o) && !this.ray.intersectsBox(t.collision!.box)) continue; const h = g.raycastFirst(this.ray, THREE.DoubleSide); if (h && h.distance < far && (!best || h.distance < best.distance)) best = { distance: h.distance, normal: h.face!.normal.clone() }; }
+  /** Everything on wheels (vehicles.ts), so that nobody walks through a car. */ blocks: Block[] = []; /** Street furniture and trees. */ readonly solids = new Solids(); /** Everybody afoot: nobody walks through them either, nor drives. */ bodies: Body[] = [];
+  /** How high what is under a point is, furniture and all, and what it is made of. */
+  floor(x: number, z: number, from: number, reach: number): { y: number; mat: string } | null { const h = this.cast(this.o.set(x, from, z), DOWN, reach), on = this.solids.under(x, z, from, reach); return on && (!h || on.top > from - h.distance) ? { y: on.top, mat: on.mat } : h ? { y: from - h.distance, mat: h.mat } : null; }
+  private readonly o = new THREE.Vector3();
+  private pane(o: THREE.Vector3, d: THREE.Vector3, far: number): { distance: number; normal: THREE.Vector3 } | null { let best: { distance: number; normal: THREE.Vector3 } | null = null;
+    for (const t of this.tiles.values()) { const g = t.collision?.panes; if (!g) continue; this.ray.set(o, d); if (!t.collision!.box.containsPoint(o) && !this.ray.intersectsBox(t.collision!.box)) continue; const h = g.raycastFirst(this.ray, THREE.DoubleSide); if (h && h.distance < far && (!best || h.distance < best.distance)) best = { distance: h.distance, normal: h.face!.normal.clone() }; } return best;
+  }
+  /** Has the ground here come, if there is any? */
+  here(x: number, z: number): boolean { const n = this.nameAt(x, z); return this.tiles.has(n) || !(this.names ??= new Set(this.manifest.tiles.map((t) => t.name))).has(n); } private names: Set<string> | undefined;
+  private readonly bin = new THREE.Box3();
+  /** Is any of the town in a box, however it is turned? */
+  filled(m: THREE.Matrix4, half: THREE.Vector3): boolean { const r = half.length(), b = this.bin.setFromCenterAndSize(this.o.set(0, 0, 0), half.clone().multiplyScalar(2)), x = m.elements[12]!, y = m.elements[13]!, z = m.elements[14]!; for (const t of this.tiles.values()) { const c = t.collision; if (!c || x < c.box.min.x - r || x > c.box.max.x + r || y < c.box.min.y - r || y > c.box.max.y + r || z < c.box.min.z - r || z > c.box.max.z + r) continue; if (c.bvh.intersectsBox(b, m) || c.panes?.intersectsBox(b, m)) return true; } return false; }
+  /** Keep a body its own width from the furniture and other people: it is moved out, no faster than it could walk, and what it was doing toward them is taken off its speed. What comes no higher than a step is stepped on. */
+  apart(p: THREE.Vector3, v: THREE.Vector3, dt: number, me: unknown): void {
+    const most = (Math.hypot(v.x, v.z) + 1.5) * dt, off = (x: number, z: number, deep: number): void => { let k = Math.min(deep, most); const into = v.x * x + v.z * z; /* Not into a wall on the other side. */ for (const up of [0.5, 1.2]) k = Math.min(k, Math.max(0, (this.wall(OUT.set(p.x, p.y + up, p.z), WAY.set(x, 0, z), k + 0.22) ?? 9) - 0.22)); p.x += x * k; p.z += z * k; if (into < 0) { v.x -= x * into; v.z -= z * into; } };
+    for (const q of this.solids.near(p.x, p.z, REACH)) { if (q.top < p.y + 0.26 || q.y > p.y + 1.6) continue; const deep = REACH - Solids.gap(q, p.x, p.z); if (deep <= 0) continue; const n = Solids.out(q, p.x, p.z, this.o); off(n.x, n.z, deep); }
+    for (const b of this.bodies) { if (b.who === me || Math.abs(b.at.y - p.y) > 1.6) continue; const x = p.x - b.at.x, z = p.z - b.at.z, l = Math.hypot(x, z), deep = b.r + 0.3 - l; if (deep > 0 && l > 1e-4) off(x / l, z / l, deep); }
+  }
+  /** How far to a wall or a window, and nothing that could be moved. */
+  wall(o: THREE.Vector3, d: THREE.Vector3, far: number): number | null { return (this.cast(o, d, far) ?? this.pane(o, d, far))?.distance ?? null; }
+  /** The nearest thing a body can't pass: the town, its glass, street furniture, cars, and people other than `me`. For a camera, only what is standing still and is wider than a post, or each one going by would push it about. */
+  block(o: THREE.Vector3, d: THREE.Vector3, far: number, still = false, me: unknown = null): { distance: number; normal: THREE.Vector3 } | null {
+    let best: { distance: number; normal: THREE.Vector3 } | null = this.cast(o, d, far); best = this.pane(o, d, best ? best.distance : far) ?? best;
+    { const h = this.solids.ray(o, d, best ? best.distance : far, still); if (h) best = h; }
+    if (!still) for (const b of this.bodies) { if (b.who === me) continue; const x = o.x - b.at.x, z = o.z - b.at.z, c = x * x + z * z - b.r * b.r; if (c <= 0 || Math.abs(o.y - b.at.y - 0.9) > 0.95 || c > (far + b.r) ** 2) continue; const a = d.x * d.x + d.z * d.z, e = x * d.x + z * d.z, h = e * e - a * c; if (e >= 0 || h <= 0) continue; const t = (-e - Math.sqrt(h)) / a; if (t < far && (!best || t < best.distance)) best = { distance: t, normal: new THREE.Vector3((x + d.x * t) / b.r, 0, (z + d.z * t) / b.r) }; }
     for (const b of this.blocks) {
       if (!b.root.visible || (still && Math.abs(b.speed) > 0.5)) continue; const x = o.x - b.root.position.x, z = o.z - b.root.position.z; if (x * x + z * z > (far + 3.2) ** 2) continue;
       // Into the car's own frame, where it is two boxes: the body, and the cabin on it. From inside one there is no way in, only out.
@@ -155,6 +177,27 @@ export class Town {
     }
     return best;
   }
+  private readonly bump = { x: 0, z: 0, deep: 0 };
+  /** What a car stands in, and the shortest way out of it: furniture, trees, other cars and people. */
+  knock(car: Block): { x: number; z: number; deep: number } | null {
+    const p = car.root.position, [lo, hi] = car.boxes[0]!, hx = (hi[0]! - lo[0]!) / 2, hz = (hi[2]! - lo[2]!) / 2, c = Math.cos(car.heading), s = Math.sin(car.heading), mz = (hi[2]! + lo[2]!) / 2, cx = p.x + mz * s, cz = p.z + mz * c, out = this.bump; out.deep = 0;
+    const take = (x: number, z: number, deep: number): void => { if (deep > out.deep) { out.x = x; out.z = z; out.deep = deep; } };
+    const round = (x: number, z: number, r: number): void => { const dx = cx - x, dz = cz - z, lx = -(dx * c - dz * s), lz = -(dx * s + dz * c), qx = Math.max(-hx, Math.min(hx, lx)), qz = Math.max(-hz, Math.min(hz, lz)); let nx = qx - lx, nz = qz - lz; const l = Math.hypot(nx, nz); let deep = r - l; if (deep <= 0) return; if (l > 1e-6) { nx /= l; nz /= l; } else { const ex = hx - Math.abs(lx), ez = hz - Math.abs(lz); if (ex < ez) { nx = -Math.sign(lx) || 1; nz = 0; deep = r + ex; } else { nx = 0; nz = -Math.sign(lz) || 1; deep = r + ez; } } take(nx * c + nz * s, -nx * s + nz * c, deep); };
+    // Two boxes on the ground: apart if there is any one of their four directions they are apart along.
+    const square = (x: number, z: number, c2: number, s2: number, ax: number, az: number): void => { const dx = cx - x, dz = cz - z; let deep = 1e9, bx = 0, bz = 0; const co = Math.abs(c * c2 + s * s2), si = Math.abs(s * c2 - c * s2); for (const [ux, uz, mine, its] of [[c, -s, hx, ax * co + az * si], [s, c, hz, ax * si + az * co], [c2, -s2, hx * co + hz * si, ax], [s2, c2, hx * si + hz * co, az]] as const) { const on = dx * ux + dz * uz, d = mine + its - Math.abs(on); if (d <= 0) return; if (d < deep) { deep = d; const w = on < 0 ? -1 : 1; bx = ux * w; bz = uz * w; } } take(bx, bz, deep); };
+    for (const q of this.solids.near(cx, cz, Math.hypot(hx, hz))) { if (q.top < p.y + 0.16 || q.y > p.y + 1.5) continue; if (q.r) round(q.x, q.z, q.r); else square(q.x, q.z, q.c, q.s, q.hx, q.hz); }
+    for (const b of this.blocks) { if (b === car || !b.root.visible) continue; const q = b.root.position; if (Math.abs(q.x - cx) + Math.abs(q.z - cz) > 9 || Math.abs(q.y - p.y) > 1.8) continue; const [l2, h2] = b.boxes[0]!, m = (h2[2]! + l2[2]!) / 2, c2 = Math.cos(b.heading), s2 = Math.sin(b.heading); square(q.x + m * s2, q.z + m * c2, c2, s2, (h2[0]! - l2[0]!) / 2, (h2[2]! - l2[2]!) / 2); }
+    for (const b of this.bodies) if (Math.abs(b.at.x - cx) + Math.abs(b.at.z - cz) < 6 && Math.abs(b.at.y - p.y) < 1.8) round(b.at.x, b.at.z, b.r);
+    return out.deep > 0 ? out : null;
+  }
+  /** How far back a camera may stay without its eye being in a post it has gone past. */
+  past(o: THREE.Vector3, d: THREE.Vector3, far: number, room: number): number {
+    const x = o.x + d.x * far, z = o.z + d.z * far, y = o.y + d.y * far, l = Math.hypot(d.x, d.z); let best = far; if (l < 0.2) return far; for (const q of this.solids.near(x, z, 1)) { if (!q.thin || y > q.top + room || y < q.y) continue; const r = (q.r || q.far) + room, px = o.x - q.x, pz = o.z - q.z, e = (px * d.x + pz * d.z) / l, c = px * px + pz * pz - r * r, h = e * e - c; if (c <= 0 || h <= 0 || e >= 0) continue; const s = Math.sqrt(h); if (far * l > -e - s && far * l < -e + s) best = Math.min(best, (-e - s) / l); } return best;
+  }
 }
+/** From the middle of somebody walking to the side of a thing. */ const REACH = 0.28;
+const DOWN = new THREE.Vector3(0, -1, 0), OUT = new THREE.Vector3(), WAY = new THREE.Vector3();
+/** Somebody afoot, as a post as thick as they are. */
+export interface Body { at: THREE.Vector3; r: number; who: unknown }
 /** Something that moves and is solid, as boxes in its own frame (its front is -z). */
 export interface Block { root: THREE.Object3D; heading: number; speed: number; boxes: [number[], number[]][] }
