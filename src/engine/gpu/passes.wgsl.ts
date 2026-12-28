@@ -308,10 +308,16 @@ fn finish(c0: vec3f, uv: vec2f) -> vec3f {
   let y = max(lumOf(c), 1e-5); let y2 = 0.18 * pow(y / 0.18, F.camera.y); return max(mix(vec3f(y2), c * (y2 / y), F.camera.z), vec3f(0.0));
 }
 fn eyeOpen() -> f32 { return eye4.w * clamp(F.ground.w * pow(F.meter.x / max(exp(eye4.x) * F.ground.w, 1e-4), F.meter.y), F.ground.w * F.meter.z, max(F.meter.w, F.ground.w)); }
+// Hair is laid on after the lens, so a head that is out of focus has its hair softened here.
+fn hairAt(q: vec2f) -> vec4f {
+  let h = textureSampleLevel(hair, linear, q, 0.0); if (F.shot.y <= 0.0) { return h; } let uv = F.crop.xy + q * F.crop.zw; var z = 1.0; var best = 1e9;
+  for (var k = 0; k < 2; k++) { let s = F.stillVP * (F.head[k] * vec4f(0.0, 1.6, 0.0, 1.0)); if (s.w < 0.1) { continue; } let d = distance((s.xy / s.w * 0.5 + 0.5 - uv) * s.w, vec2f(0.0)); if (d < best) { best = d; z = s.w; } }
+  let c = min(abs(1.0 / z - F.shot.x) * F.shot.y, 0.018); if (c * F.size.w < 1.0) { return h; } var sum = h; for (var i = 0; i < 12; i++) { let a = f32(i) * 2.39996; sum += textureSampleLevel(hair, linear, q + vec2f(cos(a) * F.size.w / F.size.z, sin(a)) * c * sqrt((f32(i) + 0.5) / 12.0) / F.crop.zw, 0.0); } return sum / 13.0;
+}
 fn screen(p0: vec2i, e: f32) -> vec3f { let p = clamp(p0, vec2i(0), vec2i(F.size.zw) - 1); var c = textureLoad(picture, p, 0).rgb; let uv = (vec2f(p) + 0.5) / F.size.zw;
   if (F.camera.x > 0.0) { let b = textureSampleLevel(blurred, linear, uv, 0.0); if (b.a > 0.0) { c = mix(c, b.rgb, b.a); } }
   if (F.air.z > 0.0) { c = mix(c, textureSampleLevel(glow, linear, uv, 0.0).rgb, F.air.z); }
-  if (F.crop.z > 0.0) { let q = (uv - F.crop.xy) / F.crop.zw; if (all(q > vec2f(0.0)) && all(q < vec2f(1.0))) { let h = textureSampleLevel(hair, linear, q, 0.0); c = c * (1.0 - h.a) + h.rgb; } } if (F.flags.w > 3.5) { return c; } return film(finish((c + flare(uv)) * e, uv) / 0.6); }
+  if (F.crop.z > 0.0) { let q = (uv - F.crop.xy) / F.crop.zw; if (all(q > vec2f(0.0)) && all(q < vec2f(1.0))) { let h = hairAt(q); c = c * (1.0 - h.a) + h.rgb; } } if (F.flags.w > 3.5) { return c; } return film(finish((c + flare(uv)) * e, uv) / 0.6); }
 /** The sun in the lens: a streak, a veil, and a few pale ghosts of the aperture strung through the middle. */
 fn flare(uv: vec2f) -> vec3f {
   if (F.camera.x <= 0.0 || eye4.z < 0.01) { return vec3f(0.0); } let s = F.stillVP * vec4f(F.keyDir.xyz, 0.0); let wide = vec2f(F.size.z / F.size.w, 1.0); let at = (s.xy / s.w * 0.5) * wide; let p = (uv - 0.5) * wide; let d = p - at; let r = length(d); var c = vec3f(0.0); let k = F.keyColour.rgb * eye4.z;
@@ -329,5 +335,8 @@ fn flare(uv: vec2f) -> vec3f {
   }
   // Corners a little darker, as a lens leaves them.
   let q = pos.xy / F.size.zw - 0.5; c *= 1.0 - F.camera.w * smoothstep(0.12, 0.62, dot(q, q) * 1.25);
-  return vec4f(mix(c * 12.92, 1.055 * pow(max(c, vec3f(1e-5)), vec3f(0.41666)) - 0.055, step(vec3f(0.0031308), c)), 1.0);
+  c = mix(c * 12.92, 1.055 * pow(max(c, vec3f(1e-5)), vec3f(0.41666)) - 0.055, step(vec3f(0.0031308), c));
+  // The last picture, laid over this one while a cut settles or two shots run into each other.
+  if (F.shot.z > 0.0 && all(textureDimensions(kept) == vec2u(F.size.zw))) { c = mix(c, textureLoad(kept, vec2i(pos.xy), 0).rgb, F.shot.z); }
+  return vec4f(c * (1.0 - F.shot.w), 1.0);
 }`;

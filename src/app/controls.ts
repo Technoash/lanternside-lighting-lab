@@ -21,6 +21,7 @@ export class Controls {
   private get fast(): boolean { return this.keys.has("ShiftLeft") || this.keys.has("ShiftRight") || this.push > 0.92 || this.dash; }
   private go(): number { return Math.max(-1, Math.min(1, this.axis(["KeyW", "ArrowUp"], ["KeyS", "ArrowDown"]) + this.stick.y + this.pad.move.y)); }
   private side(): number { return Math.max(-1, Math.min(1, this.axis(["KeyD", "ArrowRight"], ["KeyA", "ArrowLeft"]) + this.stick.x + this.pad.move.x)); }
+  /** Seconds since the player last turned the view. */ get looked(): number { return this.mode === "drive" ? this.idle : this.follow.looked; }
   cut(): void { this.snap = true; this.vy = 0; this.follow.cut(); }
   update(dt: number, cam: THREE.PerspectiveCamera, car: Car, town: Town): void {
     const pad = this.pad; pad.poll(dt); const push = Math.hypot(pad.move.x, pad.move.y); if (pad.held.has("ls") && push > 0.3) this.dash = true; else if (push < 0.3) this.dash = false; if (this.mode !== "her" && this.mode !== "him") cam.fov = BASE;

@@ -14,6 +14,7 @@ export class Follow {
   private readonly eye = new THREE.Vector3(); private readonly lead = new THREE.Vector3(); private away = 2.75; private over = 0; private pace = 0; private lean = 0; private wide = 0; private t = 0; private quiet = 9; private pull = 0; private snap = true; private home: number | null = null;
   /** The player has looked about: the camera is theirs. */
   look(dx: number, dy: number): void { this.yaw = wrap(this.yaw + dx); this.pitch = clamp(this.pitch + dy, -1.2, 0.75); this.quiet = 0; this.pull = 0; this.home = null; }
+  get looked(): number { return this.quiet; }
   /** Ask it round behind them. */
   behind(yaw: number): void { this.home = yaw; }
   cut(): void { this.snap = true; }

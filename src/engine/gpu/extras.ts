@@ -72,7 +72,7 @@ export class Extras {
     for (let i = LEVELS - 2; i >= 0; i--) this.k.rise!.run(p, { here: this.down.mips[i]!, below: i === LEVELS - 2 ? this.down.mips[i + 1]! : this.up.mips[i + 1]!, linear, oHalf: this.up.mips[i]! }, ...n(this.up, i));
   }
   /** Shutter and focus, from the half-size picture the glow has just made. */
-  lens(p: GPUComputePassEncoder, set: Set_): void { this.k.lens!.run(p, { F: this.F, ...set, half_: this.down.mips[0]!, linear: this.linear, oBlur: this.blur.view }, Math.ceil(this.blur.w / 8), Math.ceil(this.blur.h / 8)); }
+  lens(p: GPUComputePassEncoder, set: Set_): void { this.k.lens!.run(p, { F: this.F, ...set, half_: this.down.view, linear: this.linear, oBlur: this.blur.view }, Math.ceil(this.blur.w / 8), Math.ceil(this.blur.h / 8)); }
   get glowView(): GPUTextureView { return this.up.texture ? this.up.mips[0]! : this.blank; }
   /** The picture so blurred that only its broad light and dark are left. */
   get wideView(): GPUTextureView { return this.up.texture ? this.up.mips[LEVELS - 3]! : this.blank; }

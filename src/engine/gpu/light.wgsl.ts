@@ -40,9 +40,10 @@ struct Frame {
   rain: vec4f,       // how hard it falls, whether the sea lies at nought, how wet each of the two people is
   head: array<mat4x4f, 2>, // carries what is fixed to a head from the body at rest into the world
   probeOrigin: array<vec4f, 3>,
+  shot: vec4f,       // what is in focus: one over how far off it is (0, whatever is in the middle), how wide the lens is open; how much of the held picture shows; how dark
   dynPos: array<vec4f, ${MAX_DYNAMIC}>, dynDir: array<vec4f, ${MAX_DYNAMIC}>, dynColour: array<vec4f, ${MAX_DYNAMIC}>,
 };`;
-export const FRAME_FLOATS = 64 + 73 * 4 + 3 * 4 + MAX_DYNAMIC * 12;
+export const FRAME_FLOATS = 64 + 74 * 4 + 3 * 4 + MAX_DYNAMIC * 12;
 
 export const SURFACE_WGSL = /* wgsl */ `
 struct Coat { rough: f32, glow: f32 };

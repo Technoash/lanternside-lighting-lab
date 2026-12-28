@@ -181,14 +181,22 @@ fn moving(uv: vec2f) -> vec3f { // how far this place went since the last frame,
   let p = clamp(vec2i(uv * F.size.xy), vec2i(0), vec2i(F.size.xy) - 1); let d = textureLoad(gDepth, p, 0); if (d < 1.0) { return vec3f(textureLoad(gMotion, p, 0).zw, viewDepthOf(d)); }
   let w = normalize(worldAt(uv, 0.9999) - F.eye.xyz); let a = F.stillVP * vec4f(w, 0.0); let b = F.prevVP * vec4f(w, 0.0); return vec3f((a.xy / a.w - b.xy / max(b.w, 1e-4)) * 0.5, 4000.0);
 }
-fn coc(z: f32) -> f32 { let f = max(eye4.y, 0.02); let z0 = 1.0 / f; return min(abs(1.0 / z - f) * 0.0055 * smoothstep(4.5, 1.1, z0), 0.012); }
+// With somebody behind the camera (Frame.shot) the lens is a real one, at any distance; without, only what is held up close goes soft.
+fn coc(z: f32) -> f32 { if (F.shot.y > 0.0) { return min(abs(1.0 / z - F.shot.x) * F.shot.y, 0.018); } let f = max(eye4.y, 0.02); let z0 = 1.0 / f; return min(abs(1.0 / z - f) * 0.0055 * smoothstep(4.5, 1.1, z0), 0.012); }
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
   let size = vec2f(textureDimensions(oBlur)); if (any(vec2f(id.xy) >= size)) { return; } let uv = (vec2f(id.xy) + 0.5) / size; let me = moving(uv); var v = me.xy; var near = me.z; var far = 0.0;
   // Something fast close by smears over this place too.
   for (var i = 0; i < 8; i++) { let a = f32(i) * 0.7854; let q = moving(uv + vec2f(cos(a), sin(a)) * vec2f(0.010, 0.010 * size.x / size.y)); if (q.z < near * 0.96 && dot(q.xy, q.xy) > dot(v, v) * 1.5) { v = q.xy; near = q.z; } }
+  // And so does something soft in front of it: a soft thing has no hard edge, not even against what is sharp.
+  var front = 0.0; if (F.shot.y > 0.0) { for (var i = 0; i < 16; i++) { let a = f32(i) * 2.39996; let r = 0.017 * sqrt((f32(i) + 0.5) / 16.0); let z = moving(uv + vec2f(cos(a) * size.y / size.x, sin(a)) * r).z; if (z < me.z * 0.9) { let k = coc(z); if (k > r) { front = max(front, k); } } } }
   v *= 0.5 * clamp(0.0333 / max(F.clock.x, 0.004), 0.5, 1.6); if (F.flags.x > 0.5) { v = vec2f(0.0); } let l = length(v); v *= min(1.0, 0.022 / max(l, 1e-6)); let run = length(v * F.size.zw); let c = coc(me.z); far = c * F.size.w; let noise = fract(52.9829 * fract(dot(vec2f(id.xy), vec2f(0.0671, 0.00584))));
-  var sum = vec3f(0.0); var total = 0.0; let how = saturate(max((run - 1.2) / 2.5, (far - 0.8) / 2.0)); if (how <= 0.0) { /* Its colour all the same: read between two places, black here would leave a dark line round whatever is blurred. */ textureStore(oBlur, id.xy, vec4f(min(textureSampleLevel(half_, linear, uv, 0.0).rgb, vec3f(60.0)), 0.0)); return; }
+  var sum = vec3f(0.0); var total = 0.0; let how = saturate(max((run - 1.2) / 2.5, (far - 0.8) / 2.0)); if (how <= 0.0 && front <= 0.0) { /* Its colour all the same: read between two places, black here would leave a dark line round whatever is blurred. */ textureStore(oBlur, id.xy, vec4f(min(textureSampleLevel(half_, linear, uv, 0.0).rgb, vec3f(60.0)), 0.0)); return; }
   if (run > far) { for (var i = 0; i < 11; i++) { let t = (f32(i) + noise) / 11.0 - 0.5; let q = clamp(uv + v * t, vec2f(0.001), vec2f(0.999)); sum += min(textureSampleLevel(half_, linear, q, 0.0).rgb, vec3f(60.0)); total += 1.0; } }
-  else { for (var i = 0; i < 26; i++) { let r = sqrt((f32(i) + 0.5) / 26.0); let a = f32(i) * 2.39996 + noise * 6.283; let q = clamp(uv + vec2f(cos(a) * size.y / size.x, sin(a)) * r * c, vec2f(0.001), vec2f(0.999)); let z = moving(q).z; let w = select(saturate(coc(z) / max(r * c, 1e-5)), 1.0, z > me.z * 0.97); let s = min(textureSampleLevel(half_, linear, q, 0.0).rgb, vec3f(60.0)); sum += s * w; total += w; } }
-  textureStore(oBlur, id.xy, vec4f(sum / max(total, 1e-4), how));
+  else { for (var i = 0; i < 26; i++) { let r = sqrt((f32(i) + 0.5) / 26.0); let a = f32(i) * 2.39996 + noise * 6.283; let q = clamp(uv + vec2f(cos(a) * size.y / size.x, sin(a)) * r * c, vec2f(0.001), vec2f(0.999)); let z = moving(q).z; let w = select(saturate(coc(z) / max(r * c, 1e-5)), 1.0, z > me.z * 0.97); let s = min(textureSampleLevel(half_, linear, q, clamp(log2(far * 0.17), 0.0, 2.5)).rgb, vec3f(60.0)); sum += s * w; total += w; } }
+  var c1 = sum / max(total, 1e-4); var a1 = how;
+  if (front > 0.0 && front > c) {
+    var over = vec3f(0.0); var many = 0.0; for (var i = 0; i < 26; i++) { let r = front * sqrt((f32(i) + 0.5) / 26.0); let a = f32(i) * 2.39996 + noise * 6.283; let q = clamp(uv + vec2f(cos(a) * size.y / size.x, sin(a)) * r, vec2f(0.001), vec2f(0.999)); let z = moving(q).z; if (z < me.z * 0.9 && coc(z) > r) { over += min(textureSampleLevel(half_, linear, q, clamp(log2(front * F.size.w * 0.17), 0.0, 2.5)).rgb, vec3f(60.0)); many += 1.0; } }
+    let cover = many / 26.0; a1 = max(how, cover); if (many > 0.0) { c1 = mix(c1, over / many, cover / max(a1, 1e-4)); }
+  }
+  textureStore(oBlur, id.xy, vec4f(c1, a1));
 }`;

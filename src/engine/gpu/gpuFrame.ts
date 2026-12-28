@@ -66,7 +66,7 @@ export class GpuFrame {
       flicker: make("flicker", ["F", "tex:surface", "tex:masks", "tex:lumaNow", "tex:flickerWas", "samp:linear", "out:oHistory", "out:oFlicker"], FSR.FLICKER),
     };
     this.smooth = [false, true].map((on) => [1, 2, 4, 8].map((n) => make(`smooth ${n}`, ["F", ...LIGHT, "tex:gMotion", "tex:gColour", ...OUTS], P.smoothWgsl(n, on))));
-    const o = new Binds(d, ["F", "tex:picture", "eye4<vec4f", "tex:glow", "tex:wide", "tex:hair", "tex:blurred", "samp:linear"], GPUShaderStage.FRAGMENT), module = d.createShaderModule({ label: "output", code: o.wgsl + P.OUTPUT });
+    const o = new Binds(d, ["F", "tex:picture", "eye4<vec4f", "tex:glow", "tex:wide", "tex:hair", "tex:blurred", "tex:kept", "samp:linear"], GPUShaderStage.FRAGMENT), module = d.createShaderModule({ label: "output", code: o.wgsl + P.OUTPUT });
     this.outputKernel = { bind: o, ready: d.createRenderPipelineAsync({ label: "output", layout: o.layout, vertex: { module }, fragment: { module, targets: [{ format: gpu.format }] }, primitive: { topology: "triangle-list" } }).then((p) => { this.output = p; }) };
   }
   async ready(): Promise<void> { const all = await Promise.allSettled([...Object.values(this.k).map((k) => k.ready), ...this.smooth.flat().map((k) => k.ready), this.outputKernel.ready, this.extras.ready, this.people.ready, this.sky.ready, this.rain.ready]), bad = all.find((r) => r.status === "rejected"); if (bad) throw (bad as PromiseRejectedResult).reason; }
@@ -75,6 +75,13 @@ export class GpuFrame {
   /** The town's light has to be gathered again: this copy of the probes has not been kept while the other frame ran. */
   wake(): void { this.restart = this.snap = true; this.cache.forget(); }
   reset(): void { this.restart = this.snap = true; }
+  /** Frame.shot, set by whoever is behind the camera (app/director.ts). */ shot: number[] = [0, 0, 0, 0]; private kept: Sheet | null = null;
+  /** Keep the picture now shown, to lay over the next ones while they settle: a cut or a slow join. */
+  hold(): void {
+    const w = this.canvas.width, h = this.canvas.height; if (w < 8 || !this.output || !this.picture[1]!.w) return; this.kept ??= new Sheet(this.device, this.gpu.format, GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING); this.spareKept ??= new Sheet(this.device, this.gpu.format, GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING); this.spareKept.size(w, h);
+    const e = this.device.createCommandEncoder(), p = e.beginRenderPass({ label: "hold", colorAttachments: [{ view: this.spareKept.view, loadOp: "clear", storeOp: "store" }] }); p.setPipeline(this.output); p.setBindGroup(0, this.outputKernel.bind.with(this.outputs(this.picture[1]!))); p.draw(3); this.rain.draw(p, this.frame, this.eye, this.s.depth.view); p.end(); this.device.queue.submit([e.finish()]); [this.kept, this.spareKept] = [this.spareKept, this.kept];
+  }
+  private spareKept: Sheet | null = null;
   finish(): Promise<undefined> { return this.device.queue.onSubmittedWorkDone(); }
 
   /** The shown picture's bytes, top row first, red green blue alpha: for scripts, where a canvas cannot always be photographed. */
@@ -86,7 +93,7 @@ export class GpuFrame {
     p.setPipeline(this.output); p.setBindGroup(0, this.outputKernel.bind.with(this.outputs(this.picture[1]!))); p.draw(3); this.rain.draw(p, this.frame, this.eye, this.s.depth.view); p.end(); e.copyTextureToBuffer({ texture: t }, { buffer: b, bytesPerRow: row }, [w, h]); d.queue.submit([e.finish()]); await b.mapAsync(GPUMapMode.READ);
     const a = new Uint8Array(b.getMappedRange()), data = new Uint8Array(w * h * 4), swap = this.gpu.format === "bgra8unorm"; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (let k = 0; k < 4; k++) data[(y * w + x) * 4 + k] = a[y * row + x * 4 + (swap && k < 3 ? 2 - k : k)]!; b.destroy(); t.destroy(); return { width: w, height: h, data };
   }
-  private outputs(picture: Sheet): Record<string, GPUTextureView | GPUBuffer | GPUSampler> { return { F: this.frame, picture: picture.view, eye4: this.eye, glow: this.extras.glowView, wide: this.extras.wideView, hair: this.crop ? this.extras.hairColour.view : this.extras.none, blurred: this.lens ? this.extras.blur.view : this.extras.none, linear: this.linear }; }
+  private outputs(picture: Sheet): Record<string, GPUTextureView | GPUBuffer | GPUSampler> { return { F: this.frame, picture: picture.view, eye4: this.eye, glow: this.extras.glowView, wide: this.extras.wideView, hair: this.crop ? this.extras.hairColour.view : this.extras.none, blurred: this.lens ? this.extras.blur.view : this.extras.none, kept: this.kept?.view ?? this.extras.none, linear: this.linear }; }
   private fill(i: GpuInput): void {
     const f = this.data, c = i.camera, u = i.sky, rgb = (k: string): number[] => (u[k]!.value as THREE.Color).toArray(), s = this.scene.uniforms, v3 = (v: THREE.Vector3): number[] => [v.x, v.y, v.z];
     f.set(c.projectionMatrix.clone().multiply(c.matrixWorldInverse).elements, 0); f.set(i.stillVP.elements, 16); f.set(i.prevVP.elements, 32); f.set(i.invVP.elements, 48); let o = 64; const put = (...v: number[]): void => { f.set(v, o); o += 4; }, on = (b: boolean): number => (b ? 1 : 0);
@@ -94,6 +101,7 @@ export class GpuFrame {
     put(...i.prevDepthRow.toArray()); put(...v3(c.position), i.frame % 4096); put(i.width, i.height, i.shownWidth, i.shownHeight); put(i.jitter.x, i.jitter.y, this.wasJitter.x, this.wasJitter.y); put(c.near, c.far, i.exposure, i.mipBias);
     put(...rgb("zenith"), u.starLight!.value as number); put(...rgb("horizon"), i.sunRadius); put(...rgb("ground"), i.exposure); put(...rgb("keyColour"), i.view ? 0 : i.sharpen); put(...v3(u.keyDir!.value as THREE.Vector3), this.snap ? 1 : 1 - Math.exp(-1.6 * i.dt)); put(...v3(s.topScale!.value as THREE.Vector3), i.bounce); put(...v3(s.topOffset!.value as THREE.Vector3), i.samples);
     put(on(this.restart), on(this.restart), on(i.mirrors), i.view); put(Math.floor(8 * (i.shownWidth / i.width) ** 2), l.dynCount!.value as number, on(i.tight), this.cache.seed); put(i.smart ? 0 : step[0]!, i.smart ? 0 : step[1]!, i.smart ? 1 : i.bounceRate, i.smart ? i.keep : 0); put(i.wet, i.haze, i.view ? 0 : i.glow, i.time); put(i.wind.x, i.wind.y, i.wind.z, this.extras.share); put(...i.hairColour, this.extras.guides); put(...(this.crop ?? [0, 0, 0, 0])); this.cameraAt = o * 4; put(...(i.view ? [0, 1, 1, 0] : i.camera_)); put(...i.meter); f.set(i.faces, o); for (let p = 0; p < 2; p++) f.set(p ? this.extras.colour : i.hairColour, o + p * 24 + 20); o += 64; put(...this.sky.frame.slice(0, 4)); put(...this.sky.frame.slice(4)); put(i.dt, this.lastDt, on(i.jump || this.people.isNew || this.extras.restyled), 0); put(i.rain, on(i.shore), ...this.damp); this.lastDt = i.dt; f.set(i.heads, o); o += 32; for (const p of this.cache.origin) put(...v3(p), 0);
+    put(...this.shot);
     for (const k of ["dynPos", "dynDir", "dynColour"]) for (const v of l[k]!.value as THREE.Vector4[]) put(...v.toArray()); this.wasJitter.copy(i.jitter); this.snap = false; this.device.queue.writeBuffer(this.frame, 0, f);
   }
   private resize(i: GpuInput): void {
