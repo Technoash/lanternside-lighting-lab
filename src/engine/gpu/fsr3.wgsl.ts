@@ -93,8 +93,8 @@ ${shared ? body("F.size.xy") : head("F.size.xy")}
   var shade = 0.0; for (var m = 0; m < 3; m++) { let c = textureSampleLevel(change, linear, vUv, f32(m)).rg; shade = max(shade, abs(c.x * c.y)); } shade = saturate(shade);
   let there = textureLoad(surface, back, 0); let v = velocity4K(mv); var diverge = 0.0; if (v > 0.01) { diverge = (1.0 - saturate(velocity4K(there.xy) / v)) * minOverMax(there.z, s.z, 0.0) * saturate(v / 10.0); }
   var kept = 0.0; if (!restart && inside(was)) { kept = saturate(textureSampleLevel(keepWas, linear, was, 0.0).r); } kept = mix(kept, 0.0, shade); kept = mix(kept, min(-1.0 / 3.0, kept), gone); kept *= step(1.5, floor(kept * 100.0 + 0.5));
-  // The sea moves without any motion to follow: trust its past less.
-  if (abs(decodeSurface(textureLoad(gColour, at, 0).a).rough - 0.0572) < 0.003) { diverge = max(diverge, 0.55); kept = min(kept, 0.0); }
+  // Ripples cross the water without any motion to follow: trust its past less. The sea's own rise and fall is known, and its foam and edges need their past to be smooth.
+  if (abs(decodeSurface(textureLoad(gColour, at, 0).a).rough - 0.0572) < 0.003) { if (textureLoad(gColour, at, 0).g > 0.5) { diverge = max(diverge, 0.08); } else { diverge = max(diverge, 0.55); kept = min(kept, 0.0); } }
   textureStore(oMasks, at, vec4f(diverge, gone, shade, saturate(kept))); textureStore(oKeep, at, vec4f(saturate(kept + 1.0 / 3.0), thinLine(at), 0.0, 1.0));
 }`;
 export const FLICKER = COMMON + /* wgsl */ `

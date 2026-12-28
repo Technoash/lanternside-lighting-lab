@@ -38,7 +38,9 @@ Moving them: each file under `gpu/` is one pass with the numbers it needs in `Fr
 
 ## Not ready
 
-- **Reflections in puddles** trail a little behind when the view turns or the car moves.
+- **The sea.** Waves, foam, wet sand and the view from under water are in (`town/sea.ts`, `gpu/seaPass.ts`, about 0.7 ms in a street). `sea.mjs` checks that the picture and a swimmer agree on where the water is, and they do. It still fails on the waterline: with time stopped, up to 0.08% of the picture jumps from frame to frame on the beach and 0.18% from 220 m up, against a limit of 0.05%.
+- **Wet streets at dusk.** `street-dusk-heavy-stand` is just over its limit for lag (1.55 against 1.5), since reflections on wet ground were made to keep more of their past. Its grain, specks and flicker went down.
+- **Reflections in puddles** of things that move trail a little behind them.
 - **Crowd and traffic.** Good enough to test light with. Cars jump lanes at the end of a street, nobody crosses a road, and the game has its own of both.
 - **Sound.** Built, measured and running at about 0.6 ms a frame on the processor ([SOUND.md](SOUND.md)), but nobody has listened to it yet.
 - **Skirts at a run on stairs.** Up to a tenth of the calf can show from behind.

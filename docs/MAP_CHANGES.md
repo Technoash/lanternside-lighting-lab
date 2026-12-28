@@ -15,6 +15,7 @@ drawn. A town exported again without these rules needs the same repairs again.
 | `src/town/surfaces.ts`, from the names of the materials | Section 9 |
 | `src/engine/gpu/grass.wgsl.ts`, while drawing | Section 10 |
 | `src/town/leaves.ts`, as a tile is unpacked | Section 11 |
+| `scripts/seabed.mjs`, from the packed tiles, and the sea's shaders | Section 12 |
 
 Counts are for two towns: the sample in this repository, and the V2 town.
 
@@ -172,6 +173,28 @@ card, bigger and with fewer holes, which gives the same shade for less time. Cli
 - Keep every lobe closed and apart from its neighbours: they are told apart by the corners they share.
 - Sprigs of the map's own are cards of four corners, two triangles one after the other, with the picture square on the card.
 - Spiky plants in planters are single flat triangles, seen from one side only. Give them a back, and more than one blade.
+
+## 12. The sea and its bed
+
+**Seen:** a flat sheet for a sea, with a flickering edge from the air.
+
+**Changed:** the flat sheet at a height of nought is not drawn. Waves are, over a bed read from the ground tiles by `scripts/seabed.mjs`, which writes
+`sea.bin` beside them: how high the ground is every 4 m, how late the swell arrives, and how open each place is to it. Waves slow, steepen, turn toward
+the beach and break by that depth, so the shape of the bed decides what the sea looks like.
+
+**Run `node scripts/seabed.mjs <folder>` again whenever a coast changes.** Without a `sea.bin` a town has no waves.
+
+**Faults of the map that now show**
+- A step of about 0.4 m across the beach where `sand` meets `land`. A wave runs up to it and stops along a straight line.
+- A strip under the pier that dips below the beach on either side of it.
+- Saw-toothed edges between sand and grass, and a dip behind the top of the beach where water would stand.
+
+**Rule for the terrain**
+- The bed carries on under the sea as real ground, out to at least **8 m** deep or 300 m from land, in one piece with the beach. No step taller than 5 cm.
+- A beach falls about 1 in 20 to 1 in 40 through the waterline. Steeper and waves only slap; flatter and they die far out.
+- A bar or a trough gives a second line of breakers. Sheltered water needs a headland or a wall, not a lower sea.
+- Sea walls, piles and rocks go down to the bed.
+- Say which water is sea and which is a pond, on the material. The lab tells them apart by height alone.
 
 ## What to do first in V3
 
