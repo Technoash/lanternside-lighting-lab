@@ -1,25 +1,25 @@
 // Words for the signs. The town's own lettering is cut from a font this lab doesn't have, so boards arrive blank: this
 // finds each one, decides what it should say, and sets it in the browser's own type on one shared sheet.
 import * as THREE from "three";
-const W = 2048, COLS = 2, ROWS = 32, WIDE = W / COLS, HIGH = W / ROWS;
+const W = 2048, COLS = 2, ROWS = 32, WIDE = W / COLS, HIGH = W / ROWS, /** How much of a row is laid on the board: capitals in the middle, room for a tail below. */ TALL = 56;
 /** Shops that never were, for boards whose building has no name. */
 const SHOPS = ["Gull and Anchor", "Marlow Books", "Tidewater Café", "Harbour Hardware", "The Copper Kettle", "Pike and Sons", "Saltmarsh Bakery", "Corner Grocer", "Lantern Records", "Bright and Early", "The Net Loft", "Ferry Cycles", "Beacon Pharmacy", "Quayside Barber", "Wren and Finch", "Low Tide Surf", "Old Mill Deli", "Pebble Gifts", "Northside Laundry", "The Tin Fish", "Merrow Florist", "Sandpiper Toys", "Ropewalk Café", "Star Noodle House", "Cove Optical", "Hazel and Oak", "Captain's Chips", "Blue Door Studio", "Juniper Vintage", "Seaview Lettings"];
 const FACES = ["600 44px Georgia, 'Times New Roman', serif", "700 42px 'Helvetica Neue', Arial, sans-serif", "italic 600 45px Georgia, serif", "700 40px 'Trebuchet MS', Verdana, sans-serif", "800 42px 'Avenir Next', 'Segoe UI', Arial, sans-serif"];
 interface Board { at: THREE.Vector3; n: THREE.Vector3; w: number; h: number; dark: boolean }
 export class Signs {
   readonly sheet = document.createElement("canvas"); private readonly g: CanvasRenderingContext2D; private readonly rows = new Map<string, { row: number; wide: number }>(); version = 0; /** Newly set words wait a moment, so a street of shops makes one upload. */ get busy(): boolean { return performance.now() - this.last < 400; } private last = 0;
-  constructor() { this.sheet.width = this.sheet.height = W; this.g = this.sheet.getContext("2d", { willReadFrequently: true })!; this.g.fillStyle = "#fff"; this.g.textBaseline = "middle"; }
+  constructor() { this.sheet.width = this.sheet.height = W; this.g = this.sheet.getContext("2d", { willReadFrequently: true })!; this.g.fillStyle = "#fff";  }
   /** Where some words are on the sheet, set now if they never were. */
   private find(words: string, face: number): { row: number; wide: number } {
     const key = `${face}:${words}`; let r = this.rows.get(key); if (r) return r; const n = this.rows.size; if (n >= COLS * ROWS) return [...this.rows.values()][n % 7]!;
-    const g = this.g, x = (n % COLS) * WIDE, y = Math.floor(n / COLS) * HIGH; g.font = FACES[face]!; const wide = Math.min(WIDE - 24, g.measureText(words).width); g.save(); g.beginPath(); g.rect(x, y, WIDE, HIGH); g.clip(); g.fillText(words, x + 12, y + HIGH / 2 + 2, WIDE - 24); g.restore(); this.version++; this.last = performance.now(); r = { row: n, wide }; this.rows.set(key, r); return r;
+    const g = this.g, x = (n % COLS) * WIDE, y = Math.floor(n / COLS) * HIGH; g.font = FACES[face]!; const wide = Math.min(WIDE - 24, g.measureText(words).width); g.save(); g.beginPath(); g.rect(x, y, WIDE, HIGH); g.clip(); g.fillText(words, x + 12, y + HIGH / 2 + g.measureText("H").actualBoundingBoxAscent / 2, WIDE - 24); g.restore(); this.version++; this.last = performance.now(); r = { row: n, wide }; this.rows.set(key, r); return r;
   }
   /** One mesh of lettering for some boards. */
   letter(boards: { board: Board; words: string; face: number }[]): THREE.BufferGeometry {
     const n = boards.length, pos = new Float32Array(n * 12), nrm = new Int8Array(n * 16), tint = new Uint8Array(n * 16), uv = new Float32Array(n * 8), index = new Uint16Array(n * 6), up = new THREE.Vector3(0, 1, 0), right = new THREE.Vector3(), p = new THREE.Vector3();
     boards.forEach(({ board: b, words, face }, i) => {
-      const { row, wide } = this.find(words, face), aspect = wide / 46; let h = b.h * 0.62, w = h * aspect; const most = b.w * 0.84; if (w > most) { h *= most / w; w = most; } right.crossVectors(up, b.n).normalize(); const x = (row % COLS) * WIDE, y = Math.floor(row / COLS) * HIGH;
-      [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]].forEach(([s, t], c) => { p.copy(b.at).addScaledVector(b.n, 0.014).addScaledVector(right, s! * w).addScaledVector(up, t! * h); const o = i * 4 + c; pos.set([p.x, p.y, p.z], o * 3); nrm.set([b.n.x * 127, b.n.y * 127, b.n.z * 127, 0], o * 4); const v = b.dark ? [240, 232, 212] : [48, 46, 52]; tint.set([...v, 255], o * 4); uv.set([(x + 12 + (s! + 0.5) * wide) / W, 1 - (y + HIGH / 2 + 2 - t! * 46) / W], o * 2); });
+      const { row, wide } = this.find(words, face), aspect = wide / TALL; let h = b.h * 0.755, w = h * aspect; const most = b.w * 0.84; if (w > most) { h *= most / w; w = most; } right.crossVectors(up, b.n).normalize(); const x = (row % COLS) * WIDE, y = Math.floor(row / COLS) * HIGH;
+      [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]].forEach(([s, t], c) => { p.copy(b.at).addScaledVector(b.n, 0.014).addScaledVector(right, s! * w).addScaledVector(up, t! * h); const o = i * 4 + c; pos.set([p.x, p.y, p.z], o * 3); nrm.set([b.n.x * 127, b.n.y * 127, b.n.z * 127, 0], o * 4); const v = b.dark ? [240, 232, 212] : [48, 46, 52]; tint.set([...v, 255], o * 4); uv.set([(x + 12 + (s! + 0.5) * wide) / W, 1 - (y + HIGH / 2 - t! * TALL) / W], o * 2); });
       index.set([0, 1, 2, 0, 2, 3].map((k) => k + i * 4), i * 6);
     });
     const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.setAttribute("normal", new THREE.BufferAttribute(nrm, 4, true)); g.setAttribute("tint", new THREE.BufferAttribute(tint, 4, true)); g.setAttribute("leafUv", new THREE.BufferAttribute(uv, 2)); g.setIndex(new THREE.BufferAttribute(index, 1)); g.computeBoundingBox(); g.computeBoundingSphere(); return g;
