@@ -270,7 +270,7 @@ ${HEAD}
   let depth = textureLoad(gDepth, at, 0); var v = worldAt(vUv, depth) - F.eye.xyz; let dist = length(v); v /= dist; if (depth >= 1.0) { textureStore(oLit, at, vec4f(skyView(v), 1.0)); return; }
   let g = textureLoad(gColour, at, 0); let m = textureLoad(gMotion, at, 0); let base = g.rgb * g.rgb; let N = octDecode(m.xy); let coat = decodeSurface(g.a);
   let D4 = textureLoad(tDirect, at, 0); let D = D4.rgb; let B = textureLoad(tBounce, at, 0).rgb; let water = abs(coat.rough - ${WATER_ROUGH}) < 0.003; var c = base * (D + select(B, vec3f(0.0), water)); if (coat.glow > 0.0) { c = base * coat.glow; }
-  if (coat.rough < 0.4 && coat.glow == 0.0) { let k = 1.0 - max(0.0, abs(dot(v, N))); c = mix(c, textureLoad(tMirror, at, 0).rgb, (0.04 + 0.96 * k * k * k * k * k) * select(1.0, smoothstep(0.02, 0.45, B.r), water)); }
+  if (coat.rough < 0.4 && coat.glow == 0.0) { let k = 1.0 - max(0.0, abs(dot(v, N))); c = mix(c, textureLoad(tMirror, at, 0).rgb, (0.04 + 0.96 * k * k * k * k * k) * (1.0 - smoothstep(0.355, 0.4, coat.rough)) /* a drying road loses its reflections by degrees */ * select(1.0, smoothstep(0.02, 0.45, B.r), water)); }
   c = haze(c, v, dist); let view = i32(F.flags.w);
   switch (view) { case 1: { c = D + B; } case 2: { c = B; } case 3: { c = D; } case 4: { c = vec3f(0.5) + vec3f(m.zw * 40.0, 0.0); } case 5: { c = N * 0.5 + 0.5; } case 7: { c = select(vec3f(D4.a / 64.0), vec3f(1.0, 0.1, 0.1), D4.a < 3.0); } default: {} }
   textureStore(oLit, at, vec4f(c, 1.0));

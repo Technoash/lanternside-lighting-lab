@@ -35,7 +35,7 @@ ${GUST}
 export const HAIR_LIGHT = SURFACE_WGSL + RAYS_WGSL(256) + /* wgsl */ `
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
   let k = id.x; let far = arrayLength(&now) / 2u; if (k >= far) { return; } seed(vec2u(k, 77u), u32(F.eye.w)); let o = now[far + k]; let a = rnd(); let b = rnd(); let c = rnd(); let P = now[k].xyz + (vec3f(a, b, c) - 0.5) * 0.012 + o.xyz * 0.004;
-  var key = vec3f(0.0); if (F.keyDir.y > -0.02) { let u = vec2f(rnd(), rnd()); key = transmitted(P, coneDir(F.keyDir.xyz, u, 0.02), 3000.0); }
+  var key = vec3f(0.0); if (F.keyDir.y > -0.02) { let u = vec2f(rnd(), rnd()); key = cloudOver(P) * transmitted(P, coneDir(F.keyDir.xyz, u, 0.02), 3000.0); }
   var lamp = vec3f(0.0); var way = vec3f(0.0); let l = pickLamp(P, vec3f(0.0), rnd()); if (l.ok) { let d = l.at - P; let r = length(d); way = d / r; lamp = l.e * transmitted(P, way, max(0.05, r - 0.3)); }
   // Deeper in, less of the sky: how far out this point stands says how deep it is.
   let sky = probeLight(P + o.xyz * 0.12, o.xyz, 0.667) * mix(0.5, 1.0, saturate(o.w / 0.03)); let e = select(0.08, 1.0, F.flags.x > 0.5 || F.clock.z > 0.5); let y = dot(lamp, vec3f(0.33));
@@ -60,14 +60,15 @@ fn point(h: Hair, n: u32, s: f32, fixedHair: bool) -> vec3f {
   let w = vec3f(h.root.w, h.w, 1.0 - h.root.w - h.w); let p = guide(a, t) * w.x + guide(b, t) * w.y + guide(c, t) * w.z; let r = guide(a, 0.0) * w.x + guide(b, 0.0) * w.y + guide(c, 0.0) * w.z;
   // Drawn together in locks toward the tip, waving a little, with the odd one that goes its own way.
   let lock = floor(rand(n * 7u) * 3.0); let stray = select(1.0, 5.0, rand(n * 3u + 1u) > 0.965); let turn = rand(n * 5u + 2u) * 6.283; let wave = 0.0022 * s * stray + 0.0035 * s * s; let phase = s * (9.0 + 4.0 * rand(a * 11u)) + rand(a * 13u) * 6.283 + turn * 0.25;
-  return p + ((F.head[u32(h.pad)] * vec4f(h.root.xyz, 1.0)).xyz - r) * mix(1.0, 0.42 + 0.1 * lock, s) + vec3f(sin(phase), 0.35 * sin(phase * 1.7 + turn), cos(phase)) * wave + vec3f(cos(turn), 0.0, sin(turn)) * 0.004 * s * (stray - 1.0) * 0.6;
+  return p + ((F.head[u32(h.pad)] * vec4f(h.root.xyz, 1.0)).xyz - r) * mix(1.0, (0.42 + 0.1 * lock) * (1.0 - 0.5 * damp) /* wet hair hangs together */, s) + vec3f(sin(phase), 0.35 * sin(phase * 1.7 + turn), cos(phase)) * wave * (1.0 - 0.5 * damp) + vec3f(cos(turn), 0.0, sin(turn)) * 0.004 * s * (stray - 1.0) * 0.6;
 }
 fn bell(b: f32, x: f32) -> f32 { return exp(-0.5 * x * x / (b * b)) / (2.5066 * b); }
 fn fresnel(c: f32) -> f32 { return 0.0466 + 0.9534 * pow(1.0 - saturate(c), 5.0); }
 // A hair is a tinted glass rod: light glances off its scales, passes through it, or goes in, turns round and comes out coloured.
 // Karis's fit of Marschner's three paths.
+/** How wet the head is. */ var<private> damp: f32 = 0.0;
 fn strand(L: vec3f, V: vec3f, T: vec3f, C: vec3f) -> vec3f {
-  let sl = clamp(dot(T, L), -1.0, 1.0); let sv = clamp(dot(T, V), -1.0, 1.0); let vl = dot(V, L); let cd = cos(0.5 * abs(asin(sv) - asin(sl))); let lp = L - sl * T; let vp = V - sv * T; let cp = dot(lp, vp) / sqrt(dot(lp, lp) * dot(vp, vp) + 1e-4); let ch = sqrt(saturate(0.5 + 0.5 * cp)); let m = sl + sv; let rough = 0.30; let b = rough * rough;
+  let sl = clamp(dot(T, L), -1.0, 1.0); let sv = clamp(dot(T, V), -1.0, 1.0); let vl = dot(V, L); let cd = cos(0.5 * abs(asin(sv) - asin(sl))); let lp = L - sl * T; let vp = V - sv * T; let cp = dot(lp, vp) / sqrt(dot(lp, lp) * dot(vp, vp) + 1e-4); let ch = sqrt(saturate(0.5 + 0.5 * cp)); let m = sl + sv; let rough = 0.30 - 0.05 * damp; let b = rough * rough;
   var S = vec3f(bell(b, m + 0.07) * 0.25 * ch * fresnel(sqrt(saturate(0.5 + 0.5 * vl))));
   let a = 1.0 / (1.19 / cd + 0.36 * cd); let h = ch * (1.0 + a * (0.6 - 0.8 * cp)); let f = 1.0 - fresnel(cd * sqrt(saturate(1.0 - h * h))); S += bell(b * 0.7, m - 0.035) * exp(-3.65 * cp - 3.98) * f * f * pow(C, vec3f(0.5 * sqrt(max(0.0, 1.0 - h * h * a * a)) / cd));
   let g = fresnel(cd * 0.5); S += bell(b * 2.2, m - 0.14) * exp(17.0 * cp - 16.78) * (1.0 - g) * (1.0 - g) * g * pow(C, vec3f(0.8 / cd)); return S;
@@ -78,9 +79,9 @@ fn scattered(L: vec3f, V: vec3f, T: vec3f, C: vec3f) -> vec3f { let n = normaliz
 fn packed(c0: vec3f) -> u32 { let c = clamp(c0, vec3f(0.0), vec3f(6.0e4)); let top = max(c.r, max(c.g, c.b)); let e = clamp(i32(floor(log2(max(top, 1e-9)))) + 1, -15, 16); let q = vec3u(min(round(c * exp2(f32(9 - e))), vec3f(511.0))); return q.r | (q.g << 9u) | (q.b << 18u) | (u32(e + 15) << 27u); }
 @compute @workgroup_size(32) fn main(@builtin(global_invocation_id) id: vec3u) {
   let n = id.x; let last = arrayLength(&hairs); let loose = u32(F.wind.w * f32(last)); if (n >= last) { return; } let h = hairs[n]; let brow = (h.ids.x & 0xffffu) >= u32(F.hair.w); if (!brow && n > loose + 64u) { return; }
-  let end = select(0.80 + 0.20 * rand(n + 9u), 1.0, brow); let own = rand(n + 101u); let dye = F.face[u32(h.pad) * 6u + 5u].rgb; var P: array<vec3f, ${STEPS + 1}>; for (var i = 0u; i <= ${STEPS}u; i++) { P[i] = point(h, n, f32(i) / ${STEPS}.0 * end, brow); }
+  damp = F.rain[2u + min(u32(h.pad), 1u)]; let end = select(0.80 + 0.20 * rand(n + 9u), 1.0, brow); let own = rand(n + 101u); let dye = pow(F.face[u32(h.pad) * 6u + 5u].rgb, vec3f(1.0 + 0.15 * damp)) * (1.0 - 0.38 * damp); var P: array<vec3f, ${STEPS + 1}>; for (var i = 0u; i <= ${STEPS}u; i++) { P[i] = point(h, n, f32(i) / ${STEPS}.0 * end, brow); }
   // Cropped hair points every way: its glints would be sparks, not a sheen.
-  let shine = select(1.0, 0.30, h.pad > 0.5) * mix(0.35, 1.0, smoothstep(0.25, 0.9, F.wind.w)); let key = F.keyColour.rgb * 3.1416;
+  let shine = select(1.0, 0.30, h.pad > 0.5) * mix(0.35, 1.0, smoothstep(0.25, 0.9, F.wind.w)) * (1.0 + 0.3 * damp); let key = F.keyColour.rgb * 3.1416;
   for (var i = 0u; i <= ${STEPS}u; i++) {
     let s0 = f32(i) / ${STEPS}.0; let at = min(u32(s0 * end * ${POINTS - 1}.0), ${POINTS - 1}u); let k = ((h.ids.x & 0xffffu) * ${POINTS}u + at) * 3u; let k2 = ((h.ids.x >> 16u) * ${POINTS}u + at) * 3u; let sky = (lit[k] + lit[k2]) * 0.5; let way = lit[k + 2u].xyz + lit[k2 + 2u].xyz;
     let T = normalize(P[min(i + 1u, ${STEPS}u)] - P[max(i, 1u) - 1u] + vec3f(1e-7)); let V = normalize(F.eye.xyz - P[i]); let calm = 1.0 - smoothstep(0.25, 0.9, F.wind.w); /* A few wide ribbons stand for many hairs far off: each is their average, not one of them. */ var C = dye * mix(0.72 + 0.56 * own, 1.0, calm * 0.85) * mix(mix(0.72, 1.25, s0 * s0), 0.95, calm); if (brow) { C = min(dye * 0.42, vec3f(0.045)); }
@@ -139,14 +140,20 @@ export const HAZE = SURFACE_WGSL + RAYS_WGSL(256) + /* wgsl */ `
     let old = textureSampleLevel(hazeWas, linear, was, 0.0); let air = (1.0 - now.a) / max(1.0 - old.a, 1e-4); let same = smoothstep(0.6, 0.9, min(air, 1.0 / max(air, 1e-4))); now = vec4f(mix(old.rgb * min(air, 4.0), now.rgb, mix(0.2, 0.05, same)), now.a);
   } textureStore(oHaze, id.xy, now);
 }`;
+/** How wet a place on one of the two people is, from the shoulders down: world.wgsl.ts darkens it by the same measure. */
+const DAMP = /* wgsl */ `fn dampAt(P: vec3f) -> f32 { if (F.rain.z + F.rain.w <= 0.0) { return 0.0; } let a = (F.head[0] * vec4f(0.0, 1.6, 0.0, 1.0)).xyz - P; let b = (F.head[1] * vec4f(0.0, 1.6, 0.0, 1.0)).xyz - P; let his = dot(b, b) < dot(a, a); return smoothstep(0.15, 0.6, select(F.rain.z, F.rain.w, his) * 2.4 - max(0.0, select(a.y, b.y, his) - 0.18)); }`;
 /** The air laid over the picture, from half size: neighbours at a like distance only, or a lamp's halo would leak round a wall. Then the shine on skin and eyes. */
-export const AIR = SURFACE_WGSL + /* wgsl */ `
+export const AIR = SURFACE_WGSL + DAMP + /* wgsl */ `
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
   if (any(id.xy >= vec2u(F.size.xy))) { return; } let at = vec2i(id.xy); var c = textureLoad(lit, at, 0).rgb; let stored = textureLoad(gDepth, at, 0); let z = viewDepthOf(stored); let coat = decodeSurface(textureLoad(gColour, at, 0).a);
   if (stored < 1.0 && abs(coat.rough - 0.531) < 0.003) {
-    let P = worldAt((vec2f(at) + 0.5) / F.size.xy, stored); let V = normalize(F.eye.xyz - P); let N = octDecode(textureLoad(gMotion, at, 0).xy); let L = F.keyDir.xyz; let nl = dot(N, L); let H = normalize(L + V); let nh = saturate(dot(N, H)); let k = pow(1.0 - saturate(dot(V, H)), 5.0); let D4 = textureLoad(tDirect, at, 0).rgb; let nv = saturate(dot(N, V)) + 0.02;
-    if (nl > 0.0) { let open = saturate(dot(D4, vec3f(0.33)) / max(1e-4, dot(F.keyColour.rgb, vec3f(0.33)) * nl)); for (var i = 0; i < 2; i++) { let a = select(0.24, 0.11, i == 1); let q = nh * nh * (a * a - 1.0) + 1.0; c += F.keyColour.rgb * open * nl * min(a * a / (q * q), 60.0) * (0.028 + 0.972 * k) * 0.25 / max(0.15, nl + nv - nl * nv) * select(0.45, 0.12, i == 1); } }
-    c += textureLoad(tBounce, at, 0).rgb * (0.028 + 0.5 * pow(1.0 - nv, 5.0)) * 0.9;
+    let P = worldAt((vec2f(at) + 0.5) / F.size.xy, stored); let wet = dampAt(P); let V = normalize(F.eye.xyz - P); let N = octDecode(textureLoad(gMotion, at, 0).xy); let L = F.keyDir.xyz; let nl = dot(N, L); let H = normalize(L + V); let nh = saturate(dot(N, H)); let k = pow(1.0 - saturate(dot(V, H)), 5.0); let D4 = textureLoad(tDirect, at, 0).rgb; let nv = saturate(dot(N, V)) + 0.02;
+    if (nl > 0.0) { let open = saturate(dot(D4, vec3f(0.33)) / max(1e-4, dot(F.keyColour.rgb, vec3f(0.33)) * nl)); for (var i = 0; i < 2; i++) { let a = select(0.24, 0.11, i == 1); let q = nh * nh * (a * a - 1.0) + 1.0; c += F.keyColour.rgb * open * nl * min(a * a / (q * q), 60.0) * (0.028 + 0.972 * k) * 0.25 / max(0.15, nl + nv - nl * nv) * select(0.45, 0.12 + 0.30 * wet, i == 1); } }
+    c += textureLoad(tBounce, at, 0).rgb * (0.028 + 0.5 * pow(1.0 - nv, 5.0)) * (0.9 + 0.8 * wet) + D4 * (0.02 + 0.1 * pow(1.0 - nv, 5.0)) * wet;
+  } else if (stored < 1.0 && F.rain.z + F.rain.w > 0.0 && abs(coat.rough - 0.98) < 0.003) {
+    // Soaked cloth has a film on its threads: a broad, faint shine, most of it where it turns away.
+    let P = worldAt((vec2f(at) + 0.5) / F.size.xy, stored); let wet = dampAt(P); if (wet > 0.0) { let V = normalize(F.eye.xyz - P); let N = octDecode(textureLoad(gMotion, at, 0).xy); let nl = dot(N, F.keyDir.xyz); let nh = saturate(dot(N, normalize(F.keyDir.xyz + V))); let nv = saturate(abs(dot(N, V))); let D4 = textureLoad(tDirect, at, 0).rgb; let edge = 0.004 + 0.10 * pow(1.0 - nv, 4.0);
+      let open = select(0.0, saturate(dot(D4, vec3f(0.33)) / max(1e-4, dot(F.keyColour.rgb, vec3f(0.33)) * nl)), nl > 0.0); let q = nh * nh * (0.12 - 1.0) + 1.0; c += wet * (F.keyColour.rgb * open * max(nl, 0.0) * 0.12 / (q * q) * 0.007 + (textureLoad(tBounce, at, 0).rgb + D4 * 0.4) * edge); }
   }
   if (F.air.y > 0.0) {
     let size = vec2i(textureDimensions(haze)); let p = (vec2f(at) + 0.5) * 0.5 - 0.5; let b = vec2i(floor(p)); let f = fract(p); let odd = vec2i(i32(F.eye.w) & 1, (i32(F.eye.w) >> 1u) & 1); var sum = vec4f(0.0); var total = 0.0;

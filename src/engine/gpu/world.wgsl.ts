@@ -2,10 +2,11 @@
 // A mesh's matrix comes from one long table; the last row of its first column, which a
 // matrix never needs, holds the number of its material.
 import { FABRIC_WGSL } from "./fabric.wgsl.js";
-import { CAR_USE, CAR_WGSL } from "./car.wgsl.js";
+import { CAR_SIDE, CAR_TOP, CAR_USE, CAR_WGSL } from "./car.wgsl.js";
 import { GROWTH_WGSL, LAWN } from "./grass.wgsl.js";
 import { LEAFY, LETTERS, SEA, WEAR_WGSL, WORN } from "./surfaces.wgsl.js";
-import { EMISSION_WGSL, SKY_WGSL, SURFACE_WGSL } from "./light.wgsl.js";
+import { EMISSION_WGSL, PROBES_WGSL, SKY_WGSL, SURFACE_WGSL } from "./light.wgsl.js";
+import { WET_WGSL } from "./rain.wgsl.js";
 export const MATERIAL_FLOATS = 16;
 export const NOISE_WGSL = /* wgsl */ `
 fn hash2(p: vec2f) -> f32 { let q = fract(p * vec2f(0.1031, 0.1130)); let r = q + dot(q, q.yx + 33.33); return fract((r.x + r.y) * r.x); }
@@ -27,21 +28,43 @@ const EYE = /* wgsl */ `if (more == 4) {
     // The upper lid and its lashes shade what is under them.
     c *= mix(0.42, 1.0, smoothstep(0.46, 0.10, q.y + look.y * 0.9 + 0.20 * F.face[who * 6u].x)) * mix(0.75, 1.0, smoothstep(1.0, 0.6, abs(q.x)));
   }`;
+/** Rain on a car: drops on its skin, that run down its sides and are pushed back over it as it goes. m.more.x is how far. */
+const CAR_WET = /* wgsl */ `if (more >= ${CAR_SIDE} && more <= ${CAR_TOP} && F.air.x > 0.0) {
+    let px = fine * 0.5; let fast = smoothstep(2.0, 12.0, v.fast); let wet = F.air.x * mix(reached(v.at, 2.0), 1.0, smoothstep(0.3, 2.0, v.fast)); let B = abs(normalize(v.ownN)); let M = matrices[v.mine]; let X = normalize(M[0].xyz); let Y = normalize(M[1].xyz); let Z = normalize(M[2].xyz); let lies = B.y > max(B.x, B.z); let beside = B.x > B.z;
+    let q = select(select(v.own.xy, v.own.zy, beside), vec2f(v.own.x, -v.own.z), lies); let T = select(X, Z, !lies && beside); let U = select(Y, -Z, lies);
+    var d = beads(q, px, wet * (1.0 - 0.5 * fast)); let r = select(runs(q, px, wet * smoothstep(0.0, 0.25, F.rain.x), F.air.w * 0.045), runs(q, px, wet * fast * 1.5, m.more.x), lies); if (r.z > d.z) { d = r; }
+    // Where the skin turns from one way of laying them out to the other, they would be cut in half.
+    let on = d.z * smoothstep(0.0, 0.10, abs(B.y - max(B.x, B.z))) * select(smoothstep(0.0, 0.10, abs(B.x - B.z)), 1.0, lies); let L = T * d.x + U * d.y; n = normalize(n + L * on * 0.8);
+    // Each is a little lens, and shows the world upside down: the side away from the light is the bright one.
+    let foot = select(-L.y, dot(L, normalize(vec3f(v.at.x - F.eye.x, 0.0, v.at.z - F.eye.z))), lies); c = mix(c, c * (0.85 + 0.55 * foot) + 0.10 * saturate(foot) * saturate(foot), on);
+    // Too small to see one by one, they still dull the shine.
+    if (rough < 0.4) { rough = mix(mix(rough, max(rough, 0.16), wet * 0.7 * smoothstep(0.002, 0.007, px)), 0.04, on); }
+  }`;
+/** Rain on a window that is not seen through: it darkens the top of each drop and lights its foot, as a drop shows the world upside down. */
+const PANE_WET = /* wgsl */ `if (kind == 3 && F.air.x > 0.0 && size < 0.024) {
+    let px = size * 0.5; let wide = abs(n.x) > abs(n.z); let wet = F.air.x * reached(v.at + n * 0.6, 0.3); let q = vec2f(select(v.at.x, v.at.z, wide), v.at.y); var d = beads(q, px, wet * 0.8); let r = runs(q, px, wet * smoothstep(0.0, 0.25, F.rain.x), F.air.w * 0.04); if (r.z > d.z) { d = r; }
+    let L = select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0), wide) * d.x + vec3f(0.0, d.y, 0.0); n = normalize(n + L * d.z * 0.8); c *= mix(1.0, 0.80 - 0.35 * d.y - 0.25 * dot(d.xy, d.xy), d.z);
+  }`;
+/** Somebody rained on: cloth soaks from the shoulders down and goes darker and deeper in colour. Its shine is in AIR (extras.wgsl.ts). */
+const SOAKED = /* wgsl */ `if (F.rain.z + F.rain.w > 0.0 && (more == 2 || more == 3 || more >= 10)) {
+    let a = (F.head[0] * vec4f(0.0, 1.6, 0.0, 1.0)).xyz - v.world; let b = (F.head[1] * vec4f(0.0, 1.6, 0.0, 1.0)).xyz - v.world; let damp = select(F.rain.z, F.rain.w, dot(b, b) < dot(a, a));
+    let w = smoothstep(0.0, 0.45, damp * 2.4 - max(0.0, 1.42 - v.at.y) - 0.30 * smooth3(v.at * 13.0)); if (more == 2) { c *= 1.0 - 0.07 * w; } else { c = pow(c, vec3f(1.0 + 0.22 * w)) * (1.0 - 0.30 * w); }
+  }`;
 export const worldWgsl = (o: { leaf: boolean; detail: boolean; moves: boolean; both?: boolean; posed?: boolean; /** Which layer of a hedge's leaves this is, out from its shape. */ shell?: number }): string => SURFACE_WGSL + EMISSION_WGSL + /* wgsl */ `
 struct Material { colour: vec4f, glow: vec4f, more: vec4f, car: vec4f }; // rgb, roughness; what it gives off, class; detail layer, repeats a metre, what rain or closeness does to it (1 wets, 2 skin, 3 cloth)
 ${NOISE_WGSL}fn hash3(p: vec3f) -> f32 { return hash2(p.xy + p.z * vec2f(37.0, 17.0)); }
 fn smooth3(p: vec3f) -> f32 { let i = floor(p); let f = fract(p); let u = f * f * (3.0 - 2.0 * f); let a = mix(mix(hash3(i), hash3(i + vec3f(1.0, 0.0, 0.0)), u.x), mix(hash3(i + vec3f(0.0, 1.0, 0.0)), hash3(i + vec3f(1.0, 1.0, 0.0)), u.x), u.y); let b = mix(mix(hash3(i + vec3f(0.0, 0.0, 1.0)), hash3(i + vec3f(1.0, 0.0, 1.0)), u.x), mix(hash3(i + vec3f(0.0, 1.0, 1.0)), hash3(i + vec3f(1.0)), u.x), u.y); return mix(a, b, u.z); }
-struct Out { @builtin(position) clip: vec4f, @location(0) tint: vec3f, @location(1) at: vec3f, @location(2) n: vec3f, @location(3) now: vec4f, @location(4) was: vec4f, @location(5) @interpolate(flat) material: u32${o.leaf ? ", @location(6) leaf: vec2f" : ""}${o.posed ? ", @location(6) world: vec3f, @location(7) rim: f32" : ""}${o.moves ? ", @location(6) own: vec3f, @location(7) ownN: vec3f" : ""} };
+struct Out { @builtin(position) clip: vec4f, @location(0) tint: vec3f, @location(1) at: vec3f, @location(2) n: vec3f, @location(3) now: vec4f, @location(4) was: vec4f, @location(5) @interpolate(flat) material: u32${o.leaf ? ", @location(6) leaf: vec2f" : ""}${o.posed ? ", @location(6) world: vec3f, @location(7) rim: f32" : ""}${o.moves ? ", @location(6) own: vec3f, @location(7) ownN: vec3f, @location(8) @interpolate(flat) mine: u32, @location(9) @interpolate(flat) fast: f32" : ""} };
 ${o.posed ? FABRIC_WGSL : ""}${o.detail ? GROWTH_WGSL : ""}
 const SHELL = ${(o.shell ?? 0).toFixed(1)};
-${o.posed ? "" : WEAR_WGSL}
+${o.posed ? "" : WEAR_WGSL + WET_WGSL}
 ${o.moves ? CAR_WGSL : ""}
 fn swing(t: f32, ph: f32, l: vec2f) -> vec3f { return vec3f(sin(t * 1.3 + ph) * 0.05 + sin(t * 5.1 + ph * 3.0 + l.x) * 0.012, sin(t * 4.3 + l.y + ph) * 0.010, cos(t * 1.1 + ph * 1.3) * 0.04 + sin(t * 4.7 + l.y) * 0.012); }
 fn placed(M: mat4x4f, p: vec3f) -> vec3f { return M[0].xyz * p.x + M[1].xyz * p.y + M[2].xyz * p.z + M[3].xyz; }
 @vertex fn vs(@builtin(instance_index) i: u32, @location(0) pos: vec4f, @location(1) nrm: vec4f, @location(2) tint: vec4f${o.leaf ? ", @location(3) leaf: vec2f" : ""}${o.posed ? ", @location(3) before: vec3f, @location(4) own: vec3f" : ""}) -> Out {
   let M = matrices[i]; var v: Out; var w = ${o.posed ? "pos.xyz" : "placed(M, pos.xyz)"}; var sway = vec3f(0.0); var swayed = vec3f(0.0); ${o.leaf ? `{ let gust = select(length(F.wind.xz) * 0.35, 0.0, i32(materials[u32(M[0].w)].more.z) == ${LETTERS} /* cut out like leaves, but painted on a board */); let ph = dot(w, vec3f(0.35, 0.21, 0.31)); let lx = leaf * 3.1; let t = F.air.w; let ago = t - F.clock.x; sway = swing(t, ph, lx) * gust; swayed = swing(ago, ph, lx) * gust; w += sway; }` : ""} v.at = ${o.posed ? "own" : "w"}; v.n = ${o.posed ? "nrm.xyz" : "normalize(M[0].xyz) * nrm.x + normalize(M[1].xyz) * nrm.y + normalize(M[2].xyz) * nrm.z"}; ${/* All of it or none: a corner dropped alone would drag its triangle across the picture. */ o.shell ? "w += normalize(v.n) * SHELL * 0.008; if (length(M[0].xyz) < 12.0 && distance(M[3].xyz, F.eye.xyz) > 40.0) { v.clip = vec4f(0.0, 0.0, -1.0, 1.0); return v; }" : ""} v.tint = tint.rgb; v.material = u32(M[0].w);
   let c = F.drawVP * vec4f(w, 1.0); v.clip = vec4f(c.x, -c.y, (c.z + c.w) * 0.5, c.w);
-  v.now = F.stillVP * vec4f(w, 1.0); v.was = F.prevVP * vec4f(${o.moves ? "placed(matrices[i + 1u], pos.xyz)" : o.posed ? "before" : o.leaf ? "w - sway + swayed" : "w"}, 1.0); ${o.leaf ? "v.leaf = leaf;" : ""}${o.moves ? "v.own = pos.xyz; v.ownN = nrm.xyz;" : ""}${o.posed ? "v.world = w; v.rim = tint.a * 0.064;" : ""} return v;
+  v.now = F.stillVP * vec4f(w, 1.0); v.was = F.prevVP * vec4f(${o.moves ? "placed(matrices[i + 1u], pos.xyz)" : o.posed ? "before" : o.leaf ? "w - sway + swayed" : "w"}, 1.0); ${o.leaf ? "v.leaf = leaf;" : ""}${o.moves ? "v.own = pos.xyz; v.ownN = nrm.xyz; v.mine = i; v.fast = distance(M[3].xyz, matrices[i + 1u][3].xyz) / max(F.clock.x, 0.001);" : ""}${o.posed ? "v.world = w; v.rim = tint.a * 0.064;" : ""} return v;
 }
 struct Surface { @location(0) colour: vec4f, @location(1) motion: vec4f };
 @fragment fn fs(v: Out${o.leaf || o.both ? ", @builtin(front_facing) front: bool" : ""}) -> Surface {
@@ -58,27 +81,36 @@ struct Surface { @location(0) colour: vec4f, @location(1) motion: vec4f };
   ${o.leaf ? `if (more == ${LEAFY}) { c *= sprig.rgb / max(sprig.a, 0.2) * 1.45; c *= mix(vec3f(0.82, 0.9, 0.7), vec3f(1.18, 1.1, 1.0), smooth2(v.at.xz * 0.9 + v.at.y)); }` : ""}
   ${o.detail || o.leaf || o.posed ? "" : SEA}
   // Rain: ground darkens and shines; water lies flat where the ground dips, and mirrors. Only what faces up.
-  if (more == 1 && F.air.x > 0.0 && n.y > 0.9) {
-    let q = v.at.xz; let dip = smooth2(q * 0.42) * 0.6 + smooth2(q * 1.3 + 7.0) * 0.28 + smooth2(q * 5.1) * 0.12; let pool = smoothstep(0.52, 0.60, dip) * F.air.x; let mid = dot(c, vec3f(0.33)); c *= mix(1.0, mix(0.72, 0.42, saturate(1.0 - abs(sqrt(mid) - 0.5) * 2.2)) - 0.08 * pool, F.air.x);
-    rough = mix(rough, mix(0.23 - 0.11 * smoothstep(0.30, 0.52, dip), 0.025, pool), F.air.x); n = normalize(mix(n, vec3f(0.0, 1.0, 0.0), pool)); ${o.detail ? "{ let o = rings(q, F.air.w, size) * mix(0.10, 0.34, pool); n = normalize(n + vec3f(o.x, 0.0, o.y)); }" : ""}
-  }
+  ${o.moves ? CAR_WET : o.detail || o.leaf || o.posed ? "" : PANE_WET}
+  ${o.posed ? "" : `let wet = select(0.0, F.air.x * under(v.at), more == 1 && F.air.x > 0.0 && n.y > 0.9);
+  if (wet > 0.0) {
+    let q = v.at.xz; let dip = smooth2(q * 0.42) * 0.6 + smooth2(q * 1.3 + 7.0) * 0.28 + smooth2(q * 5.1) * 0.12; let pool = smoothstep(0.52, 0.60, dip) * wet; let mid = dot(c, vec3f(0.33)); c *= mix(1.0, mix(0.72, 0.42, saturate(1.0 - abs(sqrt(mid) - 0.5) * 2.2)) - 0.08 * pool, wet);
+    rough = mix(rough, mix(0.23 - 0.11 * smoothstep(0.30, 0.52, dip), 0.025, pool), wet); n = normalize(mix(n, vec3f(0.0, 1.0, 0.0), pool)); ${o.detail ? "{ let o = rings(q, F.air.w, size) * mix(0.10, 0.34, pool); n = normalize(n + vec3f(o.x, 0.0, o.y)); }" : ""}
+  }`}
   // Close up: pores and fine creases, or a weave, fading out before they are smaller than a pixel.
   ${o.posed ? EYE : ""}
   ${o.posed ? `var stands = 0.0; if (more >= 10) { let f = fabric(more, v.at, normalize(cross(Rx, Ry) + vec3f(1e-12)), v.rim, max(size * 0.7, 1e-5), c); c = f.rgb; stands = f.a; } let hx = dpdx(stands); let hy = dpdy(stands);
   if (more >= 10) { let r1 = cross(Wy, n); let r2 = cross(n, Wx); let det = dot(Wx, r1); let lean = (hx * r1 + hy * r2) * sign(det) / max(abs(det), 1e-14); n = normalize(n - lean * min(1.0, 0.8 / max(length(lean), 1e-6))); }` : ""}
+  ${o.posed ? SOAKED : ""}
   // Between the teeth, and where the gums start, a mouth is warm and dim, not black.
   ${o.posed ? "if (abs(rough_ - 0.2) < 0.004) { c = max(c, vec3f(0.24, 0.115, 0.105)); }" : ""}
   if (more == 2 || more == 3) {
     let near = 1.0 - smoothstep(0.0004, 0.0016, size); if (near > 0.0) { let f = select(900.0, 1400.0, more == 2); let e = 0.0005; let a = smooth3(v.at * f); let g3 = vec3f(smooth3((v.at + vec3f(e, 0.0, 0.0)) * f) - a, smooth3((v.at + vec3f(0.0, e, 0.0)) * f) - a, smooth3((v.at + vec3f(0.0, 0.0, e)) * f) - a); n = normalize(n - (g3 - n * dot(g3, n)) * near * select(0.45, 0.22, more == 2)); if (more == 2) { c *= 1.0 - 0.10 * near * (a - 0.5); } }
   }
   // Some roughnesses are names (skin, cloth, leaves, water): whatever drifts past one, wetting or drying, must not be taken for it.
-  if (more < 2 || more == 5) { for (var i = 0; i < 4; i++) { let named = array<f32, 4>(0.531, 0.98, 0.8665, 0.0572)[i]; if (abs(rough - named) < 0.009) { rough = named + select(0.0125, -0.0125, i == 1); } } }
+  if (more < 2 || more == 5${o.moves ? " || more >= 20" : ""}) { for (var i = 0; i < 4; i++) { let named = array<f32, 4>(0.531, 0.98, 0.8665, 0.0572)[i]; if (abs(rough - named) < 0.009) { rough = named + select(0.0125, -0.0125, i == 1); } } }
   return Surface(vec4f(sqrt(clamp(c, vec3f(0.0), vec3f(1.0))), encodeSurface(rough, g)), vec4f(octEncode(n), (v.now.xy / v.now.w - v.was.xy / v.was.w) * 0.5));
 }`;
-export const GLASS = SKY_WGSL + /* wgsl */ `
+export const GLASS = SKY_WGSL + PROBES_WGSL + NOISE_WGSL + WET_WGSL + /* wgsl */ `
 struct Out { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) n: vec3f };
 @vertex fn vs(@builtin(instance_index) i: u32, @location(0) pos: vec4f, @location(1) nrm: vec4f) -> Out { let M = matrices[i]; let w = M[0].xyz * pos.x + M[1].xyz * pos.y + M[2].xyz * pos.z + M[3].xyz; let c = F.drawVP * vec4f(w, 1.0); return Out(vec4f(c.x, -c.y, (c.z + c.w) * 0.5, c.w), w, nrm.xyz); }
 @fragment fn fs(v: Out) -> @location(0) vec4f {
-  if (v.clip.z > textureLoad(gDepth, vec2i(v.clip.xy), 0)) { discard; } let d = normalize(v.at - F.eye.xyz); let n = normalize(v.n); let k = 1.0 - abs(dot(d, n)); let r = reflect(d, n * -sign(dot(d, n)));
-  return vec4f(skyRadiance(r) * 0.8, 0.05 + 0.7 * k * k * k * k * k);
+  let size = length(fwidth(v.at)); let hidden = v.clip.z > textureLoad(gDepth, vec2i(v.clip.xy), 0); if (hidden) { discard; } let d = normalize(v.at - F.eye.xyz); let n = normalize(v.n); let k = 1.0 - abs(dot(d, n)); let r = reflect(d, n * -sign(dot(d, n)));
+  var o = vec4f(skyRadiance(r) * 0.8, 0.05 + 0.7 * k * k * k * k * k);
+  // Rain on whichever side of it is out of doors. A drop bends what is behind it upside down: its foot shows the sky, its top the ground, and its edge is dark.
+  if (!hidden /* a card may work on after a discard */ && F.air.x > 0.0 && size < 0.024) {
+    let px = size * 0.5; let lies = abs(n.y) > 0.8; let wide = abs(n.x) > abs(n.z); let one = reached(v.at + n * select(0.6, 0.0, lies), 0.3); let two = reached(v.at - n * select(0.6, 0.0, lies), 0.3); let wet = F.air.x * max(one, two); let q = select(vec2f(select(v.at.x, v.at.z, wide), v.at.y), v.at.xz, lies);
+    var w = beads(q, px, wet * 0.8); if (!lies) { let run = runs(q, px, wet * smoothstep(0.0, 0.25, F.rain.x), F.air.w * 0.04); if (run.z > w.z) { w = run; } }
+    if (w.z > 0.0) { let T = select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0), wide && !lies); let U = select(vec3f(0.0, 1.0, 0.0), vec3f(0.0, 0.0, 1.0), lies); let through = normalize(d - (T * w.x + U * w.y) * 0.9); let rim = smoothstep(0.5, 1.0, length(w.xy)); let L = probeLight(v.at + n * select(-0.5, 0.5, one >= two), through, 0.667); o = mix(o, vec4f(L * (1.0 - 0.5 * rim), 0.25 + 0.45 * rim), w.z); }
+  } return o;
 }`;

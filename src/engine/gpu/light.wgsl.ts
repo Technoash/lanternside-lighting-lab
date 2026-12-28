@@ -37,7 +37,7 @@ struct Frame {
   cloudy: vec4f,     // how old each map of the clouds is, how far between them, how cloudy
   drift: vec4f,      // how far the wind has carried them, and the wind
   clock: vec4f,      // seconds this frame stands for, and the last one; whether somebody was moved by hand
-  rain: vec4f,       // how hard it falls, whether the sea lies at nought
+  rain: vec4f,       // how hard it falls, whether the sea lies at nought, how wet each of the two people is
   head: array<mat4x4f, 2>, // carries what is fixed to a head from the body at rest into the world
   probeOrigin: array<vec4f, 3>,
   dynPos: array<vec4f, ${MAX_DYNAMIC}>, dynDir: array<vec4f, ${MAX_DYNAMIC}>, dynColour: array<vec4f, ${MAX_DYNAMIC}>,

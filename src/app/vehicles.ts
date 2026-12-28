@@ -13,7 +13,7 @@ interface Mover { mesh: THREE.Object3D; prev: THREE.IUniform<THREE.Matrix4>; mes
 const lineAt = (l: number[][], s: number): { p: THREE.Vector3; h: number; end: boolean } => { for (let i = 1; i < l.length; i++) { const a = l[i - 1]!, b = l[i]!, d = Math.hypot(b[0]! - a[0]!, b[1]! - a[1]!); if (s <= d) { const t = s / d; return { p: new THREE.Vector3(a[0]! + (b[0]! - a[0]!) * t, 0, a[1]! + (b[1]! - a[1]!) * t), h: Math.atan2(-(b[0]! - a[0]!), -(b[1]! - a[1]!)), end: false }; } s -= d; } const e = l[l.length - 1]!; return { p: new THREE.Vector3(e[0]!, 0, e[1]!), h: 0, end: true }; };
 
 export class Car {
-  readonly root = new THREE.Group(); private readonly movers: Mover[] = []; private readonly wheels: THREE.Group[] = []; heading = 0; speed = 0; private steer = 0; private roll = 0; readonly up = new THREE.Vector3(0, 1, 0); /** Its lamps are switched on; `lit` is how far up they have come. */ lights = false; lit = 0; /** When its driver thinks it is dark, in degrees of sun either side of the usual: a street never lights up all at once. */ readonly dusk = (Math.random() + Math.random() - 1) * 3.2; private readonly skin: THREE.MeshStandardMaterial[] = []; /** What the middle of the car stands on. */ on: Tyre = "asphalt"; /** Slowing down. */ braking = false;
+  readonly root = new THREE.Group(); private readonly movers: Mover[] = []; private readonly wheels: THREE.Group[] = []; heading = 0; speed = 0; private steer = 0; private slip = 0; private roll = 0; readonly up = new THREE.Vector3(0, 1, 0); /** Its lamps are switched on; `lit` is how far up they have come. */ lights = false; lit = 0; /** When its driver thinks it is dark, in degrees of sun either side of the usual: a street never lights up all at once. */ readonly dusk = (Math.random() + Math.random() - 1) * 3.2; private readonly skin: THREE.MeshStandardMaterial[] = []; /** What the middle of the car stands on. */ on: Tyre = "asphalt"; /** Slowing down. */ braking = false;
   constructor(viewer: Viewer, parts: ReturnType<typeof makeCar>, private readonly rays: { body: Placed; wheel: Placed }, readonly paint: THREE.Color) {
     const mover = (list: CarPart[], parent: THREE.Object3D): void => {
       const prev = { value: new THREE.Matrix4() }, meshes = list.map((p) => {
@@ -45,7 +45,7 @@ export class Car {
   pose(dt: number): void {
     this.roll -= (this.speed / 0.31) * dt; const f = this.forward(new THREE.Vector3()).projectOnPlane(this.up).normalize(), s = new THREE.Vector3().crossVectors(f, this.up); this.root.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(s, this.up, f.clone().negate()));
     this.wheels.forEach((w, i) => w.rotation.set(this.roll, i < 2 ? this.steer : 0, 0, "YXZ"));
-    for (const m of this.skin) m.emissive.setRGB(this.lit, this.braking ? 1 : 0, 0);
+    /* How far the air has pushed the rain back over it. */ this.slip = (this.slip + Math.max(0, Math.abs(this.speed) - 2) * 0.05 * dt) % 900; for (const m of this.skin) { m.emissive.setRGB(this.lit, this.braking ? 1 : 0, 0); m.userData.slip = this.slip; }
   }
   /** Remember where everything was, then move it: the motion buffer is the difference. */
   commit(first: boolean): void { for (const m of this.movers) m.prev.value.copy(m.mesh.matrixWorld); this.root.updateMatrixWorld(true); if (first) for (const m of this.movers) m.prev.value.copy(m.mesh.matrixWorld); }
