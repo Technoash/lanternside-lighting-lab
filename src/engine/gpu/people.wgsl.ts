@@ -2,7 +2,9 @@
 // One lot of vertices for everybody, posed once a frame into the world; the world pass,
 // the hair's depth and the motion vectors all read that one result.
 /** Links each point of the cloth's net has, rows a point takes in `net0`, bones a person has. */
-export const LINKS = 16, NET_ROWS = 11, BONES = 19;
+export const LINKS = 16, NET_ROWS = 11, BONES = 19, STATIONS = 12;
+/** Matrices a frame sends: everybody's bones, then for each of the two people two legs of STATIONS places, four to a matrix. */
+export const BONE_ROWS = 2 * BONES + STATIONS;
 const BIND = /* wgsl */ `
 struct Row { a: vec4f };
 fn skinned(ids: u32, share: u32) -> mat4x4f { let w = unpack4x8unorm(share); return bones[ids & 255u] * w.x + bones[(ids >> 8u) & 255u] * w.y + bones[(ids >> 16u) & 255u] * w.z + bones[ids >> 24u] * w.w; }`;
@@ -24,9 +26,21 @@ export const NET_STEP = GUST + /* wgsl */ `
   let rel = F.wind.xyz * gust(x, F.air.w) - v; let push = o.xyz * dot(rel, o.xyz) * (0.55 + 0.25 * abs(dot(rel, o.xyz))) + rel * 0.25;
   v = (v + (push * 1.5 + vec3f(0.0, -9.8, 0.0)) * dt) * exp(-0.9 * dt); was[id.x] = vec4f(x, 1.0); now[id.x] = vec4f(x + v * dt, 1.0);
 }`;
+/**
+ * The legs as they are, not as tubes: how wide and where the middle is, measured off the body at STATIONS heights
+ * (town/person.ts), so a calf stands out behind the shin. A point inside is brought to the surface on its own side.
+ */
+const LEGS = /* wgsl */ `
+fn clearOfLegs(p0: vec3f, out: vec3f, who: u32, gap: f32, start: u32) -> vec3f {
+  var p = p0; for (var leg = 0u; leg < 2u; leg++) { let m = ${2 * BONES}u + who * ${STATIONS / 2}u + leg * ${STATIONS / 4}u; var a = bones[m + start / 4u][start & 3u]; if (a.w <= 0.0) { return p; }
+    for (var s = start + 1u; s < ${STATIONS}u; s++) {
+      let b = bones[m + s / 4u][s & 3u]; let d = b.xyz - a.xyz; let t = clamp(dot(p - a.xyz, d) / max(dot(d, d), 1e-6), 0.0, 1.0); let q = p - a.xyz - d * t; let l = length(q); let r = mix(a.w, b.w, t) + gap;
+      if (l < r) { let way = normalize(q / max(l, 1e-4) + out * 0.35); let k = dot(q, way); p += way * (sqrt(max(k * k - l * l + r * r, 0.0)) - k); } a = b;
+    } } return p;
+}`;
 /** Pull it back into shape: each point asks its neighbours where it should be, all at once, a dozen times over. Then out of the body. */
 export const NET_HOLD = /* wgsl */ `
-fn outOf(p: vec3f, a: vec4f, b: vec4f) -> vec3f { let d = b.xyz - a.xyz; let t = clamp(dot(p - a.xyz, d) / dot(d, d), 0.0, 1.0); let q = p - a.xyz - d * t; let l = length(q); let r = mix(a.w, b.w, t) + 0.020; return select(p, p + q / max(l, 1e-5) * (r - l), l < r); }
+${LEGS}
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
   let n = arrayLength(&goal) / 2u; if (id.x >= n) { return; } let g = goal[id.x * 2u]; let o = goal[id.x * 2u + 1u]; var p = src[id.x].xyz; if (g.w < 0.0035) { dst[id.x] = vec4f(g.xyz, 1.0); return; }
   let r = id.x * ${NET_ROWS}u; var tug = vec3f(0.0); var total = 0.0;
@@ -35,16 +49,18 @@ fn outOf(p: vec3f, a: vec4f, b: vec4f) -> vec3f { let d = b.xyz - a.xyz; let t =
     let k = select(select(1.0, 0.55, l < L), select(0.45, 0.10, l < L), soft); tug += d * ((l - L) / max(l, 1e-5)) * 0.5 * k; total += select(1.0, 0.5, soft);
   }
   p += tug / max(total, 1.0) * 1.7;
-  let flags = bitcast<vec4u>(net0[r + 2u]); if (flags.z > 0u) { let k = 2u * ${BONES}u + flags.w * 2u; for (var i = 0u; i < 2u; i++) { let L = bones[k + i]; p = outOf(p, L[0], L[1]); p = outOf(p, L[2], L[3]); } }
+  let flags = bitcast<vec4u>(net0[r + 2u]); if (flags.z > 0u) { p = clearOfLegs(p, vec3f(0.0), flags.w, 0.012, 0u); }
   let away = p - g.xyz; let h = dot(away, o.xyz); if (h < -o.w) { p += o.xyz * (-o.w - h); } // Cloth barely stretches, so it may swing but not sink below where it hangs at rest.
   p.y = max(p.y, g.y - 0.006 - 0.05 * g.w); let e = p - g.xyz; let far = length(e); if (far > g.w) { p = g.xyz + e * (g.w / far); }
+  // Out of the shins last of all: whatever else a skirt does, it does not go through a calf.
+  if (flags.z > 0u) { p = clearOfLegs(p, o.xyz, flags.w, 0.012, 4u); }
   dst[id.x] = vec4f(p, 1.0);
 }`;
 const LINK = /* wgsl */ `
 fn packed(n: vec3f) -> f32 { return bitcast<f32>(pack4x8snorm(vec4f(n, 0.0))); }
 fn unpacked(w: f32) -> vec3f { return unpack4x8snorm(bitcast<u32>(w)).xyz; }`;
 /** Every vertex: bones, then a face's sixteen shapes (two a row, tools/person/pack.py) or an eye's turn, or the cloth's own wandering. */
-export const POSE = BIND + LINK + /* wgsl */ `
+export const POSE = BIND + LINK + LEGS + /* wgsl */ `
 fn looking(r: vec3f, a: vec2f) -> vec3f { let u = vec3f(r.x, r.y * cos(a.y) + r.z * sin(a.y), r.z * cos(a.y) - r.y * sin(a.y)); return vec3f(u.x * cos(a.x) + u.z * sin(a.x), u.y, u.z * cos(a.x) - u.x * sin(a.x)); }
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) groups: vec3u) {
   let i = id.x + id.y * groups.x * 64u; if (i >= arrayLength(&bind)) { return; } let r = rest[i]; let b = bind[i]; var p = r.xyz; var n = unpacked(r.w); let M = skinned(b.x, b.y);
@@ -55,7 +71,7 @@ fn looking(r: vec3f, a: vec2f) -> vec3f { let u = vec3f(r.x, r.y * cos(a.y) + r.
       p += vec3f(vec3i(extractBits(w.x, 0u, 13u), extractBits(w.x, 13u, 13u), extractBits(z, 0u, 13u))) * (0.04 / 4095.0 * a); n += vec3f(vec3i(extractBits(w.y, 7u, 8u), extractBits(w.y, 15u, 8u), extractBits(w.y, 23u, 8u))) * (2.0 / 127.0 * a); } }
   }
   var w = (M * vec4f(p, 1.0)).xyz;
-  if (b.z >= 0x80000000u) { let s = aux[b.z & 0x1fffffffu]; let q = unpack4x8unorm(s.z); let at = vec4u(s.x & 0xffffu, s.x >> 16u, s.y & 0xffffu, s.y >> 16u); for (var j = 0u; j < 4u; j++) { let m = s.w + at[j]; w += (now[m].xyz - goal[m * 2u].xyz) * q[j]; } }
+  if (b.z >= 0x80000000u) { let s = aux[b.z & 0x1fffffffu]; let q = unpack4x8unorm(s.z); let at = vec4u(s.x & 0xffffu, s.x >> 16u, s.y & 0xffffu, s.y >> 16u); for (var j = 0u; j < 4u; j++) { let m = s.w + at[j]; w += (now[m].xyz - goal[m * 2u].xyz) * q[j]; }  /* Between the net's points too, from the knee down, where they are far apart. */ w = clearOfLegs(w, vec3f(0.0), b.w, 0.004, 4u); }
   posed[i] = vec4f(w, packed(normalize((M * vec4f(n, 0.0)).xyz)));
 }`;
 /** The cloth's surface directions, from where its points have got to: this is what makes folds catch the light. */

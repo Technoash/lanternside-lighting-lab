@@ -11,20 +11,20 @@ export const LEVELS = 6;
 
 export class Extras {
   readonly ready: Promise<unknown>; private readonly d: GPUDevice; private readonly k: Record<string, Kernel>; private readonly linear: GPUSampler;
-  readonly skin: Sheet; readonly lit: Sheet; private haze: Sheet[]; readonly down: Sheet; readonly up: Sheet; private readonly blank: GPUTextureView;
+  readonly skin: Sheet; readonly lit: Sheet; private haze: Sheet[]; readonly down: Sheet; readonly up: Sheet; readonly blur: Sheet; private readonly blank: GPUTextureView;
   /** Hair, resolved, for the part of the picture `crop` says; premultiplied. */
   readonly hairColour: Sheet; private readonly hairMany: Sheet; private readonly hairDepth: Sheet; private readonly hairSize: Sheet; private solid!: GPURenderPipeline; private draw!: GPURenderPipeline; private readonly drawBinds: Binds; private readonly bodyBinds: Binds;
   private hair: { count: number; fixed: number; guides: number; points: number; rest: GPUBuffer; now: GPUBuffer; was: GPUBuffer; lit: GPUBuffer; hairs: GPUBuffer; strands: GPUBuffer; away: GPUBuffer } | null = null; private readonly hairReady: (() => void)[] = [];
   constructor(gpu: Gpu, private readonly F: GPUBuffer) {
     const d = (this.d = gpu.device), many = (format: GPUTextureFormat): Sheet => new Sheet(d, format, GPUTextureUsage.RENDER_ATTACHMENT, 1, 4); this.linear = d.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear" });
-    this.skin = new Sheet(d); this.lit = new Sheet(d); this.haze = [new Sheet(d), new Sheet(d)]; this.down = new Sheet(d, "rgba16float", undefined, LEVELS); this.up = new Sheet(d, "rgba16float", undefined, LEVELS); this.hairColour = new Sheet(d); this.hairMany = many("rgba16float"); this.hairDepth = many("depth32float"); this.hairSize = new Sheet(d, "rgba16float");
+    this.skin = new Sheet(d); this.lit = new Sheet(d); this.haze = [new Sheet(d), new Sheet(d)]; this.down = new Sheet(d, "rgba16float", undefined, LEVELS); this.up = new Sheet(d, "rgba16float", undefined, LEVELS); this.blur = new Sheet(d); this.hairColour = new Sheet(d); this.hairMany = many("rgba16float"); this.hairDepth = many("depth32float"); this.hairSize = new Sheet(d, "rgba16float");
     const b = new Sheet(d); b.size(1, 1); this.blank = b.view;
     const make = (n: string, l: string[], c: string): Kernel => new Kernel(d, n, l, c), G = ["tex:gColour", "tex:gMotion", "depth:gDepth"];
     this.k = {
       move: make("hair", ["F", "rest<array<vec4f>", "away<array<vec4f>", "now=array<vec4f>", "was=array<vec4f>"], X.HAIR_MOVE), light: make("hair light", [...RAY, "now<array<vec4f>", "lit=array<vec4f>"], X.HAIR_LIGHT), shape: new Kernel(d, "hair shape", ["F", "now<array<vec4f>", "lit<array<vec4f>", "hairs<array<Hair>", "strands=array<vec4u>"], X.HAIR_SHAPE, X.HAIR_TYPES),
       skin: make("skin", ["F", "tex:gColour", "tex:tDirect", "tex:tBounce", "out:oDirect"], X.SKIN), haze: make("haze", [...RAY, "depth:gDepth", "tex:hazeWas", "samp:linear", "out:oHaze"], X.HAZE), air: make("air", ["F", ...G, "tex:lit", "tex:haze", "tex:tDirect", "tex:tBounce", "out:oLit"], X.AIR),
       halve: make("glow down", ["tex:above", "samp:linear", "out:oHalf"], "@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) { let size = textureDimensions(oHalf); if (any(id.xy >= size)) { return; } let uv = (vec2f(id.xy) + 0.5) / vec2f(size); let t = 0.5 / vec2f(size); var c = vec3f(0.0); for (var i = 0; i < 4; i++) { c += min(textureSampleLevel(above, linear, uv + (vec2f(f32(i & 1), f32(i >> 1u)) - 0.5) * t, 0.0).rgb, vec3f(24.0)); } textureStore(oHalf, id.xy, vec4f(c * 0.25, 1.0)); }"),
-      rise: make("glow up", ["tex:here", "tex:below", "samp:linear", "out:oHalf"], X.GLOW_UP),
+      lens: make("lens", ["F", "tex:half_", "tex:gMotion", "depth:gDepth", "eye4<vec4f", "samp:linear", "out:oBlur"], X.LENS), rise: make("glow up", ["tex:here", "tex:below", "samp:linear", "out:oHalf"], X.GLOW_UP),
     };
     this.drawBinds = new Binds(d, ["F", "strands<array<vec4u>", "depth:gDepth", "tex:size"], GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT); this.bodyBinds = new Binds(d, ["F"], GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT);
     this.ready = Promise.all(Object.values(this.k).map((k) => k.ready));
@@ -35,7 +35,7 @@ export class Extras {
     if (old) void d.queue.onSubmittedWorkDone().then(() => { for (const b of [old.rest, old.now, old.was, old.lit, old.hairs, old.strands, old.away]) b.destroy(); });
     this.colour = p.colour; this.hair = { count: p.count, fixed: p.fixed, guides: p.guides, points: n, rest: up(p.rest, S), away: up(p.out, S), now: up(new Float32Array(n * 8), S), was: up(p.points, S), lit: up(new Float32Array(n * 12), S), hairs: up(p.hairs, S), strands: d.createBuffer({ label: "strands", size: p.count * (X.STEPS + 1) * 16, usage: S }) };
     const loose = p.count - p.fixed; if (this.drawnFor === loose) return; this.drawnFor = loose;
-    const drawn = d.createShaderModule({ label: "hair", code: this.drawBinds.wgsl + X.HAIR_DRAW.replace("${count}", String(p.count - p.fixed)) }), solid = d.createShaderModule({ label: "hair body", code: this.bodyBinds.wgsl + X.HAIR_BODY }), depthStencil = { format: "depth32float", depthWriteEnabled: true, depthCompare: "less" } as const, multisample = { count: 4 };
+    const drawn = d.createShaderModule({ label: "hair", code: this.drawBinds.wgsl + X.HAIR_DRAW.replaceAll("${count}", String(p.count - p.fixed)) }), solid = d.createShaderModule({ label: "hair body", code: this.bodyBinds.wgsl + X.HAIR_BODY }), depthStencil = { format: "depth32float", depthWriteEnabled: true, depthCompare: "less" } as const, multisample = { count: 4 };
     [this.draw, this.solid] = await Promise.all([d.createRenderPipelineAsync({ label: "hair", layout: this.drawBinds.layout, vertex: { module: drawn }, fragment: { module: drawn, targets: [{ format: "rgba16float" }] }, primitive: { topology: "triangle-strip" }, depthStencil, multisample }), d.createRenderPipelineAsync({ label: "hair body", layout: this.bodyBinds.layout, vertex: { module: solid, buffers: [{ arrayStride: 16, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }] }] }, fragment: { module: solid, targets: [{ format: "rgba16float", writeMask: 0 }] }, primitive: { topology: "triangle-list" }, depthStencil, multisample })]);
     this.hairReady.forEach((f) => f());
   }
@@ -52,7 +52,7 @@ export class Extras {
     const step = 32, a = Math.floor((x0 * w) / step) * step, b = Math.floor((y0 * h) / step) * step, cw = Math.min(w - a, Math.ceil((x1 * w - a) / step) * step), ch = Math.min(h - b, Math.ceil((y1 * h - b) / step) * step); const tall = (y1 - y0) * h; if (tall < 14) return null; this.share = Math.min(1, Math.max(1 / 12, tall / 700)); const k = Math.min(1, Math.sqrt(2.2e6 / (cw * ch))), W = Math.max(8, Math.round(cw * k)), H = Math.max(8, Math.round(ch * k));
     for (const t of [this.hairColour, this.hairMany, this.hairDepth, this.hairSize]) t.size(W, H); return [a / w, b / h, cw / w, ch / h];
   }
-  size(w: number, h: number, W: number, H: number, on: { haze: boolean; glow: boolean }): void { this.skin.size(w, h); this.lit.size(w, h); if (on.haze) for (const t of this.haze) t.size(Math.ceil(w / 2), Math.ceil(h / 2)); if (on.glow) for (const t of [this.down, this.up]) t.size(Math.max(64, Math.ceil(W / 2)), Math.max(64, Math.ceil(H / 2))); }
+  size(w: number, h: number, W: number, H: number, on: { haze: boolean; glow: boolean }): void { this.skin.size(w, h); this.lit.size(w, h); if (on.haze) for (const t of this.haze) t.size(Math.ceil(w / 2), Math.ceil(h / 2)); if (on.glow) for (const t of [this.down, this.up, this.blur]) t.size(Math.max(64, Math.ceil(W / 2)), Math.max(64, Math.ceil(H / 2))); }
   hairStep(part: Part, ray: Set_): void { const h = this.hair!; part("hair", (p) => { this.k.move!.run(p, { F: this.F, rest: h.rest, away: h.away, now: h.now, was: h.was }, Math.ceil(h.points / X.POINTS / 32)); this.k.light!.run(p, { ...ray, now: h.now, lit: h.lit }, Math.ceil(h.points / 64)); this.k.shape!.run(p, { F: this.F, now: h.now, lit: h.lit, hairs: h.hairs, strands: h.strands }, Math.ceil(h.count / 32)); }); }
   hairDraw(e: GPUCommandEncoder, clock: object, depth: GPUTextureView): void {
     const h = this.hair!, p = e.beginRenderPass({ label: "hair", colorAttachments: [{ view: this.hairMany.view, resolveTarget: this.hairColour.view, loadOp: "clear", storeOp: "discard" }], depthStencilAttachment: { view: this.hairDepth.view, depthLoadOp: "clear", depthClearValue: 1, depthStoreOp: "discard" }, ...clock });
@@ -66,6 +66,8 @@ export class Extras {
     const n = (t: Sheet, i: number): [number, number] => [Math.ceil(Math.max(1, t.w >> i) / 8), Math.ceil(Math.max(1, t.h >> i) / 8)], { linear } = this; for (let i = 0; i < LEVELS; i++) this.k.halve!.run(p, { above: i ? this.down.mips[i - 1]! : picture, linear, oHalf: this.down.mips[i]! }, ...n(this.down, i));
     for (let i = LEVELS - 2; i >= 0; i--) this.k.rise!.run(p, { here: this.down.mips[i]!, below: i === LEVELS - 2 ? this.down.mips[i + 1]! : this.up.mips[i + 1]!, linear, oHalf: this.up.mips[i]! }, ...n(this.up, i));
   }
+  /** Shutter and focus, from the half-size picture the glow has just made. */
+  lens(p: GPUComputePassEncoder, set: Set_): void { this.k.lens!.run(p, { F: this.F, ...set, half_: this.down.mips[0]!, linear: this.linear, oBlur: this.blur.view }, Math.ceil(this.blur.w / 8), Math.ceil(this.blur.h / 8)); }
   get glowView(): GPUTextureView { return this.up.texture ? this.up.mips[0]! : this.blank; }
   /** The picture so blurred that only its broad light and dark are left. */
   get wideView(): GPUTextureView { return this.up.texture ? this.up.mips[LEVELS - 3]! : this.blank; }

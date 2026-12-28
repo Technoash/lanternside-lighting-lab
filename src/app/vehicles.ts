@@ -70,10 +70,10 @@ export class Parking {
   }
   private feel(town: Town, s: Parking["spots"][number]): void {
     const f = new THREE.Vector3(-Math.sin(s.h), 0, -Math.cos(s.h)), out = new THREE.Vector3(f.z, 0, -f.x), down = (a: number, b: number): number | null => { const h = town.cast(new THREE.Vector3(s.x + f.x * a + out.x * b, 60, s.z + f.z * a + out.z * b), DOWN, 90); return h ? 60 - h.distance : null; }; const mid = down(0, 0.5); if (mid === null) return; s.seen = true;
-    let kerb = 0, last = mid; for (let b = 2; b < 7; b += 0.12) { const y = down(0, b); if (y === null) return; if (y - last > 0.045 && y - last < 0.3) { kerb = b; break; } if (Math.abs(y - last) > 0.3) return; last = y; } if (kerb < 3.9) return; const b = kerb - 1.12;
-    for (const a of [-2.7, -1.3, 0, 1.3, 2.7]) { const k = down(a, kerb + 0.25), e = down(a, b + 0.85), g = down(a, b - 0.85); if (k === null || e === null || g === null || k - e < 0.04 || k - e > 0.3 || Math.abs(e - g) > 0.12) return; }
+    let kerb = 0, last = mid, low = mid; for (let b = 2; b < 8; b += 0.12) { const y = down(0, b); if (y === null || Math.abs(y - last) > 0.3) return; last = y; low = Math.min(low, y); if (y - low > 0.04) { kerb = b; break; } } if (kerb < 3.9) return; const b = kerb - 1.15;
+    for (const a of [-2.7, -1.3, 0, 1.3, 2.7]) { const k = down(a, kerb + 0.7), e = down(a, b + 0.85), g = down(a, b - 0.85); if (k === null || e === null || g === null || k - e < 0.03 || k - e > 0.35 || Math.abs(e - g) > 0.12) return; }
     // Not at a corner, where another street comes in.
-    let near = 0; for (const l of this.roads) if (l.some(([x, z]) => Math.hypot(x! - s.x, z! - s.z) < 11 && !this.same(l, s))) near++; if (near) return; s.x += out.x * b; s.z += out.z * b; s.y = down(0, 0) ?? mid;
+    let near = 0; for (const l of this.roads) if (l.some(([x, z]) => Math.hypot(x! - s.x, z! - s.z) < 9 && !this.same(l, s))) near++; if (near) return; s.x += out.x * b; s.z += out.z * b; s.y = down(0, 0) ?? mid;
   }
   private same(l: number[][], s: { x: number; z: number }): boolean { let best = 1e9; for (let i = 1; i < l.length; i++) { const a = l[i - 1]!, b = l[i]!, dx = b[0]! - a[0]!, dz = b[1]! - a[1]!, t = Math.min(1, Math.max(0, ((s.x - a[0]!) * dx + (s.z - a[1]!) * dz) / (dx * dx + dz * dz || 1))); best = Math.min(best, Math.hypot(a[0]! + dx * t - s.x, a[1]! + dz * t - s.z)); } return best < 0.6; }
   step(eye: THREE.Vector3, town: Town, keep: THREE.Vector3[]): void {

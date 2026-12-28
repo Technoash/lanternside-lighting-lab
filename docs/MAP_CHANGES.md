@@ -1,0 +1,123 @@
+# Map changes the generator should take over
+
+The lab draws towns that a world generator built. Ray-traced light is stricter than shadow maps, so some of what came out
+of the generator had to be repaired on the way in. This lists every repair: what looked wrong, what was changed, and the
+rule that would make the repair unnecessary. It is written for whoever works on the building kits and the terrain code.
+
+**The generator's own files were never edited.** Every change is made to the packed copy the lab loads, or while it is
+drawn. A town exported again without these rules needs the same repairs again.
+
+| Where a change is made | What it covers |
+| --- | --- |
+| `scripts/settle-town.mjs`, on the packed tiles | Sections 1 and 2 |
+| The town exporter (kept out of this repository) | Sections 3 and 4 |
+| `src/town/materials.ts` and the shaders, while drawing | Sections 5 to 8 |
+
+Counts are for two towns: the sample in this repository, and the V2 town.
+
+## 1. Two surfaces in one place
+
+**Seen:** panels, signs, trims and floors that flickered as the camera moved.
+
+**Why:** both surfaces are at the same depth, so rounding decides which one shows.
+
+**Changed:** where two parallel faces overlap within 7.2 mm, the one meant to be in front is moved until it stands 9 mm clear.
+Everything joined to it moves with it, so nothing tears. The front one is whichever already is, by more than 2.2 mm;
+otherwise the smaller.
+
+| | Sample | V2 |
+| --- | --- | --- |
+| Overlapping pairs before | 44,616 | 16,666 |
+| Left after | 9,039 | 5,137 |
+
+The rest is still there after three rounds: moving one part clear of a neighbour can bring it level with another. That is why this
+belongs in the kits, not in a repair.
+
+**Rule for the kits**
+- A part laid on another stands at least **10 mm** proud of it: signs, trims, sills, skirting, panelling, road paint, rugs.
+- Do not draw a face that another part covers. Cut the hole or leave the face out.
+- Where two modules meet, one of them owns the shared wall. Two back to back is fine; two in the same place is not.
+- Test it in the build: fail on parallel faces that overlap by more than 0.01 m² within 5 mm.
+
+## 2. Floors and ceilings that stop short of a wall
+
+**Seen:** thin bright lines of daylight round the edges of rooms, clearest in the pub.
+
+**Changed:** where a floor or ceiling ends between 0.12 m and 1.7 m short of a wall, a strip carries it on to the wall and 3 cm past
+its face. 1,564 strips were added in all.
+
+**Rule for the kits**
+- Floors and ceilings run **under and over** the walls, to at least the middle of their thickness.
+- A room is closed. Test it: from the middle of each room, rays in all directions must meet something, apart from through its windows and doors.
+
+## 3. Ground beneath the town
+
+**Seen:** terrain poking through roads and pavements.
+
+**Changed:** the terrain is held at least 12 cm below the lowest built surface within 3 m, and squares that are wholly paved are left out.
+
+**Rule for the terrain:** cut the ground out under what is built, or lower it by the same amount, before it is written.
+
+## 4. Sand coloured as grass
+
+**Seen:** a near-white band along the top of the beach.
+
+**Why:** colour is worked out for each corner from its height. A square drawn as sand could have its upper corners coloured for
+grass, and that pale tint is meant to be multiplied by a green texture, not a sand one.
+
+**Changed:** sand keeps sand's colour at every corner, and the packed tiles were corrected to match.
+
+**Rule for the terrain:** pick a square's material first, then colour all its corners for that material. Two materials that meet share a
+position, never a colour.
+
+## 5. The shoreline
+
+**Seen:** lawn running straight into the sea with a saw-toothed edge, and dark, straight-edged shapes under the water where one
+ground material met another.
+
+**Changed while drawing**, for a town whose sea lies at a height of nought (`shore: true` in `src/app/worlds.ts`):
+- grass turns to sand between about 1.15 m and 0.8 m above the sea, along a wandering line, and no blades grow below 1 m;
+- ground is darker and shinier below about 0.3 m, where waves reach;
+- under water, any level ground is drawn as silt once it is some 0.4 m deep.
+
+**Rule for the terrain:** no lawn, paving or garden lower than **1.2 m** above the sea unless a wall holds it. Between land and water put a
+beach, a bank or a quay. The seabed is one material.
+
+## 6. Walls seen from behind
+
+**Seen:** light through walls, and missing walls, wherever only one side of a wall had been built.
+
+**Changed:** brick, plaster, concrete and slabs are drawn and traced from both sides.
+
+**Rule for the kits:** give each wall both faces and its real thickness. Then one-sided drawing can come back, which is cheaper.
+
+## 7. Kerbs, pavements and parking
+
+**Seen:** no walkers or parked cars on some streets, because the lab looked for a kerb as a sharp step and these slope.
+
+**Changed:** nothing in the map. The lab now finds the gutter as the lowest point across the street. Of the places it tried, it can use
+666 of 726 for walking and 66 of 247 for parking in the sample; 465 of 486 and 23 of 155 in V2.
+
+**Rule for the generator:** write out what it already knows, and let the game read it:
+- the middle line of each pavement, with its clear width;
+- each parking bay, with its heading;
+- each doorway, bench, table and bus stop, so people do not appear on top of them.
+
+## 8. Things added on top
+
+None of this is in the map. The shaders and `src/town` add it, and a generator could own it later.
+
+- **Wear:** cracks, patches, stains, damp and faded paint, from where a point is in the world. It needs to know what a surface is, so keep materials
+  named for what they are (`asphalt`, `paving`, `brick`, `plaster`).
+- **Shop names and street plates:** shop names are partly made up, and are placed on blank sign boards. Give each board an owner's name and
+  each plate its street in the export.
+- **Hedges, trees and firs:** drawn as leaves on the generator's plain shapes. Keep those shapes simple and closed.
+- **Lawns:** blades grow wherever the material is grass and the ground is flatter than about 50 degrees. Do not use grass as a spare material.
+- **Puddles:** lie on level ground, from a pattern and not from the real dips. Real falls toward drains would be better.
+- **Rain cover:** worked out by looking straight down, so an awning or roof keeps rain off with nothing to mark up.
+
+## What to do first in V3
+
+1. The overlap test and the closed-room test, in the build. They catch sections 1, 2 and 6.
+2. Materials chosen before colours, and a real shoreline: sections 4 and 5.
+3. Pavements, bays, doors and names written into the export: sections 7 and 8.

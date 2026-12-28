@@ -45,8 +45,18 @@ fn leavesAt(q: vec2f) -> Leaves {
 }
 /** The sea's shape: which way it leans here, from long swells down to ripples, leaving out what is too small to see. */
 fn waves(q: vec2f, t: f32, px: f32, open: f32) -> vec3f {
-  var lean = vec2f(0.0); var lost = 0.0; var a = 0.55; var len = 17.0; var steep = 0.055 * open + 0.012; for (var i = 0; i < 9; i++) { let d = vec2f(cos(a), sin(a)); let k = 6.2832 / len; let speed = sqrt(9.81 / k); let push = smooth2(q / (len * 2.7) + f32(i) * 7.3) * 5.0; let p = dot(d, q) * k - speed * k * t + push; let seen = saturate(len / (px * 5.0) - 0.4); let s = sin(p); lean += d * steep * cos(p) * (0.6 + 0.4 * s) * seen; lost += steep * steep * (1.0 - seen); a += 2.4 + f32(i) * 0.13; a = select(a, a - 6.2832, a > 6.2832); a = clamp(fract(a / 6.2832) * 6.2832 - 3.1416, -1.5, 1.7); len *= 0.60; steep *= select(0.90, 1.02, i < 5); }
+  // Each train of waves runs within some sixty degrees of the wind, its crests broken where it meets the others: no two ever line up.
+  var lean = vec2f(0.0); var lost = 0.0; var len = 15.0; var steep = 0.050 * open + 0.010; for (var i = 0; i < 10; i++) {
+    let a = 0.62 + (fract(f32(i) * 0.61803 + 0.35) - 0.5) * 2.3; let d = vec2f(cos(a), sin(a)); let k = 6.2832 / len; let speed = sqrt(9.81 / k); let push = smooth2(q / (len * 1.9) + f32(i) * 7.3) * 6.0; let group = 0.45 + 1.1 * smooth2(q / (len * 3.3) - t * 0.05 + f32(i) * 3.1);
+    let p = dot(d, q) * k - speed * k * t + push; let seen = saturate(len / (px * 5.0) - 0.4); let s = sin(p); lean += d * steep * group * cos(p) * (0.6 + 0.4 * s) * seen; lost += steep * steep * (1.0 - seen); len *= 0.64; steep *= select(0.90, 1.02, i < 5);
+  }
   return vec3f(lean, lost);
+}
+/** Rings where drops land, as a lean of the surface. */
+fn rings(q0: vec2f, t: f32, px: f32) -> vec2f {
+  var lean = vec2f(0.0); let near = 1.0 - smoothstep(0.012, 0.035, px); if (near <= 0.0 || F.rain.x <= 0.0) { return lean; }
+  for (var i = 0; i < 3; i++) { let q = q0 * (4.6 - f32(i) * 0.7) + f32(i) * 13.7; let c = floor(q); let n = t * 1.5 + hash2(c + f32(i) * 5.0) * 7.0; let age = fract(n); let r = spot2(c + floor(n) * 17.0); if (hash2(c + floor(n) * 3.0) > 0.25 + 0.7 * F.rain.x) { continue; }
+    let d = fract(q) - (0.3 + 0.4 * r); let l = length(d); let x = (l - age * 0.42) * 30.0; lean += d / max(l, 1e-3) * sin(x) * exp(-x * x * 0.16) * (1.0 - age) * smoothstep(0.5, 0.36, l); } return lean * near;
 }`;
 /** After the detail pattern has been laid on: wear, relief and leaves. Works on c, n and rough. */
 export const WORN = /* wgsl */ `
@@ -62,4 +72,4 @@ export const WORN = /* wgsl */ `
     // Light catches the joints and the stones: the slope of the pattern's own heights.
     let near = (1.0 - smoothstep(0.004, 0.02, size)) * bite; if (near > 0.0) { let e = 1.0 / 512.0; let hx = textureSampleGrad(details, rich, at + vec2f(e, 0.0), layer, gx, gy).a - high; let hy = textureSampleGrad(details, rich, at + vec2f(0.0, e), layer, gx, gy).a - high; let l = vec2f(hx, hy) * near * 2.2; n = normalize(n - select(select(vec3f(l, 0.0), vec3f(0.0, l.y, l.x), a.x > a.z), vec3f(l.x, 0.0, l.y), flat_)); }
   }`;
-export const SEA = /* wgsl */ `if (more == ${WATER}) { let open = select(0.25, 1.0, abs(v.at.y) < 0.6); let w = waves(v.at.xz, F.air.w, size, open * (0.5 + 0.25 * min(length(F.wind.xy), 4.0))); n = normalize(vec3f(-w.x, 1.0, -w.y)); c = vec3f(1.0); rough = ${WATER_ROUGH}; }`;
+export const SEA = /* wgsl */ `if (more == ${WATER}) { let open = select(0.25, 1.0, abs(v.at.y) < 0.6); let w = waves(v.at.xz, F.air.w, size, open * (0.5 + 0.25 * min(length(F.wind.xy), 4.0))); let o = rings(v.at.xz, F.air.w, size) * 0.30; n = normalize(vec3f(-w.x - o.x, 1.0, -w.y - o.y)); c = vec3f(1.0); rough = ${WATER_ROUGH}; }`;

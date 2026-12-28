@@ -26,10 +26,10 @@ Object.assign(TABLE, {
 // Walls have an inside too: from a room whose lining stops short, you see the back of the bricks and not the street.
 for (const w of ["brick", "plaster", "concrete", "slab"]) TABLE[w]!.both = true;
 for (const wets of ["asphalt-worn", "flags", "cobbles", "asphalt", "paving", "setts", "lines", "gravel"]) TABLE[wets]!.more = 1;
-Object.assign(TABLE, { "person.skin": { ...s([1, 1, 1], 0.531), more: 2 }, "person.cloth": { ...s([1, 1, 1], 0.98), more: 3, both: true }, "person.leather": s([1, 1, 1], 0.5), "person.rubber": s([1, 1, 1], 0.62), "person.eye": { ...s([1, 1, 1], 0.05), more: 4 }, "person.wet": s([1, 1, 1], 0.2) });
+Object.assign(TABLE, { "person.skin": { ...s([1, 1, 1], 0.531), more: 2 }, "person.cloth": { ...s([1, 1, 1], 0.98), more: 3, both: true }, "person.leather": s([1, 1, 1], 0.5), "person.rubber": s([1, 1, 1], 0.62), "person.eye": { ...s([1, 1, 1], 0.05), more: 4 }, "person.wet": s([1, 1, 1], 0.2), "crowd.cloth": { ...s([1, 1, 1], 0.95), both: true }, "crowd.shoe": s([1, 1, 1], 0.5), "crowd.hair": { ...s([1, 1, 1], 0.55), both: true } });
 TABLE["car.paint"]!.more = 20; TABLE["car.side"]!.more = 21; TABLE["car.top"]!.more = 22;
 for (const m of ["grass", "land"]) TABLE[m]!.more = 5;
-for (const m of ["furniture.leaves", "furniture.foliage", "hedge", "furniture.frond"]) { TABLE[m]!.more = 6; TABLE[m]!.roughness = 0.8665; }
+for (const m of ["furniture.leaves", "furniture.foliage", "hedge", "furniture.frond"]) { if (m !== "furniture.frond") TABLE[m]!.more = 6; TABLE[m]!.roughness = 0.8665; }
 const PLAIN = s([1, 1, 1], 0.85);
 const woven = new Map<string, SurfaceSpec>();
 /** "person.cloth:denim:f" is cloth to the rays, and a weave of its own close up (gpu/fabric.wgsl.ts). */

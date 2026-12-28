@@ -9,7 +9,7 @@ const HOLDS = 16;
 export class People {
   readonly ready: Promise<unknown>; private readonly d: GPUDevice; private readonly k: Record<string, Kernel>; private b: Record<"rest" | "bind" | "aux" | "net" | "goal" | "now" | "was" | "spare" | "cloth" | "index" | "posed" | "before", GPUBuffer> | null = null; private readonly bones: GPUBuffer; private verts = 0; private points = 0; private cloths = 0; indices = 0; private fresh = true;
   constructor(gpu: Gpu, private readonly F: GPUBuffer) {
-    const d = (this.d = gpu.device), make = (n: string, l: string[], c: string): Kernel => new Kernel(d, n, l, c); this.bones = d.createBuffer({ size: (2 * W.BONES + 4) * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    const d = (this.d = gpu.device), make = (n: string, l: string[], c: string): Kernel => new Kernel(d, n, l, c); this.bones = d.createBuffer({ size: W.BONE_ROWS * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     this.k = {
       goal: make("cloth goal", ["net0<array<vec4f>", "bones<array<mat4x4f>", "goal=array<vec4f>"], W.NET_GOAL), step: make("cloth step", ["F", "goal<array<vec4f>", "now=array<vec4f>", "was=array<vec4f>"], W.NET_STEP), hold: make("cloth hold", ["net0<array<vec4f>", "bones<array<mat4x4f>", "goal<array<vec4f>", "src<array<vec4f>", "dst=array<vec4f>"], W.NET_HOLD),
       pose: make("pose", ["F", "rest<array<vec4f>", "bind<array<vec4u>", "aux<array<vec4u>", "bones<array<mat4x4f>", "goal<array<vec4f>", "now<array<vec4f>", "posed=array<vec4f>"], W.POSE), drape: make("drape", ["bind<array<vec4u>", "aux<array<vec4u>", "cloth<array<u32>", "posed=array<vec4f>"], W.DRAPE),
@@ -30,7 +30,7 @@ export class People {
   /** New here, or moved by hand: nothing to carry over from last frame. */
   get isNew(): boolean { return this.fresh; }
   get buffers(): { now: GPUBuffer; before: GPUBuffer; rest: GPUBuffer; index: GPUBuffer } | null { return this.b && { now: this.b.posed, before: this.b.before, rest: this.b.rest, index: this.b.index }; }
-  /** A frame's movement. `bones` are the matrices that carry a body at rest into the world, then two for each person's legs. */
+  /** A frame's movement. `bones` are the matrices that carry a body at rest into the world, then three for each leg. */
   step(part: Part, e: GPUCommandEncoder, bones: Float32Array, jump: boolean): void {
     const b = this.b; if (!b) return; this.d.queue.writeBuffer(this.bones, 0, bones as Float32Array<ArrayBuffer>); const { F } = this, k = this.k, groups = Math.ceil(this.points / 64); [b.posed, b.before] = [b.before, b.posed];
     part("people", (p) => {

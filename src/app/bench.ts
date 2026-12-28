@@ -5,9 +5,9 @@ import type { Viewer } from "../engine/viewer.js";
 import type { Mode, Town } from "../town/town.js";
 import type { Controls } from "./controls.js";
 import { world } from "./worlds.js";
-interface Bench { v: Viewer; town: Town; tick(dt: number): void; /** False if there is no such place. */ go(place: string): Promise<boolean>; setMode(m: Mode): void; setScale(s: number | "game"): void; setHour(h: number): void; setRate(r: "smart"): void; setUpscaler(u: string): void; setBackend(b: string): void; extra(name: string, on: boolean): void; controls: Controls }
-const ALL = ["haze", "glow", "wet", "person", "grass", "camera"];
-const EVERY: { name: string; off?: string; scale?: number }[] = [{ name: "Everything on" }, { name: "Without wet roads", off: "wet" }, { name: "Without people and hair", off: "person" }, { name: "Without haze", off: "haze" }, { name: "Without grass", off: "grass" }, { name: "Without glow", off: "glow" }, { name: "Everything on, drawn at half size", scale: 0.5 }];
+interface Bench { v: Viewer; town: Town; tick(dt: number): void; /** False if there is no such place. */ go(place: string): Promise<boolean>; setMode(m: Mode): void; setScale(s: number): void; /** How finely it was being drawn when the test was asked for. */ lines: number; setHour(h: number): void; setRate(r: "smart"): void; setUpscaler(u: string): void; setBackend(b: string): void; extra(name: string, on: boolean): void; controls: Controls }
+const ALL = ["haze", "glow", "wet", "person", "grass", "camera", "crowd", "rain"];
+const EVERY: { name: string; off?: string; lines?: number }[] = [{ name: "Everything on" }, { name: "Without wet roads", off: "wet" }, { name: "Without people and hair", off: "person" }, { name: "Without haze", off: "haze" }, { name: "Without grass", off: "grass" }, { name: "Without glow", off: "glow" }, { name: "Without passers-by", off: "crowd" }, { name: "Without rain", off: "rain" }, { name: "Everything on at 540p", lines: 540 }, { name: "Everything on at 1080p", lines: 1080 }];
 const middle = (a: number[]): number => [...a].sort((x, y) => x - y)[a.length >> 1] ?? NaN;
 export async function benchmark(b: Bench, out: HTMLElement): Promise<void> {
   if (!b.v.gpu || b.v.gpu.lost) { out.textContent = "This test needs WebGPU, which isn't running here."; return; }
@@ -17,7 +17,7 @@ export async function benchmark(b: Bench, out: HTMLElement): Promise<void> {
   const show = (done: string): void => {
     const top = Math.max(1, ...WAYS.flatMap((_, i) => scenes.map((__, j) => took(i, j))).filter(Number.isFinite)); out.innerHTML = `<p>${done}</p><div class="scroll"><table><thead><tr><th>Milliseconds a frame</th>${scenes.map((s) => `<th>${s.name}</th>`).join("")}</tr></thead><tbody>${WAYS.map((w, i) => `<tr><td class="name">${w.name}</td>${scenes.map((_, j) => cell(took(i, j), top)).join("")}</tr>`).join("")}<tr><td class="name">Frames a second, played</td>${scenes.map((_, j) => cell(rate[j])).join("")}</tr><tr><td class="name">Longest wait for a frame, ms</td>${scenes.map((_, j) => cell(worst[j])).join("")}</tr></tbody></table></div>`;
   };
-  const set = (w: (typeof EVERY)[number]): void => { b.setScale(w.scale ?? "game"); for (const x of ALL) b.extra(x, x !== w.off); };
+  const set = (w: (typeof EVERY)[number]): void => { b.setScale(w.lines ?? b.lines); for (const x of ALL) b.extra(x, x !== w.off); };
   b.setMode("rays"); b.setBackend("webgpu"); b.setUpscaler("fsr3"); b.setRate("smart"); const clock = b.v.gpu.clock;
   for (let j = 0; j < scenes.length; j++) {
     const s = scenes[j]!; show(`Going to ${s.place}…`); b.setHour(s.hour); if (!(await b.go(s.place))) { scenes.splice(j--, 1); continue; } for (let k = 0; k < 400; k++) { b.town.stream(b.v.camera.position); await rest(25); if (b.town.idle) break; }

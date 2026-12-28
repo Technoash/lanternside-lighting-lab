@@ -21,7 +21,7 @@ ${GUST}
   var prior = (H * vec4f(rest[g].xyz + shift, 1.0)).xyz; now[g] = vec4f(prior, 1.0); was[g] = now[g]; var before = rest[g].xyz;
   for (var i = 0u; i < ${POINTS}u; i++) { let o = away[g + i]; now[far + g + i] = vec4f((H * vec4f(o.xyz, 0.0)).xyz, o.w); }
   for (var i = 1u; i < ${POINTS}u; i++) {
-    let k = g + i; let own0 = rest[k].xyz; let r = (H * vec4f(own0 + shift, 1.0)).xyz; if (again || stiff) { now[k] = vec4f(r, 1.0); was[k] = now[k]; continue; } let s = f32(i) / ${POINTS - 1}.0; let x = now[k].xyz; var v = (x - was[k].xyz) / F.clock.y; let fast = length(v); if (fast > 8.0) { v *= 8.0 / fast; }
+    let k = g + i; let own0 = rest[k].xyz; let r = (H * vec4f(own0 + shift, 1.0)).xyz; if (again || stiff || rest[k].w > 20.0 /* tied or pinned: a bun goes where the head goes */) { now[k] = vec4f(r, 1.0); was[k] = now[k]; prior = r; before = own0; continue; } let s = f32(i) / ${POINTS - 1}.0; let x = now[k].xyz; var v = (x - was[k].xyz) / F.clock.y; let fast = length(v); if (fast > 8.0) { v *= 8.0 / fast; }
     let o = now[far + k]; let lee = 0.35 + 0.65 * saturate(0.5 + 0.7 * dot(o.xyz, normalize(-F.wind.xyz + vec3f(1e-4)))); let firm = rest[k].w;
     // Drag toward the wind's own speed; the outer hairs, and those facing it, feel it most. The head's own speed is wind too.
     let air = F.wind.xyz * gust(x, F.air.w + own * 0.8) * lee; let pull = (air - v) * (2.2 + 1.2 * own); let hold = min(mix(420.0, 26.0 * firm, pow(s, 0.45)), 0.55 / (dt * dt)); let a = pull + (r - x) * hold - v * 1.4 * sqrt(max(firm, 1.0));
@@ -38,7 +38,7 @@ export const HAIR_LIGHT = SURFACE_WGSL + RAYS_WGSL(256) + /* wgsl */ `
   var key = vec3f(0.0); if (F.keyDir.y > -0.02) { let u = vec2f(rnd(), rnd()); key = transmitted(P, coneDir(F.keyDir.xyz, u, 0.02), 3000.0); }
   var lamp = vec3f(0.0); var way = vec3f(0.0); let l = pickLamp(P, vec3f(0.0), rnd()); if (l.ok) { let d = l.at - P; let r = length(d); way = d / r; lamp = l.e * transmitted(P, way, max(0.05, r - 0.3)); }
   // Deeper in, less of the sky: how far out this point stands says how deep it is.
-  let sky = probeLight(P + o.xyz * 0.12, o.xyz, 0.667) * mix(0.5, 1.0, saturate(o.w / 0.03)); let e = select(0.08, 1.0, F.flags.x > 0.5); let y = dot(lamp, vec3f(0.33));
+  let sky = probeLight(P + o.xyz * 0.12, o.xyz, 0.667) * mix(0.5, 1.0, saturate(o.w / 0.03)); let e = select(0.08, 1.0, F.flags.x > 0.5 || F.clock.z > 0.5); let y = dot(lamp, vec3f(0.33));
   lit[k * 3u] = mix(lit[k * 3u], vec4f(sky, dot(key, vec3f(0.33))), e); lit[k * 3u + 1u] = mix(lit[k * 3u + 1u], vec4f(lamp, y), e); lit[k * 3u + 2u] = mix(lit[k * 3u + 2u], vec4f(way * y, 0.0), e);
 }`;
 const PLACE = /* wgsl */ `
@@ -80,28 +80,30 @@ fn packed(c0: vec3f) -> u32 { let c = clamp(c0, vec3f(0.0), vec3f(6.0e4)); let t
   let n = id.x; let last = arrayLength(&hairs); let loose = u32(F.wind.w * f32(last)); if (n >= last) { return; } let h = hairs[n]; let brow = (h.ids.x & 0xffffu) >= u32(F.hair.w); if (!brow && n > loose + 64u) { return; }
   let end = select(0.80 + 0.20 * rand(n + 9u), 1.0, brow); let own = rand(n + 101u); let dye = F.face[u32(h.pad) * 6u + 5u].rgb; var P: array<vec3f, ${STEPS + 1}>; for (var i = 0u; i <= ${STEPS}u; i++) { P[i] = point(h, n, f32(i) / ${STEPS}.0 * end, brow); }
   // Cropped hair points every way: its glints would be sparks, not a sheen.
-  let shine = select(1.0, 0.30, h.pad > 0.5); let key = F.keyColour.rgb * 3.1416;
+  let shine = select(1.0, 0.30, h.pad > 0.5) * mix(0.35, 1.0, smoothstep(0.25, 0.9, F.wind.w)); let key = F.keyColour.rgb * 3.1416;
   for (var i = 0u; i <= ${STEPS}u; i++) {
     let s0 = f32(i) / ${STEPS}.0; let at = min(u32(s0 * end * ${POINTS - 1}.0), ${POINTS - 1}u); let k = ((h.ids.x & 0xffffu) * ${POINTS}u + at) * 3u; let k2 = ((h.ids.x >> 16u) * ${POINTS}u + at) * 3u; let sky = (lit[k] + lit[k2]) * 0.5; let way = lit[k + 2u].xyz + lit[k2 + 2u].xyz;
-    let T = normalize(P[min(i + 1u, ${STEPS}u)] - P[max(i, 1u) - 1u] + vec3f(1e-7)); let V = normalize(F.eye.xyz - P[i]); var C = dye * (0.72 + 0.56 * own) * mix(0.72, 1.25, s0 * s0); if (brow) { C = min(dye * 0.30, vec3f(0.02)); }
-    var c = sky.rgb * pow(C, vec3f(0.6)) * 0.95 + key * sky.w * (strand(F.keyDir.xyz, V, T, C) * shine + scattered(F.keyDir.xyz, V, T, C)); let w = length(way); if (w > 1e-6) { let L = way / w; c += (lit[k + 1u].rgb + lit[k2 + 1u].rgb) * 0.5 * 3.1416 * (strand(L, V, T, C) * shine + scattered(L, V, T, C)); }
+    let T = normalize(P[min(i + 1u, ${STEPS}u)] - P[max(i, 1u) - 1u] + vec3f(1e-7)); let V = normalize(F.eye.xyz - P[i]); let calm = 1.0 - smoothstep(0.25, 0.9, F.wind.w); /* A few wide ribbons stand for many hairs far off: each is their average, not one of them. */ var C = dye * mix(0.72 + 0.56 * own, 1.0, calm * 0.85) * mix(mix(0.72, 1.25, s0 * s0), 0.95, calm); if (brow) { C = min(dye * 0.42, vec3f(0.045)); }
+    var c = sky.rgb * pow(C, vec3f(0.6)) * 1.45 + key * sky.w * (strand(F.keyDir.xyz, V, T, C) * shine + scattered(F.keyDir.xyz, V, T, C)); let w = length(way); if (w > 1e-6) { let L = way / w; c += (lit[k + 1u].rgb + lit[k2 + 1u].rgb) * 0.5 * 3.1416 * (strand(L, V, T, C) * shine + scattered(L, V, T, C)); }
     strands[n * ${STEPS + 1}u + i] = vec4u(bitcast<vec3u>(P[i]), packed(c * select(1.0, 0.35, brow)));
   }
 }`;
 export const HAIR_DRAW = SURFACE_WGSL + PLACE + /* wgsl */ `
-struct Out { @builtin(position) clip: vec4f, @location(0) light: vec3f, @location(1) cover: f32, @location(2) @interpolate(flat) own: vec2f };
+struct Out { @builtin(position) clip: vec4f, @location(0) light: vec3f, @location(1) cover: f32, @location(2) @interpolate(flat) own: vec3f };
 fn rand(i: u32) -> f32 { var x = i * 747796405u + 2891336453u; x = ((x >> ((x >> 28u) + 4u)) ^ x) * 277803737u; return f32((x >> 22u) ^ x) / 4294967296.0; }
 fn spot(n: u32, i: u32) -> vec3f { return bitcast<vec3f>(strands[n * ${STEPS + 1}u + i].xyz); }
 @vertex fn vs(@builtin(instance_index) n: u32, @builtin(vertex_index) v0: u32) -> Out {
   var v: Out; let i = v0 / 2u; let me = strands[n * ${STEPS + 1}u + i]; let p = bitcast<vec3f>(me.xyz); let T = normalize(spot(n, min(i + 1u, ${STEPS}u)) - spot(n, max(i, 1u) - 1u) + vec3f(1e-7)); let s0 = f32(i) / ${STEPS}.0;
-  let view = F.eye.xyz - p; let dist = length(view); let side = normalize(cross(T, view)); let wide = select(0.00021 / F.wind.w, 0.00018, n >= ${"${count}"}u) * (1.0 - 0.75 * s0 * s0); let px = dist * 2.0 / (F.stillVP[1].y * F.size.w) * 1.15;
-  let drawn = max(wide, px * 0.9); v.cover = wide / drawn; v.clip = cropped(p + side * drawn * (f32(v0 & 1u) - 0.5)); v.light = vec3f(vec3u(me.w, me.w >> 9u, me.w >> 18u) & vec3u(511u)) * exp2(f32(i32(me.w >> 27u) - 24)); v.own = vec2f(rand(n + 101u), rand(n + 203u)); return v;
+  let view = F.eye.xyz - p; let dist = length(view); let side = normalize(cross(T, view)); let wide = select(0.00021 / F.wind.w, 0.00020, n >= ${"${count}"}u) * (1.0 - 0.75 * s0 * s0); let px = dist * 2.0 / (F.stillVP[1].y * F.size.w) * 1.15;
+  let drawn = max(wide, px * 0.9); v.cover = wide / drawn; v.clip = cropped(p + side * drawn * (f32(v0 & 1u) - 0.5)); v.light = vec3f(vec3u(me.w, me.w >> 9u, me.w >> 18u) & vec3u(511u)) * exp2(f32(i32(me.w >> 27u) - 24)); v.own = vec3f(rand(n + 101u), rand(n + 203u), select(0.0, 1.0, n >= ${"${count}"}u)); return v;
 }
 struct Seen { @location(0) colour: vec4f, @builtin(sample_mask) mask: u32 };
 @fragment fn fs(v: Out) -> Seen {
   // Something well in front of her hides the hair: the drawn frame knows.
   let uv = F.crop.xy + vec2f(v.clip.x, v.clip.y) / vec2f(textureDimensions(size)) * F.crop.zw; let there = textureLoad(gDepth, clamp(vec2i(uv * F.size.xy), vec2i(0), vec2i(F.size.xy) - 1), 0); if (there < 1.0 && viewDepthOf(there) < viewDepthOf(v.clip.z) - 0.4) { discard; }
   // Thinner than a pixel: cover some of its samples, and always the same ones, so it does not twinkle.
+  // A brow is few hairs: each covers just what it should, faintly if that is little, or the brow would break into dots.
+  if (v.own.z > 0.5) { let want = clamp(v.cover * 4.0, 0.05, 4.0); let k = ceil(want); let at = u32(v.own.x * 4.0); var m = 0u; for (var i = 0u; i < u32(k); i++) { m |= 1u << ((at + i) & 3u); } return Seen(vec4f(v.light, 1.0) * (want / k), m); }
   let n = u32(clamp(floor(v.cover * 4.0 + v.own.y), 0.0, 4.0)); let first = u32(v.own.x * 4.0); var mask = 0u; for (var i = 0u; i < n; i++) { mask |= 1u << ((first + i) & 3u); } return Seen(vec4f(v.light, 1.0), mask);
 }`;
 
@@ -122,19 +124,19 @@ const ONE_IN = 160;
 export const HAZE = SURFACE_WGSL + RAYS_WGSL(256) + /* wgsl */ `
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
   let half = textureDimensions(oHaze); if (any(id.xy >= half)) { return; } let at = min(vec2i(id.xy) * 2 + vec2i(i32(F.eye.w) & 1, (i32(F.eye.w) >> 1u) & 1), vec2i(F.size.xy) - 1); let uv = (vec2f(at) + 0.5) / F.size.xy; let depth = textureLoad(gDepth, at, 0); let W = worldAt(uv, min(depth, 0.99999)); var d = W - F.eye.xyz; let whole = length(d); d /= whole; let far = min(whole, 70.0);
-  seed(vec2u(at) + vec2u(131u, 71u), u32(F.eye.w)); let thick = F.air.y; let g = dot(d, F.keyDir.xyz); let ahead = 0.75 * (0.35 + 0.65 * 0.51 / pow(1.49 - 1.4 * g, 1.5)); var S = vec3f(0.0); let u = spread(vec2f(at) + 0.5, F.eye.w); let open = F.ground.w;
+  seed(vec2u(at) + vec2u(131u, 71u), u32(F.eye.w)); let thick = F.air.y; let g = dot(d, F.keyDir.xyz); let ahead = 0.75 * (0.35 + 0.65 * 0.51 / pow(1.49 - 1.4 * g, 1.5)); var S = vec3f(0.0); let turn = u32(F.eye.w); let u = fract(spread(vec2f(id.xy) + 0.5, 0.0) + f32(turn * 2654435769u) / 4294967296.0); let u2 = fract(spread(vec2f(id.yx) + 17.5, 0.0) + f32(turn * 3242174889u) / 4294967296.0); let open = F.ground.w;
   // Three places along the way, a different three each frame, closer together near the eye. At each: does the sun reach it, does a lamp?
   for (var i = 0; i < 3; i++) {
     let a = (f32(i) + u) / 3.0; let t = far * a * a; let dt = far * 2.0 * a / 3.0; let P = F.eye.xyz + d * t; let low = exp(-max(0.0, P.y - F.eye.y) * 0.05); var L = probeLight(P, vec3f(0.0, 1.0, 0.0), 0.0) * 0.8;
     // A ray is only fired as often as its light could show, and counts for the more when it is: the same on average, for a fraction of the rays.
     let here = thick * low * exp(-thick * t) * dt; let seen = here * open * ${ONE_IN};
-    if (F.keyDir.y > -0.02) { let k = F.keyColour.rgb * ahead; let p = clamp(dot(k, vec3f(0.33)) * seen, 0.14, 1.0); if (rnd() < p) { L += k / p * cloudOver(P) * transmitted(P, coneDir(F.keyDir.xyz, vec2f(rnd(), rnd()), F.horizon.w), 3000.0); } }
-    let l = pickLamp(P, vec3f(0.0), rnd()); if (l.ok) { let e = l.at - P; let r = length(e); let k = min(l.e, vec3f(14.0)) * 0.32; let p = clamp(dot(k, vec3f(0.33)) * seen, 0.14, 1.0); if (r > 0.3 && rnd() < p) { L += k / p * transmitted(P, e / r, r - 0.3); } }
+    if (F.keyDir.y > -0.02) { let k = F.keyColour.rgb * ahead; let p = clamp(dot(k, vec3f(0.33)) * seen, 0.25, 1.0); if (rnd() < p) { L += k / p * cloudOver(P) * transmitted(P, coneDir(F.keyDir.xyz, vec2f(rnd(), rnd()), F.horizon.w), 3000.0); } }
+    let l = pickLamp(P, vec3f(0.0), fract(u2 + f32(i) * 0.61803)); if (l.ok) { let e = l.at - P; let r = length(e); let k = min(l.e, vec3f(14.0)) * 0.32; let p = clamp(dot(k, vec3f(0.33)) * seen, 0.4, 1.0); if (r > 0.3 && rnd() < p) { L += k / p * transmitted(P, e / r, r - 0.3); } }
     S += L * here;
   }
   var now = vec4f(min(S, vec3f(8.0)), exp(-thick * far)); let near = F.prevVP * vec4f(F.eye.xyz + d * min(whole, 18.0), 1.0); let was = near.xy / near.w * 0.5 + 0.5; if (F.flags.x < 0.5 && near.w > 0.0 && all(was > vec2f(0.0)) && all(was < vec2f(1.0))) {
     // What was here may have been the far end of the street and is now somebody's back. How much light got through says how much air it was: keep its light, but only this much air's worth.
-    let old = textureSampleLevel(hazeWas, linear, was, 0.0); let air = (1.0 - now.a) / max(1.0 - old.a, 1e-4); let same = smoothstep(0.6, 0.9, min(air, 1.0 / max(air, 1e-4))); now = vec4f(mix(old.rgb * min(air, 4.0), now.rgb, mix(0.2, 0.07, same)), now.a);
+    let old = textureSampleLevel(hazeWas, linear, was, 0.0); let air = (1.0 - now.a) / max(1.0 - old.a, 1e-4); let same = smoothstep(0.6, 0.9, min(air, 1.0 / max(air, 1e-4))); now = vec4f(mix(old.rgb * min(air, 4.0), now.rgb, mix(0.2, 0.05, same)), now.a);
   } textureStore(oHaze, id.xy, now);
 }`;
 /** The air laid over the picture, from half size: neighbours at a like distance only, or a lamp's halo would leak round a wall. Then the shine on skin and eyes. */
@@ -148,7 +150,7 @@ export const AIR = SURFACE_WGSL + /* wgsl */ `
   }
   if (F.air.y > 0.0) {
     let size = vec2i(textureDimensions(haze)); let p = (vec2f(at) + 0.5) * 0.5 - 0.5; let b = vec2i(floor(p)); let f = fract(p); let odd = vec2i(i32(F.eye.w) & 1, (i32(F.eye.w) >> 1u) & 1); var sum = vec4f(0.0); var total = 0.0;
-    for (var y = -1; y <= 2; y++) { for (var x = -1; x <= 2; x++) { let q = clamp(b + vec2i(x, y), vec2i(0), size - 1); let zq = viewDepthOf(textureLoad(gDepth, min(q * 2 + odd, vec2i(F.size.xy) - 1), 0)); let e = vec2f(f32(x), f32(y)) - f; let w = exp(-dot(e, e) * 0.55) * (exp(-abs(min(zq, 70.0) - min(z, 70.0)) / (0.06 * z + 0.3)) + 1e-3); sum += textureLoad(haze, q, 0) * w; total += w; } } sum /= total;
+    for (var y = -1; y <= 2; y++) { for (var x = -1; x <= 2; x++) { let q = clamp(b + vec2i(x, y), vec2i(0), size - 1); let zq = viewDepthOf(textureLoad(gDepth, min(q * 2 + odd, vec2i(F.size.xy) - 1), 0)); let e = vec2f(f32(x), f32(y)) - f; let w = exp(-dot(e, e) * 0.32) * (exp(-abs(min(zq, 70.0) - min(z, 70.0)) / (0.06 * z + 0.3)) + 1e-3); sum += textureLoad(haze, q, 0) * w; total += w; } } sum /= total;
     // Exactly the air in front of this pixel and no more, whatever its neighbours stand in front of.
     let through = exp(-F.air.y * min(distance(worldAt((vec2f(at) + 0.5) / F.size.xy, min(stored, 0.99999)), F.eye.xyz), 70.0)); c = c * through + sum.rgb * min((1.0 - through) / max(1.0 - sum.a, 1e-4), 4.0);
   }
@@ -159,4 +161,25 @@ export const GLOW_UP = /* wgsl */ `
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
   let size = textureDimensions(oHalf); if (any(id.xy >= size)) { return; } let uv = (vec2f(id.xy) + 0.5) / vec2f(size); let t = 1.0 / vec2f(textureDimensions(below)); var c = vec3f(0.0);
   for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { c += textureSampleLevel(below, linear, uv + vec2f(f32(x), f32(y)) * t, 0.0).rgb * f32((2 - abs(x)) * (2 - abs(y))); } } textureStore(oHalf, id.xy, vec4f(mix(textureLoad(here, vec2i(id.xy), 0).rgb, c / 16.0, 0.62), 1.0));
+}`;
+
+/**
+ * What a real lens and shutter do to the finished picture, at half its size: things that move smear along their path while
+ * the shutter is open, and up close what is not in focus goes soft. Alpha says how much of the sharp picture it replaces.
+ */
+export const LENS = SURFACE_WGSL + /* wgsl */ `
+fn moving(uv: vec2f) -> vec3f { // how far this place went since the last frame, across the picture, and how far away it is
+  let p = clamp(vec2i(uv * F.size.xy), vec2i(0), vec2i(F.size.xy) - 1); let d = textureLoad(gDepth, p, 0); if (d < 1.0) { return vec3f(textureLoad(gMotion, p, 0).zw, viewDepthOf(d)); }
+  let w = normalize(worldAt(uv, 0.9999) - F.eye.xyz); let a = F.stillVP * vec4f(w, 0.0); let b = F.prevVP * vec4f(w, 0.0); return vec3f((a.xy / a.w - b.xy / max(b.w, 1e-4)) * 0.5, 4000.0);
+}
+fn coc(z: f32) -> f32 { let f = max(eye4.y, 0.02); let z0 = 1.0 / f; return min(abs(1.0 / z - f) * 0.0055 * smoothstep(4.5, 1.1, z0), 0.012); }
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
+  let size = vec2f(textureDimensions(oBlur)); if (any(vec2f(id.xy) >= size)) { return; } let uv = (vec2f(id.xy) + 0.5) / size; let me = moving(uv); var v = me.xy; var near = me.z; var far = 0.0;
+  // Something fast close by smears over this place too.
+  for (var i = 0; i < 8; i++) { let a = f32(i) * 0.7854; let q = moving(uv + vec2f(cos(a), sin(a)) * vec2f(0.010, 0.010 * size.x / size.y)); if (q.z < near * 0.96 && dot(q.xy, q.xy) > dot(v, v) * 1.5) { v = q.xy; near = q.z; } }
+  v *= 0.5 * clamp(0.0333 / max(F.clock.x, 0.004), 0.5, 1.6); if (F.flags.x > 0.5) { v = vec2f(0.0); } let l = length(v); v *= min(1.0, 0.022 / max(l, 1e-6)); let run = length(v * F.size.zw); let c = coc(me.z); far = c * F.size.w; let noise = fract(52.9829 * fract(dot(vec2f(id.xy), vec2f(0.0671, 0.00584))));
+  var sum = vec3f(0.0); var total = 0.0; let how = saturate(max((run - 1.2) / 2.5, (far - 0.8) / 2.0)); if (how <= 0.0) { /* Its colour all the same: read between two places, black here would leave a dark line round whatever is blurred. */ textureStore(oBlur, id.xy, vec4f(min(textureSampleLevel(half_, linear, uv, 0.0).rgb, vec3f(60.0)), 0.0)); return; }
+  if (run > far) { for (var i = 0; i < 11; i++) { let t = (f32(i) + noise) / 11.0 - 0.5; let q = clamp(uv + v * t, vec2f(0.001), vec2f(0.999)); sum += min(textureSampleLevel(half_, linear, q, 0.0).rgb, vec3f(60.0)); total += 1.0; } }
+  else { for (var i = 0; i < 26; i++) { let r = sqrt((f32(i) + 0.5) / 26.0); let a = f32(i) * 2.39996 + noise * 6.283; let q = clamp(uv + vec2f(cos(a) * size.y / size.x, sin(a)) * r * c, vec2f(0.001), vec2f(0.999)); let z = moving(q).z; let w = select(saturate(coc(z) / max(r * c, 1e-5)), 1.0, z > me.z * 0.97); let s = min(textureSampleLevel(half_, linear, q, 0.0).rgb, vec3f(60.0)); sum += s * w; total += w; } }
+  textureStore(oBlur, id.xy, vec4f(sum / max(total, 1e-4), how));
 }`;

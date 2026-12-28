@@ -3,18 +3,18 @@
 // curves. To the rays each is a set of stiff pieces, one a bone, so a ray never waits for the simulation.
 import * as THREE from "three";
 import type { Bodies } from "../engine/gpu/people.js";
-import { BONES, NET_ROWS } from "../engine/gpu/people.wgsl.js";
+import { BONES, NET_ROWS, STATIONS } from "../engine/gpu/people.wgsl.js";
 import { buildStructure, pack565, type Quant, type Structure } from "../engine/rays/format.js";
 import type { Instance, Placed, RayScene } from "../engine/rays/rayScene.js";
 import { Moves, type Library } from "./motion.js";
 import type { Town } from "./town.js";
 import { Walker, type Ground } from "./walker.js";
 type Span = [number, number]; type V3 = [number, number, number];
-interface BodyHead { meshes: { name: string; mat: string; first: number; count: number; tint: Span; index: Span; bone: Span; box: [V3, V3] }[]; verts: number; rest: Span; normal: Span; bones: Span; weights: Span; link: Span; face: Span; stencil: Span; ring: Span; skeleton: { name: string; parent: number; at: V3 }[]; legs: number[][]; torso: number[][]; hands: V3[][]; eyes: [number, number, number, number][]; sole: V3[][]; net: { count: number; at: Span; out: Span; bones: Span; weights: Span; slack: Span; links: Span } }
-interface HairHead { strands: { segments: number; guides: number; fixed: number; count: number; colour: number[]; short: boolean; points: Span; out: Span; root: Span; ids: Span; weights: Span; moves: Span; firm: Span } }
+export interface BodyHead { meshes: { name: string; mat: string; first: number; count: number; tint: Span; index: Span; bone: Span; box: [V3, V3] }[]; verts: number; rest: Span; normal: Span; bones: Span; weights: Span; link: Span; face: Span; stencil: Span; ring: Span; skeleton: { name: string; parent: number; at: V3 }[]; legs: number[][]; torso: number[][]; hands: V3[][]; eyes: [number, number, number, number][]; sole: V3[][]; net: { count: number; at: Span; out: Span; bones: Span; weights: Span; slack: Span; links: Span } }
+export interface HairHead { strands: { segments: number; guides: number; fixed: number; count: number; colour: number[]; short: boolean; points: Span; out: Span; root: Span; ids: Span; weights: Span; moves: Span; firm: Span } }
 interface File<H> { head: H; at: <T>(kind: new (b: ArrayBuffer) => T, s: Span, bytes: number) => T }
 const files = new Map<string, Promise<File<unknown>>>();
-function load<H>(name: string): Promise<File<H>> {
+export function load<H>(name: string): Promise<File<H>> {
   let f = files.get(name) as Promise<File<H>> | undefined; if (f) return f;
   f = fetch(new URL(`town/${name}.bin`, document.baseURI).href).then(async (r) => { if (!r.ok) throw new Error(`${name} did not load (${r.status})`); const b = await r.arrayBuffer(), n = new DataView(b).getUint32(0, true); return { head: JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, n))) as H, at: (kind, s, bytes) => new kind(b.slice(4 + n + s[0], 4 + n + s[0] + s[1] * bytes)) } as File<H>; });
   f.catch(() => files.delete(name)); files.set(name, f as Promise<File<unknown>>); return f;
@@ -23,7 +23,7 @@ function load<H>(name: string): Promise<File<H>> {
 interface Hair { points: Float32Array; out: Float32Array; moves: Float32Array; hairs: Uint32Array; guides: number; fixed: number; count: number; colour: number[] }
 export interface PersonData { rest: Float32Array; points: Float32Array; out: Float32Array; hairs: Uint32Array; guides: number; fixed: number; count: number; colour: number[] }
 const V = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
-const solid = (P: Float32Array, I: Uint32Array, colour: (t: number) => [number, number, number], kind: number): { structure: Structure; quant: Quant } => {
+export const solid = (P: Float32Array, I: Uint32Array, colour: (t: number) => [number, number, number], kind: number): { structure: Structure; quant: Quant } => {
   const used = new Map<number, number>(), index = I.map((v) => { let k = used.get(v); if (k === undefined) used.set(v, (k = used.size)); return k; }), p = new Float32Array(used.size * 3); for (const [v, k] of used) p.set(P.subarray(v * 3, v * 3 + 3), k * 3);
   const box = new THREE.Box3().setFromArray(p as unknown as number[]), quant: Quant = { min: box.min.toArray(), size: box.max.clone().sub(box.min).toArray().map((x) => Math.max(x, 1e-4)) as V3 }, positions = new Uint16Array(p.length), attributes = new Uint16Array(I.length); for (let i = 0; i < p.length; i++) positions[i] = Math.round(((p[i]! - quant.min[i % 3]!) / quant.size[i % 3]!) * 65535); for (let t = 0; t < I.length; t += 3) { attributes[t] = pack565(...colour(t)); attributes[t + 1] = kind; } return { structure: buildStructure({ positions, stride: 3, index, attributes }, quant).structure, quant };
 };
@@ -32,7 +32,8 @@ export class Person {
   readonly root = new THREE.Group(); body!: File<BodyHead>; hair!: Hair; readonly bones = Array.from({ length: BONES }, () => new THREE.Matrix4()); readonly at = new THREE.Vector3(); yaw = 0; readonly speed = new THREE.Vector3(); readonly eyes = new THREE.Vector3();
   private pieces: { placed: Placed; bone: number }[] = []; private locks: { placed: Placed; bone: number }[] = []; private readonly placed = new Map<string, { placed: Placed; bone: number }[]>(); private t = 0; private readonly look = new THREE.Vector2(); /** How far the head has turned after the eyes: sideways, and down. */ get turned(): THREE.Vector2 { return this.both.copy(this.look).add(this.left); } private readonly both = new THREE.Vector2(); private readonly left = new THREE.Vector2(); private heed = 0.92; jumped = true;
   private readonly ground: Ground;
-  constructor(readonly who: number, readonly sex: "f" | "m", private readonly town: Town, private readonly rays: RayScene, private readonly lib: Library) { this.ground = { under: (p, from, reach) => { const h = town.cast(P5.set(p.x, from, p.z), DOWN, reach); return h ? from - h.distance : null; }, ahead: (p, d, reach) => { const h = town.cast(p, d, reach); return h && Math.abs(h.normal.y) < 0.6 ? h.distance : null; } }; this.root.matrixAutoUpdate = false; this.t = who * 3.7; }
+  constructor(readonly who: number, readonly sex: "f" | "m", private readonly town: Town, private readonly rays: RayScene, private readonly lib: Library, ground?: Ground) { this.ground = ground ?? { under: (p, from, reach) => { const h = town.cast(P5.set(p.x, from, p.z), DOWN, reach); return h ? from - h.distance : null; }, ahead: (p, d, reach) => { const h = town.cast(p, d, reach); return h && Math.abs(h.normal.y) < 0.6 ? h.distance : null; } }; this.root.matrixAutoUpdate = false; this.t = who * 3.7; }
+  /** Each leg's middle and width at STATIONS heights, at rest, and the bone that carries it. */ private shape: Station[][] = [];
   /** What is on the feet: a pair is a mesh of its own in every body file, and the feet themselves show in two of the three. */
   shoes: "shoes" | "thongs" | "clogs" | "sandals" = "shoes"; fit = "";
   async wear(fit: string): Promise<void> {
@@ -45,6 +46,7 @@ export class Person {
       const list = by.map((l, bone) => ({ l, bone })).filter((x) => x.l.index.length), got = this.rays.placeAll(list.map(({ l }) => solid(rest, new Uint32Array(l.index), (t) => l.colour[t / 3]!, 0))), made = got ? got.map((p, i) => ({ placed: p, bone: list[i]!.bone })) : []; if (got) this.placed.set(key, made); return made;
     }; const key = `${this.sex}-${fit}`; this.pieces = [...place(key, worn.filter((m) => !onFeet(m.name))), ...place(`${this.sex}-${this.shoes}`, worn.filter((m) => onFeet(m.name)))];
     { const n = f.head.net, sl = f.at(Float32Array as never, n.slack, 4) as Float32Array, at = f.at(Float32Array as never, n.at, 4) as Float32Array, pts: number[] = []; let top = -9, low = 9; for (let i = 0; i < n.count; i++) if (sl[i * 3 + 2]! > 0.5) { pts.push(at[i * 3]!, at[i * 3 + 1]!, at[i * 3 + 2]!, i); top = Math.max(top, at[i * 3 + 1]!); low = Math.min(low, at[i * 3 + 1]!); } this.skirtNet = pts.length ? [{ first: 0, at: new Float32Array(pts), top, tall: top - low }] : []; }
+    this.shape = legShape(f);
     this.jumped = true; if (!this.walker) this.walker = new Walker(new Moves(this.lib, f.head.skeleton, [f.head.sole[0]![1]!, f.head.sole[1]![1]!], this.sex), this.ground, this.who);
   }
   async groom(style: string): Promise<void> {
@@ -124,10 +126,22 @@ export class Person {
     this.root.matrix.makeRotationY(this.yaw).setPosition(this.at); for (const m of this.root.children) { m.matrix.copy(this.root.matrix); m.matrixWorld.copy(this.root.matrix); } const e = this.body.head.eyes; this.eyes.set((e[0]![0] + e[1]![0]) / 2, (e[0]![1] + e[1]![1]) / 2, (e[0]![2] + e[1]![2]) / 2).applyMatrix4(this.bones[4]!);
   }
   /** A nod on a stressed word, -1 to 1 (town/speech.ts). */ beat = 0;
-  /** The bones for the card, then the legs as two capsules each, for a skirt to fall round. */
+  /** The bones for the card, then the shape of each leg, for a skirt to fall round. */
   write(out: Float32Array): void {
-    this.bones.forEach((m, i) => out.set(m.elements, (this.who * BONES + i) * 16)); const S = this.body.head.skeleton; this.body.head.legs.forEach(([a, b, c, r0, r1, r2], i) => { const o = (2 * BONES + this.who * 2 + i) * 16, put = (k: number, bone: number, r: number, at: number): void => { V.fromArray(S[k]!.at).applyMatrix4(this.bones[bone]!); out.set([V.x, V.y, V.z, r], o + at * 4); }; put(a!, a!, r0!, 0); put(b!, b!, r1!, 1); put(b!, b!, r1!, 2); put(c!, c!, r2!, 3); });
+    this.bones.forEach((m, i) => out.set(m.elements, (this.who * BONES + i) * 16)); const on = this.inSkirt; this.shape.forEach((leg, i) => leg.forEach((s, k) => { const o = (2 * BONES + this.who * STATIONS / 2) * 16 + (i * STATIONS + k) * 4; V.set(s.at[0], s.at[1], s.at[2]).applyMatrix4(this.bones[s.bone]!); out.set([V.x, V.y, V.z, on ? s.wide : 0], o); }));
   }
+}
+interface Station { at: V3; wide: number; bone: number }
+/** How thick a leg is and where its middle lies, measured off the skin a slice at a time: five down the thigh, seven down the shin. */
+function legShape(f: File<BodyHead>): Station[][] {
+  const h = f.head, P = f.at(Float32Array as never, h.rest, 4) as Float32Array, B = f.at(Uint8Array as never, h.bones, 1) as Uint8Array, S = h.skeleton;
+  return h.legs.map((leg) => { const [a, b, c, r0, r1, r2] = leg as [number, number, number, number, number, number];
+    return Array.from({ length: STATIONS }, (_, k) => {
+      const thigh = k < 5, bone = thigh ? a : b, from = S[bone]!.at, to = S[thigh ? b : c]!.at, t = thigh ? 0.18 + k * 0.18 : 0.04 + (k - 5) * 0.15, on = from.map((v, i) => v + (to[i]! - v) * t) as V3, d = to.map((v, i) => v - from[i]!), long = Math.hypot(...d), u = d.map((v) => v / long), half = long * 0.05, near: V3[] = [];
+      for (const m of h.meshes) if (m.mat === "person.skin") for (let i = m.first; i < m.first + m.count; i++) { if (B[i * 4] !== a && B[i * 4] !== b) continue; const q = [0, 1, 2].map((x) => P[i * 3 + x]! - on[x]!) as V3, along = q[0] * u[0]! + q[1] * u[1]! + q[2] * u[2]!; if (Math.abs(along) < half) near.push(q.map((v, x) => v - u[x]! * along) as V3); }
+      const guess = thigh ? r0 + (r1 - r0) * t : r1 + (r2 - r1) * t; if (near.length < 6) return { at: on, wide: guess, bone };
+      const mid = [0, 1, 2].map((x) => { const l = near.map((q) => q[x]!); return (Math.min(...l) + Math.max(...l)) / 2; }), far = near.map((q) => Math.hypot(q[0] - mid[0]!, q[1] - mid[1]!, q[2] - mid[2]!)), /* A thigh is no circle, and cloth lies close on it: its narrower way, or a skirt would stand off in lumps. */ wide = thigh ? Math.min(guess, far.reduce((a, x) => a + x, 0) / far.length) : Math.max(...far); return { at: on.map((v, x) => v + mid[x]!) as V3, wide, bone };
+    }); });
 }
 /** A piece that hangs from no one bone. */ const SKIRT = BONES;
 const DOWN = new THREE.Vector3(0, -1, 0), P5 = new THREE.Vector3();

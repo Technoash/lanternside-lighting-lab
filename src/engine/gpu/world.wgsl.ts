@@ -53,20 +53,26 @@ struct Surface { @location(0) colour: vec4f, @location(1) motion: vec4f };
   let g = max(e.r, max(e.g, e.b)); if (g > 0.004) { c = e / g; } var n = normalize(v.n)${o.leaf || o.both ? " * select(-1.0, 1.0, front)" : ""}; var rough = rough_; ${o.moves ? "n = normalize(n + vec3f(0.0, dent * 0.4, 0.0));" : ""}
   ${o.detail ? LAWN : ""}
   ${o.detail ? WORN : ""}
+  // Where the town stands by the sea at nought: grass gives way to sand as the ground comes down to it, and what the waves reach is dark.
+  ${o.detail ? "if (F.rain.y > 0.5 && v.at.y < 2.0 && v.n.y > 0.5) { let q = v.at.xz; if (more == 5) { let bare = 1.0 - smoothstep(0.80, 1.15, v.at.y + (smooth2(q * 0.7) - 0.5) * 0.7); c = mix(c, vec3f(0.33, 0.275, 0.19) * (0.70 + 0.35 * smooth2(q * 8.0) + 0.15 * smooth2(q * 41.0)), bare); } let damp = 1.0 - smoothstep(0.16, 0.34, v.at.y + (smooth2(q * 0.5 + F.air.w * 0.03) - 0.5) * 0.16); c *= mix(1.0, 0.58, damp); rough = mix(rough, min(rough, 0.45), damp); }" : ""}
   ${o.leaf ? `if (more == ${LEAFY}) { c *= sprig.rgb / max(sprig.a, 0.2) * 1.45; c *= mix(vec3f(0.82, 0.9, 0.7), vec3f(1.18, 1.1, 1.0), smooth2(v.at.xz * 0.9 + v.at.y)); }` : ""}
   ${o.detail || o.leaf || o.posed ? "" : SEA}
   // Rain: ground darkens and shines; water lies flat where the ground dips, and mirrors. Only what faces up.
   if (more == 1 && F.air.x > 0.0 && n.y > 0.9) {
     let q = v.at.xz; let dip = smooth2(q * 0.42) * 0.6 + smooth2(q * 1.3 + 7.0) * 0.28 + smooth2(q * 5.1) * 0.12; let pool = smoothstep(0.52, 0.60, dip) * F.air.x; let mid = dot(c, vec3f(0.33)); c *= mix(1.0, mix(0.72, 0.42, saturate(1.0 - abs(sqrt(mid) - 0.5) * 2.2)) - 0.08 * pool, F.air.x);
-    rough = mix(rough, mix(0.23 - 0.11 * smoothstep(0.30, 0.52, dip), 0.025, pool), F.air.x); n = normalize(mix(n, vec3f(0.0, 1.0, 0.0), pool));
+    rough = mix(rough, mix(0.23 - 0.11 * smoothstep(0.30, 0.52, dip), 0.025, pool), F.air.x); n = normalize(mix(n, vec3f(0.0, 1.0, 0.0), pool)); ${o.detail ? "{ let o = rings(q, F.air.w, size) * mix(0.10, 0.34, pool); n = normalize(n + vec3f(o.x, 0.0, o.y)); }" : ""}
   }
   // Close up: pores and fine creases, or a weave, fading out before they are smaller than a pixel.
   ${o.posed ? EYE : ""}
   ${o.posed ? `var stands = 0.0; if (more >= 10) { let f = fabric(more, v.at, normalize(cross(Rx, Ry) + vec3f(1e-12)), v.rim, max(size * 0.7, 1e-5), c); c = f.rgb; stands = f.a; } let hx = dpdx(stands); let hy = dpdy(stands);
   if (more >= 10) { let r1 = cross(Wy, n); let r2 = cross(n, Wx); let det = dot(Wx, r1); let lean = (hx * r1 + hy * r2) * sign(det) / max(abs(det), 1e-14); n = normalize(n - lean * min(1.0, 0.8 / max(length(lean), 1e-6))); }` : ""}
+  // Between the teeth, and where the gums start, a mouth is warm and dim, not black.
+  ${o.posed ? "if (abs(rough_ - 0.2) < 0.004) { c = max(c, vec3f(0.24, 0.115, 0.105)); }" : ""}
   if (more == 2 || more == 3) {
     let near = 1.0 - smoothstep(0.0004, 0.0016, size); if (near > 0.0) { let f = select(900.0, 1400.0, more == 2); let e = 0.0005; let a = smooth3(v.at * f); let g3 = vec3f(smooth3((v.at + vec3f(e, 0.0, 0.0)) * f) - a, smooth3((v.at + vec3f(0.0, e, 0.0)) * f) - a, smooth3((v.at + vec3f(0.0, 0.0, e)) * f) - a); n = normalize(n - (g3 - n * dot(g3, n)) * near * select(0.45, 0.22, more == 2)); if (more == 2) { c *= 1.0 - 0.10 * near * (a - 0.5); } }
   }
+  // Some roughnesses are names (skin, cloth, leaves, water): whatever drifts past one, wetting or drying, must not be taken for it.
+  if (more < 2 || more == 5) { for (var i = 0; i < 4; i++) { let named = array<f32, 4>(0.531, 0.98, 0.8665, 0.0572)[i]; if (abs(rough - named) < 0.009) { rough = named + select(0.0125, -0.0125, i == 1); } } }
   return Surface(vec4f(sqrt(clamp(c, vec3f(0.0), vec3f(1.0))), encodeSurface(rough, g)), vec4f(octEncode(n), (v.now.xy / v.now.w - v.was.xy / v.was.w) * 0.5));
 }`;
 export const GLASS = SKY_WGSL + /* wgsl */ `
