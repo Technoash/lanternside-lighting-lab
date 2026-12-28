@@ -38,6 +38,12 @@ def turn(X,bone,axis,deg):
 def pose(X):
     for s,x in (('L',1),('R',-1)):
         k=1 if x>0 else .9; X=turn(X,'shoulder01.'+s,[0,0,1],(-7 if F_ else -5)*x); X=turn(X,'upperarm01.'+s,[0,0,1],(-28 if F_ else -25)*x*k); X=turn(X,'upperarm01.'+s,[1,0,0],4*x); X=turn(X,'lowerarm01.'+s,[1,0,0],20*k); X=turn(X,'lowerarm01.'+s,[0,1,0],-14*x)
+    for s in 'LR': # hands at ease: fingers together and gently curled, more toward the little one; the thumb alongside
+        J=lambda b:joint(X,b+'____head'); mid=J('finger3-2.'+s)-J('finger3-1.'+s); mid/=np.linalg.norm(mid); across=J('finger2-1.'+s)-J('finger5-1.'+s); palm=np.cross(mid,across); palm/=np.linalg.norm(palm); palm=palm if (J('finger1-3.'+s)-J('finger1-1.'+s))@palm>0 else -palm; hinge=np.cross(mid,palm)
+        for f in range(2,6):
+            d=J(f'finger{f}-2.{s}')-J(f'finger{f}-1.{s}'); d-=palm*(d@palm); d/=np.linalg.norm(d); X=turn(X,f'finger{f}-1.{s}',palm,.8*np.degrees(np.arctan2(np.cross(d,mid)@palm,d@mid)))
+            for i,a_ in zip((1,2,3),(17,27,16)): X=turn(X,f'finger{f}-{i}.{s}',hinge,a_+3*(f-2))
+        X=turn(X,'finger1-1.'+s,palm,(1 if np.cross(J('finger1-2.'+s)-J('finger1-1.'+s),mid)@palm>0 else -1)*16); X=turn(X,'finger1-2.'+s,hinge,10); X=turn(X,'finger1-3.'+s,hinge,14)
     X=turn(X,'neck02',[0,0,1],3 if F_ else -2); return turn(X,'neck02',[1,0,0],1.5)
 BONES=[('root','root',-1),('spine','spine04',0),('chest','spine02',1),('neck','neck01',2),('head','head',3)]
 for x in 'LR': b=len(BONES); BONES+=[('clav'+x,'clavicle.'+x,2),('arm'+x,'upperarm01.'+x,b),('fore'+x,'lowerarm01.'+x,b+1),('hand'+x,'wrist.'+x,b+2)]
@@ -95,10 +101,10 @@ def cut(X,Q,field,*more): # cut cloth exactly along field = 0; what is left is t
         out.append((a,p(a,b),p(a,c),p(a,c)) if k==1 else (a,b,p(b,c),p(a,c)))
     return X,np.array(out),more
 def tidy(X,Q,*a): u=np.unique(Q); r=-np.ones(len(X),int); r[u]=np.arange(len(u)); return X[u],r[Q],[b[u] for b in a]
-def clear(X,Q,gap,rounds=4):
-    t=cKDTree(P); E,c=edges(Q)
+def clear(X,Q,gap,rounds=4,only=None): # `only`: which of the body matters (trousers do not make room for a hand that rests on them)
+    B_=np.arange(len(P)) if only is None else np.where(only)[0]; t=cKDTree(P[B_]); E,c=edges(Q)
     for i in range(rounds):
-        d,k=t.query(X,k=3); nn=N[k].mean(1); nn/=np.linalg.norm(nn,axis=1,keepdims=True); h=((X-P[k].mean(1))*nn).sum(1); need=np.clip(gap-h,0,.3)*(d[:,0]<.6)
+        d,k=t.query(X,k=3); k=B_[k]; nn=N[k].mean(1); nn/=np.linalg.norm(nn,axis=1,keepdims=True); h=((X-P[k].mean(1))*nn).sum(1); need=np.clip(gap-h,0,.3)*(d[:,0]<.6)
         if i<rounds-1: need=np.maximum(need,ring(need,E)*.9); 
         X=X+nn*need[:,None]
         if i<rounds-1: Y=ring(X,E); rim=np.zeros(len(X),bool); rim[E[c==1].ravel()]=True; X=np.where(rim[:,None],X,.6*X+.4*Y)
@@ -137,7 +143,7 @@ if F_: # cloth spans hollows and points instead of following them: smooth it har
         for _ in range(9): need=np.maximum(need,ring(need,E)*.985)
         for _ in range(12): need=.4*need+.6*ring(need,E); nn=ring(nn,E)
         nn/=np.maximum(np.linalg.norm(nn,axis=1,keepdims=True),1e-9); tX=tX+nn*(need*np.where(rim,.3,1))[:,None]
-    tX=relaxrim(tX,tQ,10); jX=clear(jX,jQ,.045)
+    tX=relaxrim(tX,tQ,10); jX=clear(jX,jQ,.045,only=A['arm']<.5)
 sX,q,uq,uv,ar,X0,_w=fitted('shoes05'); cid=comps(q,len(sX)); f=(np.bincount(cid)[cid][q]>200).all(1)|(sX[q][:,:,1].max(1)<-7.15); q=q[f]; uq=uq[f]; shX,shQ,_=smoothcc(sX,q,{}); shU,shV=split(uq,uv); shoe=cornercolour(paint('proxies/clothes/shoes06/textures/shoes06_diffuse.png'),shU,shV,shQ,len(shX)); lum=(shoe@[.3,.59,.11]); print('shoes',[(c,np.bincount(cid)[c],sX[cid==c].min(0).round(2),sX[cid==c].max(0).round(2)) for c in range(cid.max()+1)]); shoe=np.clip(lum/np.quantile(lum,.6),.12,1.3)[:,None]*(np.array([.52,.51,.49]) if F_ else np.array([.10,.10,.11]))
 jc=cornercolour(paint(f'proxies/clothes/{suit}/textures/{suit}_diffuse.png'),jU,jV,jQ,len(jX)); jc=jc*np.array([.62,.66,.74]) if F_ else jc*np.array([.42,.42,.46])
 w=ring(np.ones(len(tX)),edges(tQ)[0]); tc=np.tile([.030,.032,.036] if F_ else [.47,.47,.45],(len(tX),1))*(1+.05*noise(tX,6,21))[:,None]
@@ -190,7 +196,7 @@ def slack(X,w,far,sleeve,kind): # decimetres a point may leave the body by: none
     a=w[:,[anchor['upperarm01.L'],anchor['upperarm01.R'],anchor['lowerarm01.L'],anchor['lowerarm01.R']]].sum(1); hi,lo=X[a<.3][:,1].max(),X[a<.3][:,1].min(); h=np.clip((hi-1.0-X[:,1])/(hi-1.0-lo),0,1); t_=np.zeros(len(X))
     for b in 'LR': p0=PIV[anchor['upperarm01.'+b]]; p1=PIV[anchor['lowerarm01.'+b]]; d_=p1-p0; m=(X[:,0]>0)==(b=='L'); t_=np.where(m,np.clip(((X-p0)@d_)/(d_@d_),0,1),t_)
     _,k=cKDTree(P).query(X); gap=np.clip(((X-P[k])*N[k]).sum(1),.02,2); return dict(far=.03+(far*h**1.25)*(1-np.clip(a*2,0,1))+sleeve*np.clip((t_-.15)/.6,0,1)*np.clip(a*2,0,1),gap=np.maximum(gap-.03-.13*np.clip((WAIST+.7-X[:,1])/.3,0,1),.004),legs=np.zeros(len(X)))
-def shins(X,w,far): d_=np.clip((PIV[anchor['lowerleg01.L']][1]+.4-X[:,1])/3.2,0,1); _,k=cKDTree(P).query(X); return dict(far=.03+far*d_,gap=np.clip(((X-P[k])*N[k]).sum(1)-.03,.01,2),legs=np.zeros(len(X)))
+def shins(X,w,far): d_=np.clip((PIV[anchor['lowerleg01.L']][1]+.4-X[:,1])/3.2,0,1); B_=np.where(A['arm']<.5)[0]; k=B_[cKDTree(P[B_]).query(X)[1]]; return dict(far=.03+far*d_,gap=np.clip(((X-P[k])*N[k]).sum(1)-.03,.01,2),legs=np.zeros(len(X)))
 part('face','person.skin',P,skinQ[fm],col,N,mv,Nb,A['w']); part('skin','person.skin',P,skinQ[~fm],col,N,w=A['w']); part('top','person.cloth',tX,tQ,tc,w=tw,cloth=slack(tX,tw,*((.10,0,0) if F_ else (.75,.35,0) if FIT=='tee' else (.55,.20,0))))
 if DRESS: part('skirt','person.cloth',kX,kQ,kc,w=kw,cloth=dict(far=.02+3.6*kd**1.15,gap=np.where(kd<.5,np.maximum(.8*cKDTree(P[A['arm']<.2]).query(kX)[0]-.06,.004),9.),legs=np.ones(len(kX))))
 else: part('jeans','person.cloth',jX,jQ,jc,w=jw,cloth=shins(jX,jw,.05 if F_ else .28))
@@ -216,4 +222,4 @@ for c,rr in eyes:
     def ride(m_): o=(m_[kk]*ww[...,None]).sum(1); [o.__setitem__(slice(1,-1),.5*o[1:-1]+.25*(o[2:]+o[:-2])) for _ in range(3)]; return np.tile(o,(4,1))
     q=np.array([[a_*n_+b,a_*n_+b+1,(a_+1)*n_+b+1,(a_+1)*n_+b] for a_ in range(3) for b in range(n_-1)]); nn=normals(X,q); q=q if (nn*(X-c)).sum()>0 else q[:,::-1]; nn=normals(X,q); part('tear','person.wet',X,q,np.repeat(np.array([[.36,.17,.14],[.40,.23,.20],[.42,.32,.29],[.42,.36,.33]]),n_,0),nn,[ride(m_) for m_ in mv],[nn*0]*len(mv),on(HD,len(X)))
 rad_=lambda b0,b1,f:[float(np.median(np.linalg.norm(np.cross(P[m]-PIV[anchor[b0]],(PIV[anchor[b1]]-PIV[anchor[b0]])/np.linalg.norm(PIV[anchor[b1]]-PIV[anchor[b0]])),axis=1))) for m in [(A['w'][:,anchor[b0]]>.6)&(np.abs(((P-PIV[anchor[b0]])@(PIV[anchor[b1]]-PIV[anchor[b0]]))/((PIV[anchor[b1]]-PIV[anchor[b0]])@(PIV[anchor[b1]]-PIV[anchor[b0]]))-f)<.12)]][0]
-pickle.dump(dict(bones=[(b[0],b[2]) for b in BONES],piv=PIV,legs=[(anchor['upperleg01.'+x],anchor['lowerleg01.'+x],anchor['foot.'+x],rad_('upperleg01.'+x,'lowerleg01.'+x,.3),rad_('upperleg01.'+x,'lowerleg01.'+x,.85),rad_('lowerleg01.'+x,'foot.'+x,.6)) for x in 'LR'],parts=parts,P=P,N=N,Q=Q,A=A,eyes=eyes,brow=proxy('eyebrows','eyebrow001' if F_ else 'eyebrow008'),lash=dict(P=S,M=M,F=[(g,f) for f,g in zip(F,G) if 'eyelashes' in g]),S0=S0,cloth=(tX,normals(tX,tQ))),open(f'/tmp/ppl-{SEX}-{FIT}.pkl','wb')); print('height',y.max()-y.min(),[(p['name'],len(p['P']),len(p['I'])) for p in parts])
+pickle.dump(dict(hands=[[joint(S,'finger1-2.'+x+'____head'),joint(S,'finger3-1.'+x+'____head')] for x in 'LR'],bones=[(b[0],b[2]) for b in BONES],piv=PIV,legs=[(anchor['upperleg01.'+x],anchor['lowerleg01.'+x],anchor['foot.'+x],rad_('upperleg01.'+x,'lowerleg01.'+x,.3),rad_('upperleg01.'+x,'lowerleg01.'+x,.85),rad_('lowerleg01.'+x,'foot.'+x,.6)) for x in 'LR'],parts=parts,P=P,N=N,Q=Q,A=A,eyes=eyes,brow=proxy('eyebrows','eyebrow001' if F_ else 'eyebrow008'),lash=dict(P=S,M=M,F=[(g,f) for f,g in zip(F,G) if 'eyelashes' in g]),S0=S0,cloth=(tX,normals(tX,tQ))),open(f'/tmp/ppl-{SEX}-{FIT}.pkl','wb')); print('height',y.max()-y.min(),[(p['name'],len(p['P']),len(p['I'])) for p in parts])

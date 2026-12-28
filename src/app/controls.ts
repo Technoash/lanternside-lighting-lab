@@ -26,12 +26,14 @@ export class Controls {
     const step = f.multiplyScalar(go).addScaledVector(s, side); if (step.lengthSq() > 0) { step.normalize(); for (const axis of [new THREE.Vector3(step.x, 0, 0), new THREE.Vector3(0, 0, step.z)]) { const l = axis.length() * (fast ? 5.5 : 2.4) * dt; if (l < 1e-6) continue; const d = axis.normalize(); if (![-0.25, -1.1].some((y) => { const h = town.cast(cam.position.clone().setY(cam.position.y + y), d, l + 0.3); return h && Math.abs(h.normal.y) < 0.6; })) cam.position.addScaledVector(d, l); } }
     const g = town.cast(cam.position, DOWN, 40); if (g) { const gap = g.distance - 1.66; if (gap > 0.25) { this.vy -= 12 * dt; cam.position.y += Math.max(this.vy * dt, -gap); } else { this.vy = 0; cam.position.y -= gap * Math.min(1, dt * 14); } }
   }
-  private readonly want = new THREE.Vector3(); private held = false;
+  private readonly want = new THREE.Vector3(); private held = false; private readonly eye = new THREE.Vector3(); private away = 2.45;
   /** Walk one of the people about, seen from behind; whoever is not being walked stands. */
   act(dt: number, cam: THREE.PerspectiveCamera, people: Person[], town: Town): void {
     const k = this.mode === "her" ? 0 : this.mode === "him" ? 1 : -1; for (const p of people) if (p.who !== k) p.walker.want.set(0, 0, 0);
     const p = people[k]; if (!p) return; const go = this.axis(["KeyW", "ArrowUp"], ["KeyS", "ArrowDown"]), side = this.axis(["KeyD", "ArrowRight"], ["KeyA", "ArrowLeft"]), fast = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight"), f = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)), s = new THREE.Vector3(-f.z, 0, f.x);
     this.want.copy(f).multiplyScalar(go).addScaledVector(s, side); if (this.want.lengthSq() > 0) this.want.normalize().multiplyScalar(fast ? 3.4 : 1.25); p.walker.want.copy(this.want); const space = this.keys.has("Space"); if (space && !this.held) p.walker.jump(dt || 1 / 60); this.held = space;
-    const eye = p.at.clone().setY(p.at.y + 1.42), to = new THREE.Vector3(Math.sin(this.yaw) * Math.cos(this.pitch), -Math.sin(this.pitch), Math.cos(this.yaw) * Math.cos(this.pitch)), hit = town.cast(eye, to, 2.6), away = hit ? Math.max(0.5, hit.distance - 0.25) : 2.4; this.want.copy(eye).addScaledVector(to, away); if (this.snap) this.chase.copy(this.want); else this.chase.lerp(this.want, 1 - Math.exp(-dt * 14)); this.snap = false; cam.position.copy(this.chase); cam.lookAt(eye);
+    // The camera follows the path the player steers, not the steps taken along it: it never bobs, and only ever turns with the mouse.
+    const g = p.walker.goal, d = Math.min(dt, 0.1), e = this.snap ? 1 : 1 - Math.exp(-d * 9), eye = this.eye; if (this.snap || eye.distanceTo(p.at) > 6) eye.set(g.x, p.at.y + 1.42, g.z); eye.x += (g.x - eye.x) * e; eye.z += (g.z - eye.z) * e; eye.y += (p.at.y + 1.42 - eye.y) * (this.snap ? 1 : 1 - Math.exp(-d * 5));
+    const to = new THREE.Vector3(Math.sin(this.yaw) * Math.cos(this.pitch), -Math.sin(this.pitch), Math.cos(this.yaw) * Math.cos(this.pitch)), hit = town.cast(eye, to, 2.7), room = hit ? Math.max(0.5, hit.distance - 0.25) : 2.45; this.away += (room - this.away) * (this.snap ? 1 : 1 - Math.exp(-d * (room < this.away ? 22 : 3))); this.snap = false; cam.position.copy(eye).addScaledVector(to, this.away); cam.lookAt(eye);
   }
 }

@@ -26,7 +26,12 @@ def clip(name):
     n,G,P=bvh(glob.glob(f'{SRC}/**/{name}.bvh',recursive=True)[0]); ix={x:i for i,x in enumerate(n)}; D=[]; 
     for m in MAP: g=G[ix[m]]; D.append(g*g[0].inv())
     pos={m:P[ix[m]]*UNIT for m in MAP+['LeftToeBase','RightToeBase']}; s=slice(1,None,4)
-    D=np.stack([d.as_quat()[s] for d in D],1); pos={k:v[s] for k,v in pos.items()}; T={k:P[ix[k]][0]*UNIT for k in pos}; return D,pos,T
+    D=np.stack([d.as_quat()[s] for d in D],1); mend(D); pos={k:v[s] for k,v in pos.items()}; T={k:P[ix[k]][0]*UNIT for k in pos}; return D,pos,T
+def mend(D): # an ankle that turns over for a frame or two was never turned: carry it across from the frames either side
+    from scipy.spatial.transform import Slerp
+    for shin,foot in((14,15),(17,18)):
+        L=Ro.from_quat(D[:,shin]).inv()*Ro.from_quat(D[:,foot]); mid=L.mean(); far=np.degrees((mid.inv()*L).magnitude()); bad=far>62; bad=np.convolve(bad,[1,1,1],'same')>0; ok=np.where(~bad)[0]
+        if bad.any() and len(ok)>2: k=np.clip(np.arange(len(D)),ok[0],ok[-1]); D[:,foot]=(Ro.from_quat(D[:,shin])*Slerp(ok,L[ok])(k)).as_quat()
 def dirs(T): # which way each long bone points in the T-pose
     pairs=[(6,'LeftArm','LeftForeArm'),(7,'LeftForeArm','LeftHand'),(10,'RightArm','RightForeArm'),(11,'RightForeArm','RightHand'),(13,'LeftUpLeg','LeftLeg'),(14,'LeftLeg','LeftFoot'),(16,'RightUpLeg','RightLeg'),(17,'RightLeg','RightFoot')]; return {i:(T[b]-T[a])/np.linalg.norm(T[b]-T[a]) for i,a,b in pairs}
 from scipy.ndimage import gaussian_filter1d
