@@ -26,7 +26,7 @@ export const NET_STEP = GUST + /* wgsl */ `
 }`;
 /** Pull it back into shape: each point asks its neighbours where it should be, all at once, a dozen times over. Then out of the body. */
 export const NET_HOLD = /* wgsl */ `
-fn outOf(p: vec3f, a: vec4f, b: vec4f) -> vec3f { let d = b.xyz - a.xyz; let t = clamp(dot(p - a.xyz, d) / dot(d, d), 0.0, 1.0); let q = p - a.xyz - d * t; let l = length(q); let r = mix(a.w, b.w, t) + 0.012; return select(p, p + q / max(l, 1e-5) * (r - l), l < r); }
+fn outOf(p: vec3f, a: vec4f, b: vec4f) -> vec3f { let d = b.xyz - a.xyz; let t = clamp(dot(p - a.xyz, d) / dot(d, d), 0.0, 1.0); let q = p - a.xyz - d * t; let l = length(q); let r = mix(a.w, b.w, t) + 0.020; return select(p, p + q / max(l, 1e-5) * (r - l), l < r); }
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
   let n = arrayLength(&goal) / 2u; if (id.x >= n) { return; } let g = goal[id.x * 2u]; let o = goal[id.x * 2u + 1u]; var p = src[id.x].xyz; if (g.w < 0.0035) { dst[id.x] = vec4f(g.xyz, 1.0); return; }
   let r = id.x * ${NET_ROWS}u; var tug = vec3f(0.0); var total = 0.0;

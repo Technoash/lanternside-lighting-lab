@@ -1,6 +1,7 @@
 // What each kit material is to the renderer and to the rays. The colour is the
 // mean linear albedo of its texture: the rays shade a hit with it (times the
 // vertex tint), and the drawn surface averages to the same.
+import { weaveCode } from "../engine/gpu/fabric.wgsl.js";
 export type Detail = "none" | "asphalt" | "paving" | "brick" | "grass" | "rough" | "wood" | "tiles";
 export interface SurfaceSpec { colour: [number, number, number]; roughness: number; metalness: number; detail: Detail; metres: number; class: number; /** Drawn from behind as well. */ both?: boolean; /** 1: rain wets it. 2: skin. 3: cloth. 4: an eye. */ more?: number }
 /** What a ray does on a triangle: the low bits of the packed triangle's class. */
@@ -17,13 +18,21 @@ const TABLE: Record<string, SurfaceSpec> = {
   "interiors.wood": s([0.42, 0.27, 0.16], 0.55, "wood", 1.2), "interiors.tile": s([0.62, 0.6, 0.57], 0.35, "tiles", 1.2), "mall.tile": s([0.66, 0.64, 0.6], 0.3, "tiles", 1.6), "mall.wood": s([0.42, 0.27, 0.16], 0.6, "wood", 1.2),
   "car.paint": s([1, 1, 1], 0.12, "none", 1, CLASS.painted), "car.dark": s([0.03, 0.03, 0.035], 0.5), "car.glass": s([0.02, 0.025, 0.03], 0.04), "car.rim": s([0.5, 0.5, 0.52], 0.3, "none", 1, 0, 0.6), "car.head": s([0.9, 0.9, 0.9], 0.2, "none", 1, CLASS.glow), "car.tail": s([0.5, 0.02, 0.02], 0.3, "none", 1, CLASS.glow),
 };
-for (const wets of ["asphalt", "paving", "setts", "lines", "gravel"]) TABLE[wets]!.more = 1;
-Object.assign(TABLE, { "person.skin": { ...s([1, 1, 1], 0.531), more: 2 }, "person.cloth": { ...s([1, 1, 1], 0.98), more: 3, both: true }, "person.leather": s([1, 1, 1], 0.5), "person.eye": { ...s([1, 1, 1], 0.05), more: 4 }, "person.wet": s([1, 1, 1], 0.2) });
+// Extra materials for towns that are not in this repository.
+Object.assign(TABLE, {
+  "asphalt-worn": TABLE.asphalt, land: s([1, 1, 1], 1, "grass", 3), hedge: s([1, 1, 1], 1, "grass", 1.1), flags: s([0.44, 0.42, 0.38], 0.9, "paving", 1.8), cobbles: TABLE.setts, decking: s([0.4, 0.31, 0.22], 0.85, "wood", 1.2), "metal.bare": s([0.56, 0.55, 0.53], 0.42, "none", 1, CLASS.plain, 1),
+  "furniture.bark": s([0.9, 0.9, 0.9], 1, "rough", 1.2), "furniture.frond": s([0.5, 0.6, 0.4], 0.9, "grass", 1.1), "interiors.ceiling": s([0.8, 0.79, 0.76], 0.95), "interiors.cloth": s([0.9, 0.9, 0.9], 0.95, "rough", 0.6), "signage.face": s([1, 1, 1], 0.6), "high-street.fabric": s([1, 1, 1], 0.9, "rough", 0.8),
+} satisfies Record<string, SurfaceSpec | undefined>);
+for (const wets of ["asphalt-worn", "flags", "cobbles", "asphalt", "paving", "setts", "lines", "gravel"]) TABLE[wets]!.more = 1;
+Object.assign(TABLE, { "person.skin": { ...s([1, 1, 1], 0.531), more: 2 }, "person.cloth": { ...s([1, 1, 1], 0.98), more: 3, both: true }, "person.leather": s([1, 1, 1], 0.5), "person.rubber": s([1, 1, 1], 0.62), "person.eye": { ...s([1, 1, 1], 0.05), more: 4 }, "person.wet": s([1, 1, 1], 0.2) });
 const PLAIN = s([1, 1, 1], 0.85);
+const woven = new Map<string, SurfaceSpec>();
+/** "person.cloth:denim:f" is cloth to the rays, and a weave of its own close up (gpu/fabric.wgsl.ts). */
 export function specOf(material: string): SurfaceSpec {
+  if (material.startsWith("person.cloth:")) { let w = woven.get(material); if (!w) { const [, weave, sex] = material.split(":"); woven.set(material, (w = { ...TABLE["person.cloth"]!, more: weaveCode(weave!, sex!) })); } return w; }
   return TABLE[material] ?? (/timber|wood/.test(material) ? TABLE["furniture.timber"]! : /plaster/.test(material) ? TABLE.plaster! : /gravel|soil/.test(material) ? TABLE.gravel! : /corrugated|cladding/.test(material) ? s([0.55, 0.56, 0.58], 0.6) : PLAIN);
 }
 /** See-through glass: drawn blended over the lit frame, and never in the rays. */
-export const isClearGlass = (m: string): boolean => m === "interiors.glass" || m === "mall.glass";
+export const isClearGlass = (m: string): boolean => m === "glass" || m === "interiors.glass" || m === "mall.glass";
 /** Paint on the road: drawn, but too thin to be worth a ray. */
 export const isDecal = (layer: string): boolean => layer === "marking";

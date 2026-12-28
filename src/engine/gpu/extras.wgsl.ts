@@ -26,7 +26,8 @@ ${GUST}
     // Drag toward the wind's own speed; the outer hairs, and those facing it, feel it most. The head's own speed is wind too.
     let air = F.wind.xyz * gust(x, F.air.w + own * 0.8) * lee; let pull = (air - v) * (2.2 + 1.2 * own); let hold = min(mix(420.0, 26.0 * firm, pow(s, 0.45)), 0.55 / (dt * dt)); let a = pull + (r - x) * hold - v * 1.4 * sqrt(max(firm, 1.0));
     var p = x + (v + a * dt) * dt; let long = length(own0 - before); before = own0; p = prior + normalize(p - prior) * long;
-    let sink = -(o.w - 0.003) - dot(p - r, o.xyz); if (sink > 0.0) { p += o.xyz * sink; p = prior + normalize(p - prior) * long; }
+    // The hairs beneath hold it up: it sinks part of the way it stands off, never flat to the skin.
+    let sink = -(o.w - clamp(o.w * 0.6, 0.003, 0.020)) - dot(p - r, o.xyz); if (sink > 0.0) { p += o.xyz * sink; p = prior + normalize(p - prior) * long; }
     was[k] = vec4f(x, 1.0); now[k] = vec4f(p, 1.0); prior = p;
   }
 }`;

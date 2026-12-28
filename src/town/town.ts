@@ -11,9 +11,13 @@ import type { Built, ExtraBox, Manifest, Part, Request, TileSpec } from "./types
 export type Mode = "rays" | "maps";
 interface Loaded { spec: TileSpec; group: THREE.Group; placed: Placed | null; collision: { bvh: MeshBVH; box: THREE.Box3 } | null; interiors: THREE.Mesh[]; triangles: number }
 interface Proto { near: Part[]; quant: Built["quant"]; placed: Placed | null; radius: number; sets: { meshes: THREE.InstancedMesh[]; from: number; to: number }[]; at: { m: THREE.Matrix4; p: THREE.Vector3; tile: string }[] }
-const base = (p: string): string => new URL(`town/${p}`, document.baseURI).href;
+/** Lanternside's tiles, 100 m, lettered from its west edge; another world says its own in its manifest. */
+const GRID = { x0: -400, z0: -400, size: 100, nx: 8, nz: 8 };
 
 export class Town {
+  private readonly grid: typeof GRID;
+  /** The tile a place is in. */
+  nameAt(x: number, z: number): string { const g = this.grid, i = Math.min(g.nx - 1, Math.max(0, Math.floor((x - g.x0) / g.size))), j = Math.min(g.nz - 1, Math.max(0, Math.floor((z - g.z0) / g.size))); return this.manifest.grid ? `${i}_${j}` : `${String.fromCharCode(65 + i)}${j + 1}`; }
   readonly root = new THREE.Group(); readonly glass = new THREE.Group();
   readonly tiles = new Map<string, Loaded>();
   private readonly pending = new Set<string>(); private readonly workers: Worker[]; private next = 0; private readonly waiting = new Map<number, { done: (b: Built[]) => void; fail: (e: Error) => void }>(); private busy = 0;
@@ -22,10 +26,12 @@ export class Town {
   mode: Mode = "rays"; rayRadius = 420; drawnTriangles = 0;
   readonly built = { ms: 0, tiles: 0, cached: 0 };
   onChange: (min: number[], max: number[]) => void = () => {};
-  constructor(readonly manifest: Manifest, private readonly rays: RayScene, private readonly u: SurfaceUniforms, private readonly glassMaterial: THREE.Material, private readonly anisotropy: number, makeWorker: () => Worker) {
+  constructor(readonly manifest: Manifest, private readonly rays: RayScene, private readonly u: SurfaceUniforms, private readonly glassMaterial: THREE.Material, private readonly anisotropy: number, makeWorker: () => Worker, private readonly folder = "town") {
+    this.grid = manifest.grid ?? GRID;
     this.workers = Array.from({ length: Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 2)) }, () => { const w = makeWorker(); w.onmessage = (e) => { const j = this.waiting.get(e.data.id)!; this.waiting.delete(e.data.id); this.busy--; if (e.data.error) j.fail(new Error(e.data.error)); else j.done(e.data.built); }; w.onerror = (e) => { for (const j of this.waiting.values()) j.fail(new Error(e.message || "a loader script could not start")); this.waiting.clear(); }; return w; });
     this.root.matrixAutoUpdate = false;
   }
+  private url(p: string): string { return new URL(`${this.folder}/${p}`, document.baseURI).href; }
   private ask(r: Omit<Request, "id">): Promise<Built[]> { const id = this.next++; this.busy++; return new Promise((done, fail) => { this.waiting.set(id, { done, fail }); this.workers[id % this.workers.length]!.postMessage({ ...r, id }); }); }
 
   material(mat: string): { rays: THREE.Material; maps: THREE.Material } {
@@ -62,21 +68,21 @@ export class Town {
 
   async loadProps(): Promise<void> {
     const list = this.manifest.protos, near = list.map((p) => ({ spec: p.near, rays: true })), far = list.flatMap((p) => (p.far ? [{ spec: p.far, rays: false }] : []));
-    const built = await this.ask({ url: base(this.manifest.props.file), key: this.manifest.props.hash, packs: [...near, ...far], collide: false }); let f = near.length;
+    const built = await this.ask({ url: this.url(this.manifest.props.file), key: this.manifest.props.hash, packs: [...near, ...far], collide: false }); let f = near.length;
     const traced = built.slice(0, near.length).filter((b) => b.structure), slots = this.rays.placeAll(traced.map((b) => ({ structure: b.structure!, quant: b.quant })));
     list.forEach((spec, i) => {
-      const b = built[i]!, back = spec.far ? built[f++]! : null, at = spec.at.map(([x, y, z, yaw, s]) => ({ m: new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw!), new THREE.Vector3(s, s, s)), p: new THREE.Vector3(x, y, z), tile: `${String.fromCharCode(65 + Math.min(7, Math.max(0, Math.floor((x! + 400) / 100))))}${Math.min(7, Math.max(0, Math.floor((z! + 400) / 100))) + 1}` }));
+      const b = built[i]!, back = spec.far ? built[f++]! : null, at = spec.at.map(([x, y, z, yaw, s]) => ({ m: new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw!), new THREE.Vector3(s, s, s)), p: new THREE.Vector3(x, y, z), tile: this.nameAt(x!, z!) }));
       const radius = Math.hypot(...b.quant.size) * 0.5 * (spec.at[0]?.[4] ?? 1), swap = back ? 55 : 1e9, reach = Math.min(900, 60 + radius * 170);
       const instanced = (q: Built): THREE.InstancedMesh[] => q.parts.map((p) => { const pair = this.material(p.mat), g = this.geometry(p, q.quant), m = new THREE.InstancedMesh(g, pair[this.mode], at.length); m.userData.pair = pair; m.userData.fit = new THREE.Matrix4().makeScale(q.quant.size[0]!, q.quant.size[1]!, q.quant.size[2]!).setPosition(q.quant.min[0]!, q.quant.min[1]!, q.quant.min[2]!); m.frustumCulled = false; m.castShadow = m.receiveShadow = true; const dm = this.depthFor(p.mat); if (dm) m.customDepthMaterial = dm; m.matrixAutoUpdate = false; m.count = 0; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); this.drawn.add(m); this.root.add(m); return m; });
       this.protos.push({ near: b.parts, quant: b.quant, placed: b.structure ? (slots?.[traced.indexOf(b)] ?? null) : null, radius, at, sets: [{ meshes: instanced(b), from: 0, to: Math.min(swap, reach) }, ...(back ? [{ meshes: instanced(back), from: swap, to: reach }] : [])] });
     });
   }
-  async loadFar(): Promise<void> { const s = this.manifest.far, [b] = await this.ask({ url: base(s.file), key: s.hash, packs: [{ spec: s, rays: false }], collide: false }); for (const p of b!.parts) this.root.add(this.mesh(p, b!.quant, this.material(p.mat))); }
+  async loadFar(): Promise<void> { const s = this.manifest.far, [b] = await this.ask({ url: this.url(s.file), key: s.hash, packs: [{ spec: s, rays: false }], collide: false }); for (const p of b!.parts) this.root.add(this.mesh(p, b!.quant, this.material(p.mat))); }
 
   private async load(spec: TileSpec): Promise<void> {
     this.pending.add(spec.name); const extra = this.extras.get(spec.name);
     try {
-      const [b] = await this.ask({ url: base(spec.file), key: spec.hash, packs: [{ spec, rays: true }], collide: true, ...(extra && { extra }) });
+      const [b] = await this.ask({ url: this.url(spec.file), key: spec.hash, packs: [{ spec, rays: true }], collide: true, ...(extra && { extra }) });
       const group = new THREE.Group(); group.matrixAutoUpdate = false; const interiors: THREE.Mesh[] = []; let triangles = 0;
       for (const p of b!.parts) { triangles += p.index.length / 3; if (isClearGlass(p.mat)) { const m = this.mesh(p, b!.quant, { rays: this.glassMaterial, maps: this.glassMaterial }); this.drawn.delete(m); this.glass.add(m); m.userData.tile = spec.name; continue; } const m = this.mesh(p, b!.quant, isDecal(p.layer) ? this.decal() : this.material(p.mat)); if (isDecal(p.layer)) { m.castShadow = false; m.renderOrder = 1; } if (p.layer === "interior") interiors.push(m); group.add(m); }
       const old = this.tiles.get(spec.name); if (old) this.drop(spec.name);
@@ -105,7 +111,7 @@ export class Town {
   get idle(): boolean { return this.busy === 0; }
   /** Put a block down in a tile: its content changed, so its structure is rebuilt once and the light round it re-gathered. */
   async addBlock(box: ExtraBox): Promise<string | null> {
-    const x = (box.min[0]! + box.max[0]!) / 2, z = (box.min[2]! + box.max[2]!) / 2, name = `${String.fromCharCode(65 + Math.floor((x + 400) / 100))}${Math.floor((z + 400) / 100) + 1}`, t = this.tiles.get(name); if (!t || this.pending.has(name)) return null;
+    const x = (box.min[0]! + box.max[0]!) / 2, z = (box.min[2]! + box.max[2]!) / 2, name = this.nameAt(x, z), t = this.tiles.get(name); if (!t || this.pending.has(name)) return null;
     this.extras.set(name, [...(this.extras.get(name) ?? []), box]); await this.load(t.spec); return name;
   }
   async clearBlocks(): Promise<void> { const names = [...this.extras.keys()]; this.extras.clear(); await Promise.all(names.map((n) => this.tiles.get(n) && this.load(this.tiles.get(n)!.spec))); }

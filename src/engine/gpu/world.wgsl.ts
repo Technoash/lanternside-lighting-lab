@@ -1,6 +1,7 @@
 // The town drawn into the surface buffer: render/surface.ts's two patches, written out.
 // A mesh's matrix comes from one long table; the last row of its first column, which a
 // matrix never needs, holds the number of its material.
+import { FABRIC_WGSL } from "./fabric.wgsl.js";
 import { EMISSION_WGSL, SKY_WGSL, SURFACE_WGSL } from "./light.wgsl.js";
 export const MATERIAL_FLOATS = 12;
 /** An eye. The iris lies behind a lens of water: looked at from the side, it shifts and swells. Worked out on the ball at rest, where up is up. */
@@ -25,12 +26,13 @@ fn hash2(p: vec2f) -> f32 { let q = fract(p * vec2f(0.1031, 0.1130)); let r = q 
 fn smooth2(p: vec2f) -> f32 { let i = floor(p); let f = fract(p); let u = f * f * (3.0 - 2.0 * f); return mix(mix(hash2(i), hash2(i + vec2f(1.0, 0.0)), u.x), mix(hash2(i + vec2f(0.0, 1.0)), hash2(i + 1.0), u.x), u.y); }
 fn hash3(p: vec3f) -> f32 { return hash2(p.xy + p.z * vec2f(37.0, 17.0)); }
 fn smooth3(p: vec3f) -> f32 { let i = floor(p); let f = fract(p); let u = f * f * (3.0 - 2.0 * f); let a = mix(mix(hash3(i), hash3(i + vec3f(1.0, 0.0, 0.0)), u.x), mix(hash3(i + vec3f(0.0, 1.0, 0.0)), hash3(i + vec3f(1.0, 1.0, 0.0)), u.x), u.y); let b = mix(mix(hash3(i + vec3f(0.0, 0.0, 1.0)), hash3(i + vec3f(1.0, 0.0, 1.0)), u.x), mix(hash3(i + vec3f(0.0, 1.0, 1.0)), hash3(i + vec3f(1.0)), u.x), u.y); return mix(a, b, u.z); }
-struct Out { @builtin(position) clip: vec4f, @location(0) tint: vec3f, @location(1) at: vec3f, @location(2) n: vec3f, @location(3) now: vec4f, @location(4) was: vec4f, @location(5) @interpolate(flat) material: u32${o.leaf ? ", @location(6) leaf: vec2f" : ""}${o.posed ? ", @location(6) world: vec3f" : ""} };
+struct Out { @builtin(position) clip: vec4f, @location(0) tint: vec3f, @location(1) at: vec3f, @location(2) n: vec3f, @location(3) now: vec4f, @location(4) was: vec4f, @location(5) @interpolate(flat) material: u32${o.leaf ? ", @location(6) leaf: vec2f" : ""}${o.posed ? ", @location(6) world: vec3f, @location(7) rim: f32" : ""} };
+${o.posed ? FABRIC_WGSL : ""}
 fn placed(M: mat4x4f, p: vec3f) -> vec3f { return M[0].xyz * p.x + M[1].xyz * p.y + M[2].xyz * p.z + M[3].xyz; }
 @vertex fn vs(@builtin(instance_index) i: u32, @location(0) pos: vec4f, @location(1) nrm: vec4f, @location(2) tint: vec4f${o.leaf ? ", @location(3) leaf: vec2f" : ""}${o.posed ? ", @location(3) before: vec3f, @location(4) own: vec3f" : ""}) -> Out {
   let M = matrices[i]; var v: Out; let w = ${o.posed ? "pos.xyz" : "placed(M, pos.xyz)"}; v.at = ${o.posed ? "own" : "w"}; v.n = ${o.posed ? "nrm.xyz" : "normalize(M[0].xyz) * nrm.x + normalize(M[1].xyz) * nrm.y + normalize(M[2].xyz) * nrm.z"}; v.tint = tint.rgb; v.material = u32(M[0].w);
   let c = F.drawVP * vec4f(w, 1.0); v.clip = vec4f(c.x, -c.y, (c.z + c.w) * 0.5, c.w);
-  v.now = F.stillVP * vec4f(w, 1.0); v.was = F.prevVP * vec4f(${o.moves ? "placed(matrices[i + 1u], pos.xyz)" : o.posed ? "before" : "w"}, 1.0); ${o.leaf ? "v.leaf = leaf;" : ""}${o.posed ? "v.world = w;" : ""} return v;
+  v.now = F.stillVP * vec4f(w, 1.0); v.was = F.prevVP * vec4f(${o.moves ? "placed(matrices[i + 1u], pos.xyz)" : o.posed ? "before" : "w"}, 1.0); ${o.leaf ? "v.leaf = leaf;" : ""}${o.posed ? "v.world = w; v.rim = tint.a * 0.064;" : ""} return v;
 }
 struct Surface { @location(0) colour: vec4f, @location(1) motion: vec4f };
 @fragment fn fs(v: Out${o.leaf || o.both ? ", @builtin(front_facing) front: bool" : ""}) -> Surface {
@@ -46,6 +48,8 @@ struct Surface { @location(0) colour: vec4f, @location(1) motion: vec4f };
   }
   // Close up: pores and fine creases, or a weave, fading out before they are smaller than a pixel.
   ${o.posed ? EYE : ""}
+  ${o.posed ? `var stands = 0.0; if (more >= 10) { let f = fabric(more, v.at, normalize(cross(Rx, Ry) + vec3f(1e-12)), v.rim, max(size * 0.7, 1e-5), c); c = f.rgb; stands = f.a; } let hx = dpdx(stands); let hy = dpdy(stands);
+  if (more >= 10) { let r1 = cross(Wy, n); let r2 = cross(n, Wx); let det = dot(Wx, r1); let lean = (hx * r1 + hy * r2) * sign(det) / max(abs(det), 1e-14); n = normalize(n - lean * min(1.0, 0.8 / max(length(lean), 1e-6))); }` : ""}
   if (more == 2 || more == 3) {
     let near = 1.0 - smoothstep(0.0004, 0.0016, size); if (near > 0.0) { let f = select(900.0, 1400.0, more == 2); let e = 0.0005; let a = smooth3(v.at * f); let g3 = vec3f(smooth3((v.at + vec3f(e, 0.0, 0.0)) * f) - a, smooth3((v.at + vec3f(0.0, e, 0.0)) * f) - a, smooth3((v.at + vec3f(0.0, 0.0, e)) * f) - a); n = normalize(n - (g3 - n * dot(g3, n)) * near * select(0.45, 0.22, more == 2)); if (more == 2) { c *= 1.0 - 0.10 * near * (a - 0.5); } }
   }

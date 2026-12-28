@@ -3,7 +3,7 @@ export interface PartSpec { mat: string; layer: string; v: [number, number, numb
 export interface PackSpec extends Quant { meshes: PartSpec[] }
 export interface TileSpec extends PackSpec { name: string; file: string; bytes: number; hash: string }
 export interface LampSpec { at: number[]; n: number[]; area: number; c: number[]; inside: boolean }
-export interface Manifest {
+export interface Manifest { /** How this world is cut into tiles, if not as Lanternside is. */ grid?: { x0: number; z0: number; size: number; nx: number; nz: number };
   tile: number; tiles: TileSpec[]; far: TileSpec; props: { file: string; bytes: number; hash: string };
   protos: { name: string; near: PackSpec; far?: PackSpec; at: number[][] }[];
   lamps: LampSpec[]; roads: { id: string; name: string; line: number[][] }[];

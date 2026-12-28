@@ -4,7 +4,7 @@ import numpy as np,pickle,sys,json,struct,heapq
 from scipy.spatial import cKDTree
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import dijkstra
-SEX,FIT=sys.argv[1:3]; d=pickle.load(open(f'/tmp/ppl-{SEX}-{FIT}.pkl','rb')); parts=d['parts']; foot=min(p['P'][:,1].min() for p in parts); lift=np.array([0,-foot,0]); blobs=[];at=0; rng=np.random.default_rng(5)
+SEX,FIT=sys.argv[1:3]; d=pickle.load(open(f'/tmp/ppl-{SEX}-{FIT}.pkl','rb')); parts=d['parts']; foot=next(p['P'][:,1].min() for p in parts if p['name']=='shoes'); lift=np.array([0,-foot,0]); blobs=[];at=0; rng=np.random.default_rng(5)
 def put(a):
     global at; b=a.tobytes(); b+=b'\0'*(-len(b)%4); o=at; blobs.append(b); at+=len(b); return [o,int(a.size)]
 i8=lambda v:np.concatenate([np.clip(np.round(v*127),-127,127).astype(np.int8),np.zeros((len(v),1),np.int8)],1)
@@ -16,7 +16,7 @@ def unseen(p,I): # a stiff copy of the lips would shut an open mouth's light out
     lip=np.linalg.norm(p['morph'][9],axis=1); mid=p['P'][lip>lip.max()*.5].mean(0); q=p['P']-mid; q=q/np.stack([np.full(len(q),.040),np.where(q[:,1]>0,.024,.058),np.ones(len(q))],1); return (np.hypot(q[:,0],q[:,1])<1)[I].any(1)&(p['P'][I][:,:,2].mean(1)>mid[2]-.05)
 MESH=[];R=[];Nn=[];K=[];Wt=[];LINK=[];FACE=[];ST=[];RING=[];CP=[];CN=[];CK=[];CW=[];CF=[];NB=[];base=0; NBR=16; SHAPES=16; ROOTS=cKDTree(np.load(f'/tmp/roots-{SEX}.npy'))
 for p in parts:
-    P=p['P']+lift; n=len(P); tint=np.concatenate([np.clip(np.round(np.sqrt(np.clip(p['c'],0,1))*255),0,255).astype(np.uint8),np.full((n,1),255,np.uint8)],1); k,w=bind(p['w']); link=np.zeros(n,np.uint32); I=p['I']; box=np.stack([P.min(0),P.max(0)])
+    P=p['P']+lift; n=len(P); tint=np.concatenate([np.clip(np.round(np.sqrt(np.clip(p['c'],0,1))*255),0,255).astype(np.uint8),np.full((n,1),255,np.uint8) if p['rim'] is None else np.clip(np.round(p['rim']/.064*255),0,255).astype(np.uint8)[:,None]],1); k,w=bind(p['w']); link=np.zeros(n,np.uint32); I=p['I']; box=np.stack([P.min(0),P.max(0)])
     if p['mat']=='person.skin': m=np.clip(1-(ROOTS.query(p['P']*10)[0]-.03)/.05,0,1)[:,None]; tint[:,:3]=(tint[:,:3]*np.sqrt(1-(.62 if SEX=='f' else .82)*m)).round().astype(np.uint8)
     if p['morph'] is not None: # 1 + where its rows of four numbers start; the top bit says cloth, the next that it is an eye (one row: where it is from the ball's middle)
         eye=p['mat']=='person.eye'; k_=1 if eye else SHAPES//2; link=(1+sum(len(f) for f in FACE)+k_*np.arange(n)).astype(np.uint32)|(1<<30 if eye else 0)
@@ -60,7 +60,7 @@ piv=d['piv']*.1+lift; eyes=[[*(e[0]*.1+lift).tolist(),float(e[1]*.0985)] for e i
 sh=next(p for p in parts if p['name']=='shoes')['P']+lift
 for s in (1,-1): f=sh[sh[:,0]*s>0]; low=f[f[:,1]<.012]; sole.append([[float(low[:,0].mean()),0.,float(np.quantile(low[:,2],.03))],[float(low[:,0].mean()),0.,float(np.quantile(low[:,2],.80))]])
 # How thick the body is, level by level, clothes and all, so that arms stay out of it; and each hand's thumb and knuckles.
-body=np.concatenate([p['P']+lift for p in parts if p['name'] in('skin','face','top','jeans')]); bw=np.concatenate([p['w'] for p in parts if p['name'] in('skin','face','top','jeans')]); body=body[bw[:,5:13].sum(1)<.25]; torso=[]
+body=np.concatenate([p['P']+lift for p in parts if p['name'] in('skin','face','top','jeans','skirt')]); bw=np.concatenate([p['w'] for p in parts if p['name'] in('skin','face','top','jeans','skirt')]); body=body[bw[:,5:13].sum(1)<.25]; torso=[]
 for y in np.arange(piv[13][1]-.06,piv[6][1]-.02,.05): q=body[np.abs(body[:,1]-y)<.02]; torso.append([float(y),float(np.abs(q[:,0]).max()),float(np.ptp(q[:,2])/2),float((q[:,2].max()+q[:,2].min())/2)])
 head=dict(torso=torso,hands=[[(v*.1+lift).tolist() for v in h] for h in d['hands']],meshes=MESH,verts=base,rest=put(c(R,np.float32)),normal=put(i8(np.concatenate(Nn))),bones=put(c(K,np.uint8)),weights=put(c(Wt,np.uint8)),link=put(np.concatenate(LINK)),shapes=SHAPES,face=put(c(FACE,np.uint32)),stencil=put(np.concatenate(ST)),ring=put(np.concatenate(RING)),skeleton=[dict(name=b,parent=q,at=piv[i].tolist()) for i,(b,q) in enumerate(d['bones'])],legs=[[*l[:3],*[r*.1 for r in l[3:]]] for l in d['legs']],eyes=eyes,sole=sole,
  net=dict(count=sum(map(len,CP)),at=put(c(CP,np.float32)),out=put(c(CN,np.float32)),bones=put(c(CK,np.uint8)),weights=put(c(CW,np.uint8)),slack=put(c(CF,np.float32)),links=put(c(NB,np.float32)),each=NBR))

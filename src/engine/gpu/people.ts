@@ -17,9 +17,16 @@ export class People {
   }
   set(p: Bodies): void {
     const d = this.d, S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, V = GPUBufferUsage.VERTEX, up = (a: ArrayBufferView, usage: number): GPUBuffer => { const b = d.createBuffer({ size: Math.max(16, (a.byteLength + 15) & ~15), usage }); d.queue.writeBuffer(b, 0, a as Uint8Array<ArrayBuffer>); return b; }, room = (n: number, usage: number): GPUBuffer => d.createBuffer({ size: n, usage });
-    const old = this.b; if (old) void d.queue.onSubmittedWorkDone().then(() => { for (const b of Object.values(old)) b.destroy(); }); this.verts = p.rest.length / 4; this.points = p.net.length / 4 / W.NET_ROWS; this.cloths = p.cloth.length; this.indices = p.index.length; const n = this.points * 16;
-    this.b = { rest: up(p.rest, S | V), bind: up(p.bind, S), aux: up(p.aux, S), net: up(p.net, S), cloth: up(p.cloth, S), index: up(p.index, GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST), goal: room(n * 2, S), now: room(n, S), was: room(n, S), spare: room(n, S), posed: room(p.rest.byteLength, S | V | GPUBufferUsage.COPY_SRC), before: room(p.rest.byteLength, S | V | GPUBufferUsage.COPY_SRC) }; this.fresh = true;
+    const old = this.b; if (old) void d.queue.onSubmittedWorkDone().then(() => { for (const b of Object.values(old)) b.destroy(); }); this.hung = null; this.verts = p.rest.length / 4; this.points = p.net.length / 4 / W.NET_ROWS; this.cloths = p.cloth.length; this.indices = p.index.length; const n = this.points * 16;
+    this.b = { rest: up(p.rest, S | V), bind: up(p.bind, S), aux: up(p.aux, S), net: up(p.net, S), cloth: up(p.cloth, S), index: up(p.index, GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST), goal: room(n * 2, S), now: room(n, S | GPUBufferUsage.COPY_SRC), was: room(n, S), spare: room(n, S), posed: room(p.rest.byteLength, S | V | GPUBufferUsage.COPY_SRC), before: room(p.rest.byteLength, S | V | GPUBufferUsage.COPY_SRC) }; this.fresh = true;
   }
+  /** Where the cloth's points were a frame or two ago, brought back from the card: enough for the rays' copy of a skirt to swing as the real one does. */
+  hung: Float32Array | null = null; private readonly slips: { b: GPUBuffer; busy: boolean }[] = [];
+  private bringBack(e: GPUCommandEncoder): (() => void) | null {
+    const b = this.b, size = this.points * 16; if (!b || !size) return null; let s = this.slips.find((x) => !x.busy && x.b.size === size); if (!s) { if (this.slips.filter((x) => x.b.size === size).length > 2) return null; for (const x of this.slips.filter((y) => !y.busy && y.b.size !== size)) { x.b.destroy(); this.slips.splice(this.slips.indexOf(x), 1); } s = { b: this.d.createBuffer({ size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false }; this.slips.push(s); }
+    const slip = s, of = this.b; slip.busy = true; e.copyBufferToBuffer(b.now, 0, slip.b, 0, size); return () => void slip.b.mapAsync(GPUMapMode.READ).then(() => { if (this.b === of) this.hung = new Float32Array(slip.b.getMappedRange().slice(0)); slip.b.unmap(); slip.busy = false; }).catch(() => (slip.busy = false));
+  }
+  /** Called once the frame is on its way. */ sent: (() => void) | null = null;
   /** New here, or moved by hand: nothing to carry over from last frame. */
   get isNew(): boolean { return this.fresh; }
   get buffers(): { now: GPUBuffer; before: GPUBuffer; rest: GPUBuffer; index: GPUBuffer } | null { return this.b && { now: this.b.posed, before: this.b.before, rest: this.b.rest, index: this.b.index }; }
@@ -31,6 +38,7 @@ export class People {
       for (let i = 0; i < HOLDS; i++) k.hold!.run(p, { net0: b.net, bones: this.bones, goal: b.goal, src: i % 2 ? b.spare : b.now, dst: i % 2 ? b.now : b.spare }, groups);
       const all = Math.ceil(this.verts / 64); k.pose!.run(p, { F, rest: b.rest, bind: b.bind, aux: b.aux, bones: this.bones, goal: b.goal, now: b.now, posed: b.posed }, all); k.drape!.run(p, { bind: b.bind, aux: b.aux, cloth: b.cloth, posed: b.posed }, Math.ceil(this.cloths / 64));
     });
-    if (jump || this.fresh) e.copyBufferToBuffer(b.posed, 0, b.before, 0, this.verts * 16); this.fresh = false;
+    if (jump || this.fresh) e.copyBufferToBuffer(b.posed, 0, b.before, 0, this.verts * 16); this.fresh = false; this.sent = this.wantsCloth ? this.bringBack(e) : null;
   }
+  /** Is anybody in a skirt? */ wantsCloth = false;
 }

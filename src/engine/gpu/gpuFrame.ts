@@ -140,7 +140,7 @@ export class GpuFrame {
     if (glows) part("glow", (p) => x.glow(p, v(this.picture[0]!)));
     part("output", (p) => k.exposure!.run(p, { F, picture: v(this.picture[0]!), linear: this.linear, eye4: this.eye }, 1));
     const o = e.beginRenderPass({ label: "output", colorAttachments: [{ view: this.context.getCurrentTexture().createView(), loadOp: "clear", storeOp: "store" }], ...this.clock.part("output") }); o.setPipeline(this.output); o.setBindGroup(0, this.outputKernel.bind.with(this.outputs(this.picture[0]!))); o.draw(3); o.end();
-    const read = this.clock.end(e); q.submit([e.finish()]); read();
+    const read = this.clock.end(e); q.submit([e.finish()]); read(); this.people.sent?.(); this.people.sent = null;
     [this.past, this.now] = [this.now, this.past]; for (const pair of [this.surface, this.luma, this.keep, this.flicker, this.picture]) pair.reverse(); this.restart = false;
   }
 }

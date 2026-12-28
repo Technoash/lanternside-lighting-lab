@@ -4,7 +4,7 @@ import numpy as np,json,pickle,sys
 from scipy.spatial import cKDTree
 from PIL import Image
 from load import *
-SEX=sys.argv[1]; FIT=sys.argv[2]; F_=SEX=='f'; DRESS=FIT=='dress'; LIB='/tmp/mha/package/public/data/'; rng=np.random.default_rng(7)
+SEX=sys.argv[1]; FIT=sys.argv[2]; F_=SEX=='f'; LIB='/tmp/mha/package/public/data/'; rng=np.random.default_rng(7)
 V,T,F,FT,G=load(); n=len(V); S0=V.copy(); word='female' if F_ else 'male'
 T_=lambda name:target(name,n)
 for e,w in zip(['caucasian','asian','african'],[.5,.3,.2] if F_ else [.55,.2,.25]): S0+=T_(f'macrodetails/{e}-{word}-young')*w
@@ -118,23 +118,64 @@ def hem(X,Q,thick): # a turned edge: the rim folded back toward the body, so clo
     for _ in range(12): full=.4*full+.6*ring(full,B)
     for _ in range(12): NN=np.where(np.isin(np.arange(len(X)),u)[:,None],.4*NN+.6*ring(NN,B),NN)
     k_=cKDTree(P).query(X,k=6)[1]; NN=N[k_].mean(1) if X[:,1].max()>3 or not DRESS else NN; NN/=np.maximum(np.linalg.norm(NN,axis=1,keepdims=True),1e-9); inward=full[u]; inward/=np.maximum(np.linalg.norm(inward,axis=1,keepdims=True),1e-9); X2=np.concatenate([X,X[u]-NN[u]*thick,X[u]-NN[u]*thick+inward*.10]); r2=np.where(r>=0,r+len(u),-1); q=np.concatenate([np.stack([b[:,1],b[:,0],r[b[:,0]],r[b[:,1]]],1),np.stack([r[b[:,1]],r[b[:,0]],r2[b[:,0]],r2[b[:,1]]],1)]); return X2,np.concatenate([Q,q]),np.concatenate([np.arange(len(X)),u,u])
-suit='female_casualsuit01' if F_ else 'male_casualsuit06' if FIT=='tee' else 'male_casualsuit03'
-X,q,uq,uv,ar,X0,wb=fitted(suit); cid=comps(q,len(X)); size=np.bincount(cid); print('suit parts',[(c,size[c],X[cid==c][:,1].min().round(2),X[cid==c][:,1].max().round(2)) for c in np.unique(cid)])
-top=np.array([(X[cid==c][:,1].mean()>(1.2 if F_ else 2.2)) for c in range(cid.max()+1)])[cid]
-def half(mask,levels):
-    f=mask[q].all(1); Xs,qs,(a,x0,ww)=tidy(X,q[f],ar,X0,wb); us=uq[f]; uvs=uv
+# What each outfit is: the top's pattern, how it is cut, its colour; the bottoms', how far down the thigh, how loose, their colour (None: the picture's own).
+JF,JM='female_casualsuit01','male_casualsuit06'; RED=(.30,.016,.022); WHITE=(.52,.51,.49)
+# ... and each cloth's weave (src/engine/gpu/fabric.wgsl.ts), how much looser than the pattern it hangs, and a skirt: length, flare, folds, tiers.
+CFG={('f','tank'):dict(cut='vneck',top=(.020,.020,.023),tw='rib',low=(.045,.075,.135),lw='denim',straight=.30),
+ ('f','gym'):dict(cut='crop',top=WHITE,tw='jersey',suit='female_sportsuit01',leg=.40,low=(.016,.016,.020),lw='stretch'),
+ ('f','run'):dict(cut='racer',top=(.52,.21,.33),tw='sleek',leg=.34,flare=.42,low=(.50,.50,.51),lw='nylon'),
+ ('f','shorts'):dict(cut='crop',top=(.055,.075,.125),tw='jersey',suit='female_casualsuit02',flare=.05,low=(.20,.30,.45),lw='denim'),
+ ('f','dress'):dict(cut='high',top=RED,tw='knit',skirt=(7.2,.10,.02,0),sc=RED,sw='knit'),
+ ('f','skirt'):dict(cut='cami',top=(.62,.60,.26),tw='linen',skirt=(5.7,.42,.12,0),sc=WHITE,sw='linen'),
+ ('f','maxi'):dict(cut='high',top=(.085,.080,.085),tw='jersey',skirt=(8.9,1.15,.24,3),sc=WHITE,sw='linen'),
+ ('m','tee'):dict(cut='tee',top=(.016,.016,.018),tw='jersey',loose=.10,low=(.30,.41,.54),lw='denim',straight=.18),
+ ('m','shorts'):dict(cut='tee',top=(.125,.118,.122),tw='washed',loose=.20,leg=.84,flare=.26,low=(.018,.018,.020),lw='nylon'),
+ ('m','gym'):dict(cut='singlet',top=(.10,.13,.17),tw='sleek',loose=.05,leg=.58,flare=.34,low=(.020,.021,.024),lw='nylon'),
+ ('m','linen'):dict(suitT='male_casualsuit03',cut='sleeves',top=(.56,.54,.47),tw='linen',loose=.06,leg=.80,flare=.24,low=(.40,.32,.22),lw='drill'),
+ ('m','shirt'):dict(suitT='male_casualsuit03',cut='shirt',top=(.115,.165,.235),tw='linen',low=(.045,.065,.11),lw='denim',straight=.10)}[(SEX,FIT)]
+suit=CFG.get('suitT',JF if F_ else JM); suitB=CFG.get('suit',JF if F_ else JM); CUT=CFG['cut']; TOPC=CFG['top']; LEG=CFG.get('leg'); FLARE=CFG.get('flare',0); LOWC=CFG.get('low'); SKIRT=CFG.get('skirt'); DRESS=SKIRT is not None; LOOSE=CFG.get('loose',0); STRAIGHT=CFG.get('straight',0)
+def halves(suit,upper):
+    X,q,uq,uv,ar,X0,wb=fitted(suit); cid=comps(q,len(X)); size=np.bincount(cid); mean=np.array([X[cid==c][:,1].mean() for c in range(cid.max()+1)]); lim=1.2 if F_ else 2.2; return X,q,uq,uv,ar,X0,wb,(((mean>lim)==upper)&(size>(0 if upper and not F_ else 300)))[cid]
+def half(got,levels):
+    X,q,uq,uv,ar,X0,wb,mask=got; f=mask[q].all(1); Xs,qs,(a,x0,ww)=tidy(X,q[f],ar,X0,wb); us=uq[f]; uvs=uv
     for _ in range(levels): Xs,qs,o=smoothcc(Xs,qs,{'a':a,'x0':x0,'w':ww}); a,x0,ww=o['a'],o['x0'],o['w']; us,uvs=split(us,uvs)
     return Xs,qs,us,uvs,a,x0,ww
-LV=2 if F_ else 1; tX,tQ,tU,tV,ta,t0,tw=half(top,LV); jX,jQ,jU,jV,ja,j0,jw=half(~top,2)
+LV=2 if F_ else 1; tX,tQ,tU,tV,ta,t0,tw=half(halves(suit,True),LV); jX,jQ,jU,jV,ja,j0,jw=half(halves(suitB,False),2)
 print('top',tX.min(0),tX.max(0),'neck',joint(S0,'neck01____head'),'shoulder',joint(S0,'upperarm01.L____head'))
 WAIST=joint(S0,'spine04____head')[1]+.35
-if F_:
+if CUT in('tank','bra','singlet','vneck','racer','high','cami'):
     # A tank top out of the T-shirt: sleeves off, a scooped neck.
-    x=np.abs(t0[:,0]); yy=t0[:,1]; z=t0[:,2]; sh=joint(S0,'upperarm01.L____head'); hole=np.interp(yy,[sh[1]-1.6,sh[1]-1.15,sh[1]-.6,sh[1]+.1,sh[1]+.6],[1.75,1.42,1.20,1.10,1.06]); nz=joint(S0,'neck01____head')[1]; front=z>.0; drop=np.where(front,1.35,.62); scoop=np.hypot(x/.82,np.minimum(yy-(nz+.25),0)/drop)-1; field=np.minimum(hole-x,scoop*.7)
-    if DRESS: field=np.minimum(field,yy-WAIST+.05)
-    tX,tQ,(t0,ta,tw)=cut(tX,tQ,field,t0,ta,tw)
-    r=-np.ones(len(tX),int); u=np.unique(tQ); r[u]=np.arange(len(u)); tX=tX[u]; t0=t0[u]; ta=ta[u]; tw=tw[u]; tQ=r[tQ]; tX=relaxrim(tX,tQ,30)
-tX=relaxrim(clear(relaxrim(tX,tQ,10),tQ,.045),tQ,14)
+    x=np.abs(t0[:,0]); yy=t0[:,1]; z=t0[:,2]; sh=joint(S0,'upperarm01.L____head'); hole=np.interp(yy,[sh[1]-1.6,sh[1]-1.15,sh[1]-.6,sh[1]+.1,sh[1]+.6],[a_*(1 if F_ else 1.17) for a_ in((1.75,1.42,1.20,1.10,1.06) if CUT!='bra' else (1.62,1.30,1.08,.98,.94))]); nz=joint(S0,'neck01____head')[1]; front=z>.0; drop=np.where(front,1.35 if F_ else 1.05,.62 if CUT!='bra' else 1.05); scoop=np.hypot(x/(.82 if F_ else .98),np.minimum(yy-(nz+.25),0)/drop)-1; field=np.minimum(hole-x,scoop*.7)
+    if CUT=='vneck': field=np.minimum(hole-x,.7*(np.where(front,np.hypot(x/.70,np.minimum(yy-(nz+.25),0)/1.75),scoop+1)-1)); field=np.minimum(field,yy-(sh[1]-3.05))
+    if CUT=='racer': field=np.minimum(np.where(front,hole-.10,np.interp(yy,[sh[1]-2.2,sh[1]-1.3,sh[1]-.5,sh[1]+.6],[1.6,1.05,.62,.62]))-x,.7*(np.hypot(x/.66,np.minimum(yy-(nz+.25),0)/np.where(front,1.45,.8))-1))
+    if CUT=='high': field=np.minimum(hole-x,.7*(np.hypot(x/.60,np.minimum(yy-(nz+.25),0)/np.where(front,.42,.3))-1)); field=np.minimum(field,yy-(WAIST+(.10 if CFG['sw']=='linen' else -.05)))
+    if CUT=='cami': edge=sh[1]-.95-np.where(front,.42*np.clip(1-np.abs(x-0)/.62,0,1),.35); field=np.maximum(np.minimum(np.minimum(hole+.10-x,edge-yy),9),.055-np.abs(x-.78)); field=np.minimum(field,yy-(WAIST+.28))
+    if F_: field=np.minimum(field,np.where(yy<sh[1]-.7,.40-ta,9)) # nothing of the sleeve's underside
+    tX,tQ,(t0,ta,tw)=cut(tX,tQ,field,t0,ta,tw); cc_=comps(tQ,len(tX)); big_=np.bincount(cc_[tQ[:,0]]).argmax(); tQ=tQ[cc_[tQ[:,0]]==big_] if CUT!='cami' else tQ
+    r=-np.ones(len(tX),int); u=np.unique(tQ); r[u]=np.arange(len(u)); tX=tX[u]; t0=t0[u]; ta=ta[u]; tw=tw[u]; tQ=r[tQ]; tX=relaxrim(tX,tQ,60)
+if CUT in('crop','sleeves'):
+    if CUT=='crop': field=t0[:,1]-(WAIST+.62)
+    else:
+        field=np.full(len(tX),9.)
+        for b in 'LR': p0=joint(S0,'upperarm01.'+b+'____head'); p1=joint(S0,'lowerarm01.'+b+'____head'); m=((t0[:,0]>0)==(b=='L'))&(ta>.45); field=np.where(m,.80-((t0-p0)@(p1-p0))/((p1-p0)@(p1-p0)),field)
+    if CUT=='sleeves': UVv=np.zeros((len(tX),2)); UVv[tQ.ravel()]=tV[tU.ravel()]
+    tX,tQ,(t0,ta,tw)=cut(tX,tQ,field,t0,ta,tw); tX,tQ,(t0,ta,tw)=tidy(tX,tQ,t0,ta,tw); tX=relaxrim(tX,tQ,20)
+if LOOSE: # cut generously: off the chest, longer in the sleeve's fall
+    dn_=np.clip((joint(S0,'upperarm01.L____head')[1]-.6-t0[:,1])/2.5,0,1); NN=normals(tX,tQ); E,_c=edges(tQ)
+    for _ in range(20): NN=.4*NN+.6*ring(NN,E)
+    NN/=np.maximum(np.linalg.norm(NN,axis=1,keepdims=True),1e-9); tX=tX+NN*(LOOSE*np.maximum(.35+.65*dn_,ta*1.1)*np.clip(((joint(S0,'neck01____head')[1]-.1)-t0[:,1])/1.2,0,1))[:,None]
+KNEE=joint(S0,'lowerleg01.L____head')[1]; HIP=joint(S0,'upperleg01.L____head')[1]; jc=None
+if LEG: # shorts: trousers cut on the thigh, and let out toward the hem
+    jX,jQ,(j0,ja,jw)=cut(jX,jQ,j0[:,1]-(HIP+(KNEE-HIP)*LEG),j0,ja,jw); jX,jQ,(j0,ja,jw)=tidy(jX,jQ,j0,ja,jw); jX=relaxrim(jX,jQ,20)
+if CFG.get('keep'): jc=cornercolour(paint(f'proxies/clothes/{suitB}/textures/{suitB}_diffuse.png'),jU,jV,jQ,len(jX))
+if FLARE:
+    low=j0[:,1].min(); d_=np.clip((HIP+.1-j0[:,1])/(HIP+.1-low),0,1)**1.3
+    for b in 'LR': a0=PIV[anchor['upperleg01.'+b]]; a1=PIV[anchor['lowerleg01.'+b]]; m=((j0[:,0]>0)==(b=='L')); c_=a0+(a1-a0)*np.clip((a0[1]-jX[:,1])/(a0[1]-a1[1]),0,1.2)[:,None]; o=(jX-c_)*[1,0,1]; th_=np.arctan2(o[:,2],o[:,0]); o/=np.maximum(np.linalg.norm(o,axis=1,keepdims=True),1e-6); jX=jX+np.where(m,FLARE*d_*(1+.28*np.sin(5*th_+(0 if b=='L' else 2))),0)[:,None]*o
+if STRAIGHT: # a leg that falls straight from the knee instead of following the calf
+    d_=np.clip((HIP-.6-j0[:,1])/(HIP-.6-j0[:,1].min()),0,1)
+    for b in 'LR':
+        a0=PIV[anchor['upperleg01.'+b]]; a1=PIV[anchor['lowerleg01.'+b]]; a2=PIV[anchor['foot.'+b]]; m=((j0[:,0]>0)==(b=='L')); up_=np.clip((a0[1]-jX[:,1])/(a0[1]-a1[1]),0,1)[:,None]; dn2=np.clip((a1[1]-jX[:,1])/(a1[1]-a2[1]),0,1.3)[:,None]; c_=np.where(jX[:,1:2]>a1[1],a0+(a1-a0)*up_,a1+(a2-a1)*dn2); o=(jX-c_)*[1,0,1]; l_=np.maximum(np.linalg.norm(o,axis=1),1e-6); aim=np.interp(d_,[0,.45,.75,1],[0,.60,.62,.66])*(1 if F_ else 1.13); push=np.where(m,np.clip(aim*np.clip(d_*2.4,0,1)-l_,0,.6)+STRAIGHT*.22*np.clip(d_*2,0,1),0); jX=jX+(o/l_[:,None])*push[:,None]
+tX=relaxrim(clear(relaxrim(tX,tQ,10 if F_ else 40),tQ,.045),tQ,14 if F_ else 60)
 if F_: # cloth spans hollows and points instead of following them: smooth it hard, then lift broad patches until it clears the body
     E,c=edges(tQ); rim=np.zeros(len(tX),bool); rim[E[c==1].ravel()]=True; tr=cKDTree(P)
     for i in range(9):
@@ -143,29 +184,89 @@ if F_: # cloth spans hollows and points instead of following them: smooth it har
         for _ in range(9): need=np.maximum(need,ring(need,E)*.985)
         for _ in range(12): need=.4*need+.6*ring(need,E); nn=ring(nn,E)
         nn/=np.maximum(np.linalg.norm(nn,axis=1,keepdims=True),1e-9); tX=tX+nn*(need*np.where(rim,.3,1))[:,None]
-    tX=relaxrim(tX,tQ,10); jX=clear(jX,jQ,.045,only=A['arm']<.5)
-sX,q,uq,uv,ar,X0,_w=fitted('shoes05'); cid=comps(q,len(sX)); f=(np.bincount(cid)[cid][q]>200).all(1)|(sX[q][:,:,1].max(1)<-7.15); q=q[f]; uq=uq[f]; shX,shQ,_=smoothcc(sX,q,{}); shU,shV=split(uq,uv); shoe=cornercolour(paint('proxies/clothes/shoes06/textures/shoes06_diffuse.png'),shU,shV,shQ,len(shX)); lum=(shoe@[.3,.59,.11]); print('shoes',[(c,np.bincount(cid)[c],sX[cid==c].min(0).round(2),sX[cid==c].max(0).round(2)) for c in range(cid.max()+1)]); shoe=np.clip(lum/np.quantile(lum,.6),.12,1.3)[:,None]*(np.array([.52,.51,.49]) if F_ else np.array([.10,.10,.11]))
-jc=cornercolour(paint(f'proxies/clothes/{suit}/textures/{suit}_diffuse.png'),jU,jV,jQ,len(jX)); jc=jc*np.array([.62,.66,.74]) if F_ else jc*np.array([.42,.42,.46])
-w=ring(np.ones(len(tX)),edges(tQ)[0]); tc=np.tile([.030,.032,.036] if F_ else [.47,.47,.45],(len(tX),1))*(1+.05*noise(tX,6,21))[:,None]
-if FIT=='shirt': tc=cornercolour(paint(f'proxies/clothes/{suit}/textures/{suit}_diffuse.png'),tU,tV,tQ,len(tX)); g=(tc@[.3,.59,.11])[:,None]; tc=np.array([.115,.165,.235])*(.95+.10*np.clip(g/g.mean()-.5,0,1))*(1+.06*noise(tX,7,21))[:,None]
+    tX=relaxrim(tX,tQ,10); tX=clear(tX,tQ,.028) if CUT in('cami','racer') else tX; jX=clear(jX,jQ,.03 if FIT=='gym' else .045,only=A['arm']<.5)
+elif LEG: jX=clear(jX,jQ,.05,only=A['arm']<.5)
+sX,q,uq,uv,ar,X0,_w=fitted('shoes05'); cid=comps(q,len(sX)); f=(np.bincount(cid)[cid][q]>200).all(1)|(sX[q][:,:,1].max(1)<-7.15); q=q[f]; uq=uq[f]; shX,shQ,_=smoothcc(sX,q,{}); shU,shV=split(uq,uv); shoe=cornercolour(paint('proxies/clothes/shoes06/textures/shoes06_diffuse.png'),shU,shV,shQ,len(shX)); lum=(shoe@[.3,.59,.11]); print('shoes',[(c,np.bincount(cid)[c],sX[cid==c].min(0).round(2),sX[cid==c].max(0).round(2)) for c in range(cid.max()+1)]); fl_=shX[:,1].min(); up_=shX[:,1]-fl_; toe_=shX[:,2]; shoe=np.array([.52,.51,.50] if F_ else [.115,.12,.13])*np.clip(.86+.14*lum/np.quantile(lum,.6),.7,1.05)[:,None]; sole_=np.clip((.30+.05*np.sin(toe_*2.2)-up_)/.03,0,1)[:,None]; shoe=shoe*(1-sole_)+np.array([.60,.59,.57])*sole_; tread_=np.clip((.07-up_)/.02,0,1)[:,None]; shoe=shoe*(1-tread_)+np.array([.06,.06,.065])*tread_ # a plain knit upper on a pale foam sole with a dark tread
+jc=(np.array(LOWC)*np.clip((jc@[.3,.59,.11])/np.median(jc@[.3,.59,.11]),.5,1.6)[:,None] if CFG.get('keep') else np.tile(LOWC or (.1,.1,.1),(len(jX),1))*(1+.03*noise(jX,6,33))[:,None])
+def torim(X,Q): # how far, over the cloth, to its nearest edge
+    E,c=edges(Q); return cKDTree(X[np.unique(E[c==1])]).query(X)[0]*.1
+w=ring(np.ones(len(tX)),edges(tQ)[0]); tc=np.tile(TOPC,(len(tX),1))*(1+.03*noise(tX,6,21))[:,None]
+# ---- two more pairs, built round this body's own feet
+FLOOR=shX[:,1].min(); more=[]
+# Socks: the ankle itself, a little thicker, up to a clean edge above the shoe.
+aq=Q[(P[Q][:,:,1]<FLOOR+2.2).all(1)&(P[Q][:,:,1]>FLOOR+.35).all(1)]; kX_,kQ_,_=cut(P+N*(.03*np.clip((P[:,1]-FLOOR-.75)/.25,-1.5,1))[:,None],aq,FLOOR+(1.45 if F_ else 1.60)-P[:,1],P[:,1]); kX_,kQ_,_=tidy(kX_,kQ_,_[0]); kX_,kQ_,_m=hem(kX_,kQ_,.02)
+def footof(sx):
+    m=(A['w'][:,anchor['foot.L' if sx>0 else 'foot.R']]>.5)&(P[:,1]<FLOOR+1.6); X=P[m]; c=X[:,[0,2]].mean(0); _,_,v=np.linalg.svd(X[X[:,1]<FLOOR+.55][:,[0,2]]-X[X[:,1]<FLOOR+.55][:,[0,2]].mean(0)); u=v[0]*np.sign(v[0][1]); side=np.array([u[1],-u[0]])*1.; l=(X[:,[0,2]]-c)@u; w_=(X[:,[0,2]]-c)@side; return X,c,u,side,l,w_
+def outline(l,w_,n,grow): # the sole's edge, heel to toe: how far each side reaches at each place along it
+    L=np.linspace(l.min(),l.max(),n); lo=np.array([w_[np.abs(l-x)<.16].min() for x in L]); hi=np.array([w_[np.abs(l-x)<.16].max() for x in L])
+    for _ in range(6): lo[1:-1]=.5*lo[1:-1]+.25*(lo[2:]+lo[:-2]); hi[1:-1]=.5*hi[1:-1]+.25*(hi[2:]+hi[:-2])
+    t=np.linspace(-1,1,n); end=np.sqrt(np.clip(1-np.abs(t)**7,0,1)); mid=(lo+hi)/2; h=(hi-lo)/2+grow; return L*(1+grow/np.abs(L).max()*1.1),mid,h*end+.02
+def slab(L,mid,h,top,bot,M=28): # a sole: an outline with a rounded edge
+    n=len(L); a=np.linspace(0,2*np.pi,2*n,endpoint=False); pts=np.concatenate([np.stack([L,mid+h],1),np.stack([L[::-1],(mid-h)[::-1]],1)]); c=pts.mean(0); rows=[]
+    for y,k in [(top,0.),(top,.55),(top,.93),(top-.03,.99),((top+bot)/2,1.),(bot+.03,.985),(bot,.93),(bot,.5),(bot,0.)]: rows.append(np.concatenate([c+(pts-c)*k,np.full((len(pts),1),y)],1))
+    X=np.concatenate(rows); m=len(pts); q=np.array([[i*m+j,(i+1)*m+j,(i+1)*m+(j+1)%m,i*m+(j+1)%m] for i in range(len(rows)-1) for j in range(m)]); return X,q
+def world(X,c,u,side): return np.stack([c[0]+X[:,0]*u[0]+X[:,1]*side[0],X[:,2],c[1]+X[:,0]*u[1]+X[:,1]*side[1]],1)
+def faced(X,q,c_): k=normals(X,q); return q if ((X-c_)*k).sum()>0 else q[:,::-1]
+def ribbon(path,up,wide,thick): # a strap along a path, its flat side facing `up`
+    t=np.gradient(path,axis=0); t/=np.linalg.norm(t,axis=1,keepdims=True); up=up-t*(up*t).sum(1,keepdims=True); up/=np.linalg.norm(up,axis=1,keepdims=True); s_=np.cross(t,up); a=np.linspace(0,2*np.pi,11)[:-1]; X=(path[:,None]+s_[:,None]*(np.cos(a)[None,:,None]*wide[:,None,None])+up[:,None]*(np.sin(a)[None,:,None]*thick)).reshape(-1,3); m=len(a); q=np.array([[i*m+j,(i+1)*m+j,(i+1)*m+(j+1)%m,i*m+(j+1)%m] for i in range(len(path)-1) for j in range(m)]); nn=normals(X,q); return X,(q if ((X-np.repeat(path,m,0))*nn).sum()>0 else q[:,::-1])
+thongs=[];clogs=[];sandals=[]; tone=dict(f=((.030,.032,.035),(.42,.28,.40)),m=((.025,.035,.055),(.075,.085,.055)))[SEX]
+for sx in (1,-1):
+    X,c,u,side,l,w_=footof(sx); under=np.quantile(X[:,1],.02); big=-sx*np.sign(side[0])*1. # which way across the foot the big toe is
+    # thongs: a flat sole, and a Y from between the first two toes to either side of the arch
+    n=44; L,mid,h=outline(l,w_,n,.05); Y,q=slab(L,mid,h,under+.015,FLOOR); Y=world(Y,c,u,side); thongs.append((Y,faced(Y,q,Y.mean(0)),np.array(tone[0])))
+    tr=cKDTree(X); Nf=N[(A['w'][:,anchor['foot.L' if sx>0 else 'foot.R']]>.5)&(P[:,1]<FLOOR+1.6)]; ln=l.max()-l.min(); lt=l.max()-.165*ln; k_=np.argmin(np.abs(L-lt)); post=np.array([lt,mid[k_]+big*h[k_]*.34])
+    for e in (1,-1):
+        la=l.min()+.47*ln; ka=np.argmin(np.abs(L-la)); a1=np.array([la,mid[ka]+e*(h[ka]-.03)]); tt=np.linspace(0,1,26); pl=post+(a1-post)*tt[:,None]; pl[:,1]+=np.sin(np.pi*tt)*.0; Pw=[]; Un=[]
+        for t_,p_ in zip(tt,pl):
+            xz=c+p_[0]*u+p_[1]*side; near=np.hypot(*(X[:,[0,2]]-xz).T)<.13; topy=X[near][:,1].max() if near.any() else under+.1; d_,i_=tr.query([xz[0],topy,xz[1]],k=6); Pw.append([xz[0],topy,xz[1]]); Un.append(Nf[i_].mean(0)*[1,0,1]+[0,.8,0])
+        Pw=np.array(Pw); Un=np.array(Un); Pw[:,1]=np.where(tt>.9,Pw[:,1]*(1-(tt-.9)*10)+(under+.02)*(tt-.9)*10,Pw[:,1]); 
+        for _ in range(5): Pw[1:-1]=.5*Pw[1:-1]+.25*(Pw[2:]+Pw[:-2]); Un[1:-1]=.5*Un[1:-1]+.25*(Un[2:]+Un[:-2])
+        Un/=np.linalg.norm(Un,axis=1,keepdims=True); Pw=Pw+Un*.035; Pw[-1,1]=under-.02; Y,q=ribbon(Pw,Un,.035+.055*np.sin(np.pi*np.clip(tt*.75+.05,0,1)),.018); thongs.append((Y,q,np.array(tone[0])*1.3))
+    xz=c+post[0]*u+post[1]*side; near=np.hypot(*(X[:,[0,2]]-xz).T)<.13; yy_=np.linspace(under,(X[near][:,1].max() if near.any() else under+.2)+.03,6); Y,q=ribbon(np.stack([np.full(6,xz[0]),yy_,np.full(6,xz[1])],1),np.tile([u[0],0,u[1]],(6,1)),np.full(6,.028),.028); thongs.append((Y,q,np.array(tone[0])*1.3))
+    # sandals: a cork footbed on a thin dark sole, two broad straps over the foot
+    L,mid,h=outline(l,w_,n,.075); cork=np.array([.30,.17,.085]); hide_=np.array([.085,.040,.020]) if F_ else np.array([.030,.024,.020])
+    Y,q=slab(L,mid,h,under+.03,FLOOR+.10); Y=world(Y,c,u,side); sandals.append((Y,faced(Y,q,Y.mean(0)),cork)); Y,q=slab(L,mid,h*1.01,FLOOR+.10,FLOOR); Y=world(Y,c,u,side); sandals.append((Y,faced(Y,q,Y.mean(0)),np.array([.035,.028,.024])))
+    for at_s,wide_s in((.70,.30),(.47,.30)):
+        ka=np.argmin(np.abs(L-(l.min()+at_s*ln))); tt=np.linspace(-1,1,34); pl=np.stack([np.full(34,l.min()+at_s*ln)+.10*big*tt,mid[ka]+tt*(h[ka]-.02)],1); Pw=[]
+        for t_,p_ in zip(tt,pl):
+            xz=c+p_[0]*u+p_[1]*side; near=np.hypot(*(X[:,[0,2]]-xz).T)<.17; topy=X[near][:,1].max() if near.any() else under; Pw.append([xz[0],topy,xz[1]])
+        Pw=np.array(Pw); Pw[:,1]=np.maximum(Pw[:,1],under+.02); arch=under+(Pw[:,1].max()-under)*np.clip(1-np.abs(tt)**3.2,0,1)**.5; Pw[:,1]=np.maximum(np.where(np.abs(tt)<.8,Pw[:,1],-1e9),arch)
+        for _ in range(8): Pw[1:-1]=.5*Pw[1:-1]+.25*(Pw[2:]+Pw[:-2])
+        ce=np.array([c[0]+pl[17,0]*u[0]+mid[ka]*side[0],under+.1,c[1]+pl[17,0]*u[1]+mid[ka]*side[1]]); Un=Pw-ce; Un-=np.outer(Un@np.array([u[0],0,u[1]]),[u[0],0,u[1]]); Un/=np.maximum(np.linalg.norm(Un,axis=1,keepdims=True),1e-6); Pw=Pw+Un*.055; Y,q=ribbon(Pw,Un,np.full(34,wide_s),.030); sandals.append((Y,q,hide_))
+    # clogs: a thick foam sole, a domed toe with holes in it, low sides, a strap behind the heel
+    n=76; L,mid,h=outline(l,w_,n,.115); Y,q=slab(L,mid,h,under+.05,FLOOR); Y=world(Y,c,u,side); cc=np.tile(tone[1],(len(Y),1)); clogs.append((Y,faced(Y,q,Y.mean(0)),cc))
+    hs=np.array([X[np.abs(l-x)<.16][:,1].max() if (np.abs(l-x)<.16).any() else under+.3 for x in L]); t=(L-L[0])/(L[-1]-L[0]); hs=np.minimum(hs-under+.10,1.02)
+    for _ in range(5): hs[1:-1]=.5*hs[1:-1]+.25*(hs[2:]+hs[:-2])
+    hs=np.maximum(hs,.42*np.clip((1-t)/.10,0,1)**.5+.0); hs[-1]=.10; J=64; f_=np.linspace(0,np.pi,J); open_=np.clip((.56-t)/.10,0,1); sideh=.40+.12*np.clip((.2-t)/.2,0,1); rows=[]; col_=[]
+    for i in range(n):
+        top_=hs[i]; y_=under+.02+top_*np.sin(f_)**.62; x_=mid[i]+h[i]*np.sign(np.cos(f_))*np.abs(np.cos(f_))**.72; rows.append(np.stack([np.full(J,L[i]),x_,y_],1))
+    U_=np.concatenate(rows); q=np.array([[i*J+j,(i+1)*J+j,(i+1)*J+j+1,i*J+j+1] for i in range(n-1) for j in range(J-1)]); lim=np.repeat(under+.02+np.where(open_>0,sideh+(9-sideh)*(1-open_)**3,9),J); fld=lim-U_[:,2]; tt=np.repeat(t,J); ff=np.tile(f_,n); U_,q,(tt,ff)=cut(U_,q,fld,tt,ff); Uw=world(U_,c,u,side); Uw,q,(tt,ff)=tidy(Uw,q,tt,ff); Uw=relaxrim(Uw,q,6); q=faced(Uw,q,np.array([c[0],under,c[1]]))
+    a_=(tt-.66)/.055; b_=(ff-np.pi/2)/.30; hole=(np.hypot((a_-np.round(a_/1.6)*1.6),((b_+np.mod(np.round(a_/1.6),2)*.8)-np.round((b_+np.mod(np.round(a_/1.6),2)*.8)/1.6)*1.6))<.50)&(tt>.60)&(tt<.90)&(np.abs(ff-np.pi/2)<.95); cc=np.tile(tone[1],(len(Uw),1))*np.where(hole,.10,1)[:,None]; Uw,q,m=hem(Uw,q,.05); clogs.append((Uw,q,cc[m]))
+    th=np.linspace(-1,1,30); k0=np.argmin(np.abs(t-.40)); back=L[0]+.13; pl=np.stack([np.where(np.abs(th)>.45,back+(L[k0]-back)*((np.abs(th)-.45)/.55)**1.0,back-.02+.0*th),np.sign(th)*np.minimum(1,np.abs(th)/.45)**.5*(h[k0//2]*.90)+mid[k0//2]],1); pl[:,0]=np.where(np.abs(th)<=.45,back+.22*(np.abs(th)/.45)**2.2-.02,pl[:,0]+.20*(1-(np.abs(th)-.45)/.55))
+    for _ in range(6): pl[1:-1]=.5*pl[1:-1]+.25*(pl[2:]+pl[:-2])
+    Pw=world(np.concatenate([pl,(under+.50+.32*np.sqrt(np.clip(1-th**2,0,1)))[:,None]],1),c,u,side); Un=Pw-np.array([c[0],0,c[1]]); Un[:,1]=0; Y,q=ribbon(Pw,Un,np.full(30,.085),.022); clogs.append((Y,q,np.tile(tone[1],(len(Y),1))*.9))
 # ---- what the clothes hide is not drawn
-hide=np.zeros(len(P),bool)
+hide=np.zeros(len(P),bool); under=np.zeros(len(P),bool)
 for X,q_,aa in([(tX,tQ,ta),(shX,shQ,0*shX[:,0])]+([] if DRESS else [(jX,jQ,ja)])):
     E,c=edges(q_); rim=np.zeros(len(X),bool); rim[E[c==1].ravel()]=True
     for _ in range(3): rim[E[rim[E].any(1)].ravel()]=True
-    d,k=cKDTree(X).query(P); hide|=(d<.32)&~rim[k]&(np.abs(aa[k]-A['arm'])<.45)&(((X[k]-P)*N).sum(1)>-.06)
-hide&=~(A['w'][:,3]+A['w'][:,4]>(.30 if FIT=='shirt' else .6)); skinQ=Q[~hide[Q].all(1)]
+    d,k=cKDTree(X).query(P); (under if X is shX else hide).__ior__((d<.32)&~rim[k]&(np.abs(aa[k]-A['arm'])<.45)&(((X[k]-P)*N).sum(1)>-.06))
+hide&=~(A['w'][:,3]+A['w'][:,4]>(.30 if CUT in('shirt','sleeves') else .6)); hide|=(P[:,1]<WAIST-.3)&(P[:,1]>(WAIST-SKIRT[0]+1.0 if SKIRT[1]<.2 else HIP-2.7))&(A['arm']<.3) if DRESS else False # legs well up a skirt are never seen, and must not show through it
+skinQ=Q[~(hide|under)[Q].all(1)]; feetQ=Q[~hide[Q].all(1)&(hide|under)[Q].all(1)]
 if DRESS: # a skirt: round the hips, then falling away from them, with folds that open toward the hem
     from scipy.spatial import ConvexHull; from scipy.ndimage import gaussian_filter,maximum_filter1d
-    Bz=P[(y>WAIST-1)&(y<WAIST)&(A['arm']<.2)][:,2].mean(); R_=26; C_=150; hemY=WAIST-5.1; ys=np.linspace(WAIST+.02,hemY,R_); th=np.linspace(-np.pi,np.pi,C_+1)[:-1]; hull=np.zeros((R_,C_)); tb=P[(A['arm']<.2)]; hips=joint(S0,'upperleg01.L____head')[1]
+    Bz=P[(y>WAIST-1)&(y<WAIST)&(A['arm']<.2)][:,2].mean(); R_=26 if not SKIRT[3] else 46; C_=150 if not SKIRT[3] else 256; LEN,FL,FOLD,TIERS=SKIRT; hemY=WAIST-LEN; ys=np.linspace(WAIST+.02,hemY,R_); th=np.linspace(-np.pi,np.pi,C_+1)[:-1]; hull=np.zeros((R_,C_)); tb=P[(A['arm']<.2)]; hips=joint(S0,'upperleg01.L____head')[1]
     for a_,yy_ in enumerate(ys):
-        q_=tb[np.abs(tb[:,1]-max(yy_,hips-.5))<.14][:,[0,2]]-[0,Bz]; h_=ConvexHull(q_).equations
+        q_=tb[np.abs(tb[:,1]-(yy_ if FL<.2 else max(yy_,hips-.5)))<.14][:,[0,2]]-[0,Bz]; h_=ConvexHull(q_).equations
         for b_,t_ in enumerate(th): dn=h_[:,:2]@np.array([np.cos(t_),np.sin(t_)]); hull[a_,b_]=(-h_[:,2]/np.where(dn>1e-6,dn,np.nan))[dn>1e-6].min()
-    hull=np.maximum.accumulate(hull,0); hull=gaussian_filter(hull,(1,2),mode=('nearest','wrap')); dn=np.clip((ys[0]-ys)/(ys[0]-ys[-1]),0,1)[:,None]; fl=np.sin(th*11+.7*np.sin(th*3))*.6+.4*np.sin(th*17+1.3); rad=hull+.035+.05*np.clip(dn*8,0,1)+dn*.95*(.35+.65*dn)+fl[None,:]*.30*dn**1.3
+    if FL<.2: hull=gaussian_filter(hull,(1.5,0),mode='nearest') # a fitted one follows the legs down, spanning the gap between them
+    else: hull=np.maximum.accumulate(hull,0)
+    hull=gaussian_filter(hull,(1,2),mode=('nearest','wrap')); dn=np.clip((ys[0]-ys)/(ys[0]-ys[-1]),0,1)[:,None]; fl=np.sin(th*11+.7*np.sin(th*3))*.6+.4*np.sin(th*17+1.3); rad=hull+(.035 if FL>=.2 else .045+.055*np.clip(dn*6,0,1))+.05*np.clip(dn*8,0,1)*(.4 if FL<.2 else 1)+dn*FL*(.35+.65*dn)+fl[None,:]*FOLD*dn**1.3
+    if TIERS: # gathered tiers: each starts at the seam of the one above, a little fuller, its gathers dying away as it falls
+        tt=dn[:,0]*TIERS; ti=np.minimum(tt.astype(int),TIERS-1); fr=(tt-ti)[:,None]; g_=(np.sin(th*41+1.7*np.sin(th*6))*.6+.4*np.sin(th*67+2))[None,:]; on_=(ti>0)[:,None]; rad=rad+on_*(.10*np.exp(-((fr-.07)/.09)**2)+g_*.045*np.exp(-fr*2.2))+g_*.03*np.exp(-dn*9)
     kX=np.stack([rad*np.cos(th),np.repeat(ys[:,None],C_,1)+.05*np.sin(th*5)*dn,Bz+rad*np.sin(th)],2).reshape(-1,3); kQ=np.array([[i*C_+j,i*C_+(j+1)%C_,(i+1)*C_+(j+1)%C_,(i+1)*C_+j] for i in range(R_-1) for j in range(C_)]); kQ=kQ if (normals(kX,kQ)*(kX-[0,0,Bz]))[:,[0,2]].sum()>0 else kQ[:,::-1]
-    kw=np.zeros((len(kX),len(BONES))); kd=np.repeat(dn[:,0],C_); lf=1/(1+np.exp(-kX[:,0]*3)); leg=.45*np.clip(kd*1.6-.2,0,1); sp=np.clip(1-kd*8,0,1)*.5; kw[:,0]=1-leg-sp; kw[:,1]=sp; kw[:,anchor['upperleg01.L']]=leg*lf; kw[:,anchor['upperleg01.R']]=leg*(1-lf); kX2,kQ,m=hem(kX,kQ,.018); kX=kX2; kw=kw[m]; kd=kd[m]; kc=np.tile([.075,.105,.135],(len(kX),1))*(1+.05*noise(kX,6,21))[:,None]
-    tc=np.tile([.075,.105,.135],(len(tX),1))*(1+.05*noise(tX,6,21))[:,None]
-tX,tQ,m=hem(tX,tQ,.022); tc=tc[m]; tw=tw[m]; ta=ta[m]; jX,jQ,m=hem(jX,jQ,.03); jc=jc[m]; jw=jw[m]
+    kw=np.zeros((len(kX),len(BONES))); kd=np.repeat(dn[:,0],C_); lf=1/(1+np.exp(-kX[:,0]*3)); leg=(.45 if FL>=.2 else .92)*np.clip(kd*1.6-.2,0,1); sp=np.clip(1-kd*8,0,1)*.5; kw[:,0]=1-leg-sp; kw[:,1]=sp; kw[:,anchor['upperleg01.L']]=leg*lf; kw[:,anchor['upperleg01.R']]=leg*(1-lf); kr=torim(kX,kQ); kX2,kQ,m=hem(kX,kQ,.018); kX=kX2; kr=kr[m]; kw=kw[m]; kd=kd[m]; kc=np.tile(CFG['sc'],(len(kX),1))*(1+.03*noise(kX,6,21))[:,None]
+tr_,jr_=torim(tX,tQ),torim(jX,jQ); tX,tQ,m=hem(tX,tQ,.022); tr_=tr_[m]; tc=tc[m]; tw=tw[m]; ta=ta[m]; jX,jQ,m=hem(jX,jQ,.03); jr_=jr_[m]; jc=jc[m]; jw=jw[m]
 # ---- skin: the library's own, a little deeper, scalp darkened under the hair later
 col=cornercolour(paint('skins/young_caucasian_female/textures/young_lightskinned_female_diffuse2.png' if F_ else 'skins/young_caucasian_male/textures/young_lightskinned_male_diffuse2.png'),uvq,UV,Q,len(P)); col*=np.array([.62,.60,.60]) if F_ else np.array([.56,.54,.54]); col*=(1+.03*noise(P,9,11)+.03*noise(P,28,12))[:,None]
 isface=(A['head']>.9); Lp=(np.clip(A['lips']*1.25-.15,0,1)*isface)[:,None]*(.45 if F_ else 0); col=col*(1-Lp)+np.array([.30,.09,.085])*Lp
@@ -174,7 +275,7 @@ ec=[S[np.unique([v for f,g in zip(F,G) if g==h for v in f])] for h in('helper-l-
 if not F_: # a day's stubble
     r=A['rest']; mouthy=r[A['lips']>.6].mean(0); print('mouth',mouthy); b=np.clip((mouthy[1]+.16-r[:,1])/.12,0,1)*np.clip((r[:,1]-(mouthy[1]-.95))/.25,0,1)*np.clip((r[:,2]-.25)/.35,0,1)*isface*(1-np.clip(A['lips']*2,0,1)); b=np.maximum(b,np.clip((r[:,2]-.1)/.2,0,1)*np.clip((.62-r[:,2])/.2,0,1)*(np.abs(r[:,0])>.55)*(r[:,1]<mouthy[1]+.35)*(r[:,1]>mouthy[1]-.55)*isface); A['beard']=b; col*=1-.30*b[:,None]*np.array([1,.9,.8])
 if DRESS: # plain dark shorts under it
-    r=A['rest'][:,1]; hp=joint(S0,'upperleg01.L____head')[1]; k=np.clip((r-(hp-1.5))/.05,0,1)*(r<WAIST+.3)*(A['arm']<.3); col=col*(1-k[:,None])+np.array([.02,.022,.026])*k[:,None]
+    r=A['rest'][:,1]; hp=joint(S0,'upperleg01.L____head')[1]; k=np.clip((r-(hp-1.5))/.05,0,1)*(r<WAIST-.2)*(A['arm']<.3); col=col*(1-k[:,None])+np.array([.02,.022,.026])*k[:,None]
 eyes=[]
 def eyeball(X,sx):
     hi=X.max(0); lo=X.min(0); r=(hi[0]-lo[0])/2; c=np.array([(hi[0]+lo[0])/2,(hi[1]+lo[1])/2,hi[2]-r]); eyes.append((c,r)); a=np.concatenate([np.linspace(0,.55,34),np.linspace(.6,np.pi,20)]); b=np.linspace(0,2*np.pi,49)[:-1]; g=np.array([.05*sx,-.01,1]);g/=np.linalg.norm(g); Xa=np.cross([0,1,0],g);Xa/=np.linalg.norm(Xa);Y=np.cross(g,Xa); Dv=np.cos(a)[:,None,None]*g+np.sin(a)[:,None,None]*(np.cos(b)[None,:,None]*Xa+np.sin(b)[None,:,None]*Y); bulge=1+.03*np.exp(-(a/.33)**4); p=c+Dv*r*.985*bulge[:,None,None]
@@ -187,8 +288,8 @@ balls=[eyeball(X,s) for X,s in zip(ec,(1,-1))]
 for c,r in eyes:
     m=(np.linalg.norm(P-c,axis=1)<r*1.8)&(np.linalg.norm(A['m0'],axis=1)>1e-4); X=P[m]+A['m0'][m]; d=X-c; l=np.linalg.norm(d,axis=1); need=np.maximum(r*1.035-l,0)*(d[:,2]>0)*np.clip(np.linalg.norm(A['m0'][m],axis=1)/.02,0,1); A['m0'][m]+=d/l[:,None]*need[:,None]; print('lid lifted',need.max().round(4),(need>0).sum())
 parts=[]
-def part(name,mat,P,Q,c,N=None,morph=None,blinkn=None,w=None,cloth=None):
-    u=np.unique(Q); r=-np.ones(len(P),int); r[u]=np.arange(len(u)); N=normals(P,Q) if N is None else N; w=np.zeros((len(P),len(BONES))) if w is None else w; parts.append(dict(w=w[u],cloth=None if cloth is None else {k:v[u] for k,v in cloth.items()},name=name,mat=mat,P=P[u]*.1,N=N[u],c=(c[u] if c.ndim>1 else np.tile(c,(len(u),1))),I=tris(r[Q]),morph=None if morph is None else [m[u]*.1 for m in morph],turns=None if blinkn is None else [b[u] for b in blinkn]))
+def part(name,mat,P,Q,c,N=None,morph=None,blinkn=None,w=None,cloth=None,rim=None):
+    u=np.unique(Q); r=-np.ones(len(P),int); r[u]=np.arange(len(u)); N=normals(P,Q) if N is None else N; w=np.zeros((len(P),len(BONES))) if w is None else w; parts.append(dict(rim=None if rim is None else rim[u],w=w[u],cloth=None if cloth is None else {k:v[u] for k,v in cloth.items()},name=name,mat=mat,P=P[u]*.1,N=N[u],c=(c[u] if c.ndim>1 else np.tile(c,(len(u),1))),I=tris(r[Q]),morph=None if morph is None else [m[u]*.1 for m in morph],turns=None if blinkn is None else [b[u] for b in blinkn]))
 mv=[A[f'm{i}'] for i in range(len(MOVES))]; moves=sum(np.linalg.norm(m,axis=1) for m in mv)>2e-4; fm=moves[skinQ].any(1); Nb=[normals(P+m,Q)-N for m in mv]
 on=lambda b,k:np.eye(len(BONES))[np.full(k,anchor[b])]
 sw=on('foot.L',len(shX)); sw[shX[:,0]<0]=on('foot.R',1)[0]; HD='head'
@@ -197,10 +298,15 @@ def slack(X,w,far,sleeve,kind): # decimetres a point may leave the body by: none
     for b in 'LR': p0=PIV[anchor['upperarm01.'+b]]; p1=PIV[anchor['lowerarm01.'+b]]; d_=p1-p0; m=(X[:,0]>0)==(b=='L'); t_=np.where(m,np.clip(((X-p0)@d_)/(d_@d_),0,1),t_)
     _,k=cKDTree(P).query(X); gap=np.clip(((X-P[k])*N[k]).sum(1),.02,2); return dict(far=.03+(far*h**1.25)*(1-np.clip(a*2,0,1))+sleeve*np.clip((t_-.15)/.6,0,1)*np.clip(a*2,0,1),gap=np.maximum(gap-.03-.13*np.clip((WAIST+.7-X[:,1])/.3,0,1),.004),legs=np.zeros(len(X)))
 def shins(X,w,far): d_=np.clip((PIV[anchor['lowerleg01.L']][1]+.4-X[:,1])/3.2,0,1); B_=np.where(A['arm']<.5)[0]; k=B_[cKDTree(P[B_]).query(X)[1]]; return dict(far=.03+far*d_,gap=np.clip(((X-P[k])*N[k]).sum(1)-.03,.01,2),legs=np.zeros(len(X)))
-part('face','person.skin',P,skinQ[fm],col,N,mv,Nb,A['w']); part('skin','person.skin',P,skinQ[~fm],col,N,w=A['w']); part('top','person.cloth',tX,tQ,tc,w=tw,cloth=slack(tX,tw,*((.10,0,0) if F_ else (.75,.35,0) if FIT=='tee' else (.55,.20,0))))
-if DRESS: part('skirt','person.cloth',kX,kQ,kc,w=kw,cloth=dict(far=.02+3.6*kd**1.15,gap=np.where(kd<.5,np.maximum(.8*cKDTree(P[A['arm']<.2]).query(kX)[0]-.06,.004),9.),legs=np.ones(len(kX))))
-else: part('jeans','person.cloth',jX,jQ,jc,w=jw,cloth=shins(jX,jw,.05 if F_ else .28))
+def thighs(X,w,far): low=X[:,1].min(); d_=np.clip((PIV[anchor['upperleg01.L']][1]-X[:,1])/(PIV[anchor['upperleg01.L']][1]-low),0,1)**1.2; B_=np.where(A['arm']<.5)[0]; k=B_[cKDTree(P[B_]).query(X)[1]]; return dict(far=.03+far*d_,gap=np.clip(((X-P[k])*N[k]).sum(1)-.03,.01,2),legs=np.zeros(len(X)))
+part('face','person.skin',P,skinQ[fm],col,N,mv,Nb,A['w']); part('skin','person.skin',P,skinQ[~fm],col,N,w=A['w']); part('top',f"person.cloth:{CFG['tw']}:{SEX}",tX,tQ,tc,w=tw,rim=tr_,cloth=slack(tX,tw,*({'tank':(.10,0,0),'bra':(.02,0,0),'vneck':(.04,0,0),'racer':(.12,0,0),'high':(.04,0,0),'cami':(.14,0,0),'crop':(.30,.18,0),'tee':(.75+LOOSE,.35+LOOSE,0),'singlet':(.70,0,0),'sleeves':(.80,.40,0)}.get(CUT,(.55,.20,0)))))
+if DRESS: part('skirt',f"person.cloth:{CFG['sw']}:{SEX}",kX,kQ,kc,w=kw,rim=kr,cloth=dict(far=.02+(.35 if FL<.2 else 3.6)*kd**1.15,gap=np.where(kd<.5,np.maximum(.8*cKDTree(P[A['arm']<.2]).query(kX)[0]-.06,.004),9.),legs=np.ones(len(kX))))
+else: part('jeans',f"person.cloth:{CFG['lw']}:{SEX}",jX,jQ,jc,w=jw,rim=jr_,cloth=shins(jX,jw,.05+STRAIGHT*.6 if F_ else .28) if not LEG and FIT!='shorts' else thighs(jX,jw,.02+FLARE*1.3))
 part('shoes','person.leather',shX,shQ,shoe,w=sw)
+if len(kQ_): kw_=on('foot.L',len(kX_)); kw_[kX_[:,0]<0]=on('foot.R',1)[0]; part('socks','person.cloth',kX_,kQ_,np.array([.60,.59,.57]),w=kw_)
+part('feet','person.skin',P,feetQ,col,N,w=A['w'])
+def gather(l): o=0; X=[];q=[];c=[]; [(X.append(a),q.append(b+sum(len(x) for x in X[:-1])),c.append(k if np.ndim(k)==2 else np.tile(k,(len(a),1)))) for a,b,k in l]; return np.concatenate(X),np.concatenate(q),np.concatenate(c)
+for nm,l in(('thongs',thongs),('clogs',clogs),('sandals',sandals)): a_,b_,c_=gather(l); w_=on('foot.L',len(a_)); w_[a_[:,0]<0]=on('foot.R',1)[0]; part(nm,'person.rubber',a_,b_,c_,w=w_)
 for (p,q_,nn,k),(c,r) in zip(balls,eyes): part('eye','person.eye',p,q_,k,nn,[p-c],[nn*0],on(HD,len(p)))
 def proxy(kind,name):
     j=json.load(open(LIB+f'proxies/{kind}/{name}/{name}.json')); r=np.array(j['ref_vIdxs']); w=np.array(j['weights'])[...,None]; f=np.array(j['faces']).reshape(-1,10); return dict(P=(S[r]*w).sum(1)+np.array(j['offsets']),M=[(m[r]*w).sum(1) for m in M],Q=f[:,1:5],U=np.array(j['uvs'][0]).reshape(-1,2)[f[:,6:10]],uq=f[:,6:10],uv=np.array(j['uvs'][0]).reshape(-1,2))

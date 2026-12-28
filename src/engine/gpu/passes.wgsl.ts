@@ -6,7 +6,7 @@ import { DIM, PROBE_RAYS as RAYS } from "../lighting/probes.js";
 import { RAYS_WGSL, SKY_VIEW_WGSL, SKY_WGSL, SURFACE_WGSL } from "./light.wgsl.js";
 
 const PIXEL = /* wgsl */ `
-struct Pixel { P: vec3f, N: vec3f, O: vec3f, view: vec3f, coat: Coat, u: vec2f, sky: bool, skin: bool };
+struct Pixel { P: vec3f, N: vec3f, O: vec3f, view: vec3f, coat: Coat, u: vec2f, sky: bool, skin: bool, worn: bool };
 // Skin's roughness is a number nothing else in the town has: that is how a pass knows it.
 const SKIN = 0.531;
 // Sun through what is thin (an ear, the edge of a nose): how thick it is along the way to the light is a ray's answer too.
@@ -21,7 +21,7 @@ fn pixelAt(at: vec2i) -> Pixel {
   p.coat = decodeSurface(textureLoad(gColour, at, 0).a);
   // Skin is drawn and traced as one shape, so a ray may start close to it: a nose shades a cheek.
   p.skin = abs(p.coat.rough - SKIN) < 0.003; // Cloth on somebody has moved away from the stiff copy the rays know: start well clear of it.
-  let worn = abs(p.coat.rough - 0.98) < 0.003; p.O = p.P + p.N * (select(select(0.02, 0.045, worn), 0.003, p.skin) + dist * 0.0011) - view * (select(0.004, 0.001, p.skin) + dist * 0.0006);
+  let worn = abs(p.coat.rough - 0.98) < 0.003; p.worn = worn; p.O = p.P + p.N * (select(select(0.02, 0.045, worn), 0.003, p.skin) + dist * 0.0011) - view * (select(0.004, 0.001, p.skin) + dist * 0.0006);
   p.u = vec2f(spread(c, F.eye.w), spread(c.yx + 31.7, F.eye.w + 17.0)); return p;
 }
 fn lightHit(P: vec3f, n: vec3f) -> vec3f {
@@ -31,7 +31,7 @@ fn lightHit(P: vec3f, n: vec3f) -> vec3f {
   let a = rnd(); let b = rnd(); return near + lampLight(P, n, vec3f(a, b, rnd())) * 2.0;
 }
 fn turned(u: vec2f, i: i32) -> vec2f { return fract(u + vec2f(f32(i) / F.topOffset.w, f32(i) * 0.61803399)); }
-fn direct(p: Pixel, i: i32) -> vec3f { let v = turned(p.u, i); let k = keyLight(p.O, p.N, v, 3000.0); let l = lampLight(p.O, p.N, vec3f(rnd(), fract(v + 0.37))); return k + l + through(p); }
+fn direct(p: Pixel, i: i32) -> vec3f { let v = turned(p.u, i); let k = keyLight(p.O + F.keyDir.xyz * select(0.0, 0.06, p.worn), p.N, v, 3000.0); /* Past the stiff copy of what it hangs from. */ let l = lampLight(p.O, p.N, vec3f(rnd(), fract(v + 0.37))); return k + l + through(p); }
 fn bounced(p: Pixel, i: i32) -> vec4f {
   let v = turned(p.u, i); let reach = F.topScale.w; let d = cosineDir(p.N, fract(v.yx + vec2f(0.61, 0.17))); let h = trace(p.O, d, reach); var B: vec3f;
   if (h.found) { B = min(h.albedo * lightHit(p.O + d * h.t + h.normal * 0.02, h.normal) + emissionOf(h), vec3f(6.0)); }
