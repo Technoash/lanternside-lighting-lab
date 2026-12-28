@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { detailLayers } from "../../town/details.js";
 import { surfaceOf } from "../render/surface.js";
 import { Binds, type Gpu } from "./device.js";
+import { LEAFY, SHELLS } from "./surfaces.wgsl.js";
 import { GLASS, MATERIAL_FLOATS, worldWgsl } from "./world.wgsl.js";
 /** Matrices rewritten every frame, for whatever is not instanced; the instanced sets follow and stay. */
 const LOOSE = 8192, MATERIALS = 1024;
@@ -17,24 +18,25 @@ export class WorldPass {
   private readonly device: GPUDevice; private readonly world: Binds; private readonly glassBinds: Binds; private readonly pipelines = new Map<string, GPURenderPipeline>(); private readonly order = new Map<GPURenderPipeline, number>(); private readonly shapes = new WeakMap<THREE.BufferGeometry, Shape>();
   private matrices: GPUBuffer; private capacity = 65536; private next = LOOSE; private readonly loose = new Float32Array(LOOSE * 16); private used = 0; private readonly sets = new Map<THREE.InstancedMesh, { first: number; version: number }>();
   private readonly materials: GPUBuffer; private readonly table = new Float32Array(MATERIALS * MATERIAL_FLOATS); private readonly slots = new Map<THREE.Material, number>();
-  private readonly details: GPUTextureView; private readonly leaf: GPUTextureView; private readonly rich: GPUSampler; private readonly repeated: GPUSampler; private readonly layerOf: Map<THREE.Texture, number>;
+  private readonly details: GPUTextureView; private readonly leaf: GPUTextureView; /** What is written on the signs (town/signs.ts). */ private lettersView: GPUTextureView; private readonly rich: GPUSampler; private readonly repeated: GPUSampler; private readonly layerOf: Map<THREE.Texture, number>;
   private readonly frustum = new THREE.Frustum(); private readonly vp = new THREE.Matrix4(); private readonly schedule: GPUTexture; private readonly scheduleView: GPUTextureView; private scheduleVersion = -1;
   constructor(gpu: Gpu, private readonly frame: GPUBuffer, private readonly scheduleTexture: THREE.DataTexture, leafMap: THREE.Texture) {
     const d = (this.device = gpu.device), both = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
-    this.world = new Binds(d, ["F", "matrices<array<mat4x4f>", "materials<array<Material>", "tex:schedule", "array:details", "samp:rich", "tex:leafMap", "samp:repeated"], both); this.glassBinds = new Binds(d, ["F", "matrices<array<mat4x4f>", "depth:gDepth"], both);
+    this.world = new Binds(d, ["F", "matrices<array<mat4x4f>", "materials<array<Material>", "tex:schedule", "array:details", "samp:rich", "tex:leafMap", "samp:repeated", "tex:letters"], both); this.glassBinds = new Binds(d, ["F", "matrices<array<mat4x4f>", "depth:gDepth", "tex:skyMap", "samp:skySamp"], both);
     this.matrices = this.table_(this.capacity * 64); this.materials = this.table_(this.table.byteLength);
     const s = scheduleTexture.image; this.schedule = d.createTexture({ size: [s.width, s.height], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }); this.scheduleView = this.schedule.createView();
-    const list = detailLayers(); this.layerOf = new Map(list.map((t, i) => [t, i])); this.details = this.upload(list.map((t) => t.image as HTMLCanvasElement), "rgba8unorm-srgb").createView({ dimension: "2d-array" }); this.leaf = this.upload([leafMap.image as HTMLCanvasElement], "rgba8unorm").createView();
+    const list = detailLayers(); this.layerOf = new Map(list.map((t, i) => [t, i])); this.details = this.upload(list.map((t) => t.image as HTMLCanvasElement), "rgba8unorm-srgb", list.map((t) => t.userData.bytes as Uint8ClampedArray)).createView({ dimension: "2d-array" }); this.leaf = this.upload([leafMap.image as HTMLCanvasElement], "rgba8unorm").createView(); this.lettersView = this.leaf;
     const linear = { magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", addressModeU: "repeat", addressModeV: "repeat" } as const; this.rich = d.createSampler({ ...linear, maxAnisotropy: 16 }); this.repeated = d.createSampler(linear);
   }
+  setLetters(c: HTMLCanvasElement): void { this.lettersView = this.upload([c], "rgba8unorm").createView(); }
   private table_(size: number): GPUBuffer { return this.device.createBuffer({ size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST }); }
   get scheduleTable(): GPUTextureView { return this.scheduleView; }
   /** Pictures as the layers of one texture, bottom row first as three uploads them, each with its smaller copies averaged as light. */
-  private upload(list: HTMLCanvasElement[], format: "rgba8unorm" | "rgba8unorm-srgb"): GPUTexture {
+  private upload(list: HTMLCanvasElement[], format: "rgba8unorm" | "rgba8unorm-srgb", exact?: Uint8ClampedArray[]): GPUTexture {
     const size = list[0]!.width, levels = Math.log2(size) + 1, t = this.device.createTexture({ size: [size, size, list.length], format, mipLevelCount: levels, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }), srgb = format.endsWith("srgb");
     const to = Float32Array.from({ length: 256 }, (_, i) => (srgb ? (i / 255 <= 0.04045 ? i / 255 / 12.92 : ((i / 255 + 0.055) / 1.055) ** 2.4) : i / 255)), from = (v: number): number => Math.round(255 * (srgb ? (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055) : v));
     list.forEach((c, layer) => {
-      const px = c.getContext("2d")!.getImageData(0, 0, size, size).data; let w = size, now = new Float32Array(size * size * 4);
+      const px = exact?.[layer] ?? c.getContext("2d")!.getImageData(0, 0, size, size).data; let w = size, now = new Float32Array(size * size * 4);
       for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) for (let k = 0; k < 4; k++) { const v = px[((size - 1 - y) * size + x) * 4 + k]!; now[(y * size + x) * 4 + k] = k < 3 ? to[v]! : v / 255; }
       for (let level = 0; level < levels; level++) {
         const out = new Uint8Array(w * w * 4); for (let i = 0; i < out.length; i++) out[i] = i % 4 < 3 ? from(now[i]!) : Math.round(now[i]! * 255); this.device.queue.writeTexture({ texture: t, mipLevel: level, origin: [0, 0, layer] }, out, { bytesPerRow: w * 4 }, [w, w]);
@@ -63,8 +65,8 @@ export class WorldPass {
       const kept = s; g.addEventListener("dispose", () => { kept.buffers[1]!.buffer.destroy(); kept.index?.destroy(); this.shapes.delete(g); }); this.shapes.set(g, s); }
     s.buffers[0] = { buffer: p.now, offset: at }; s.buffers[2] = { buffer: p.before, offset: at }; s.buffers[3] = { buffer: p.rest, offset: at }; return s;
   }
-  private pipeline(shape: Shape, m: THREE.MeshStandardMaterial, moves: boolean): GPURenderPipeline {
-    const f = surfaceOf(m), o = { leaf: f.leaf, detail: f.detail !== null, moves, posed: shape.key === "posed", both: m.side === THREE.DoubleSide }, key = `${shape.key}|${o.leaf}${o.detail}${moves}${m.side}${m.polygonOffset}`; let p = this.pipelines.get(key); if (p) return p;
+  private pipeline(shape: Shape, m: THREE.MeshStandardMaterial, moves: boolean, shell = 0): GPURenderPipeline {
+    const f = surfaceOf(m), o = { leaf: f.leaf, detail: f.detail !== null, moves, posed: shape.key === "posed", both: m.side === THREE.DoubleSide, shell }, key = `${shape.key}|${shell}|${o.leaf}${o.detail}${moves}${m.side}${m.polygonOffset}`; let p = this.pipelines.get(key); if (p) return p;
     const module = this.device.createShaderModule({ label: "world", code: `${this.world.wgsl}${worldWgsl(o)}` });
     p = this.device.createRenderPipeline({ label: "world", layout: this.world.layout, vertex: { module, buffers: o.leaf || o.posed ? shape.layouts : shape.layouts.slice(0, 3) }, fragment: { module, targets: [{ format: "rgba8unorm" }, { format: "rgba16float" }] },
       // The picture is drawn bottom row first, so what winds one way in the world winds the other way here.
@@ -92,11 +94,13 @@ export class WorldPass {
         if ((mesh as THREE.InstancedMesh).isInstancedMesh) first = this.instanced(mesh as THREE.InstancedMesh, i); else { first = this.put(mesh.matrixWorld, i); if (prev) this.put(prev.value, i); }
         const pipeline = this.pipeline(shape, m, prev !== null); this.centre.copy(mesh.geometry.boundingSphere?.center ?? this.centre.set(0, 0, 0)).applyMatrix4(mesh.matrixWorld);
         this.draws.push({ mesh, shape, pipeline, first, copies, late: mesh.renderOrder > 0, order: this.order.get(pipeline)! * 1e6 + Math.min(9e5, this.centre.distanceTo(camera.position)) });
+        // A hedge close by: its leaves stand out from its shape, layer on layer.
+        const f = surfaceOf(m); if (f.more === LEAFY && !f.leaf && (copies > 1 || (mesh as THREE.InstancedMesh).isInstancedMesh || this.centre.distanceTo(camera.position) - (mesh.geometry.boundingSphere?.radius ?? 0) * mesh.matrixWorld.getMaxScaleOnAxis() < 34)) for (let k = 1; k <= SHELLS; k++) { const p = this.pipeline(shape, m, false, k); this.draws.push({ mesh, shape, pipeline: p, first, copies, late: false, order: this.order.get(p)! * 1e6 }); }
       });
       if (capacity === this.capacity) break; this.draws.length = 0; this.used = 0;
     }
     this.draws.sort((a, b) => Number(a.late) - Number(b.late) || a.order - b.order);
-    for (const m of seen) { const i = this.slot(m) * MATERIAL_FLOATS, f = surfaceOf(m), e = m.emissive, k = m.emissiveIntensity; this.table.set([m.color.r, m.color.g, m.color.b, m.roughness, e.r * k, e.g * k, e.b * k, f.kind, f.detail ? this.layerOf.get(f.detail)! : 0, f.scale, f.more, this.grassy ? 1 : 0], i); }
+    for (const m of seen) { const i = this.slot(m) * MATERIAL_FLOATS, f = surfaceOf(m), e = m.emissive, k = m.emissiveIntensity; this.table.set([m.color.r, m.color.g, m.color.b, m.roughness, e.r * k, e.g * k, e.b * k, f.kind, f.detail ? this.layerOf.get(f.detail)! : 0, f.scale, f.more, this.grassy ? 1 : 0, ...(f.car ?? [0, 0, 0, 0])], i); }
     const q = this.device.queue; q.writeBuffer(this.materials, 0, this.table, 0, this.slots.size * MATERIAL_FLOATS);
     if (this.scheduleVersion !== this.scheduleTexture.version) { this.scheduleVersion = this.scheduleTexture.version; const s = this.scheduleTexture.image; q.writeTexture({ texture: this.schedule }, s.data as unknown as Uint8Array<ArrayBuffer>, { bytesPerRow: s.width * 4 }, [s.width, s.height]); }
   }
@@ -109,12 +113,12 @@ export class WorldPass {
     this.drawn.calls++; this.drawn.triangles += (s.count / 3) * copies;
   }
   render(pass: GPURenderPassEncoder): void {
-    this.drawn.calls = this.drawn.triangles = 0; pass.setBindGroup(0, this.world.with({ F: this.frame, matrices: this.matrices, materials: this.materials, schedule: this.scheduleView, details: this.details, rich: this.rich, leafMap: this.leaf, repeated: this.repeated })); let was: GPURenderPipeline | null = null;
+    this.drawn.calls = this.drawn.triangles = 0; pass.setBindGroup(0, this.world.with({ F: this.frame, matrices: this.matrices, materials: this.materials, schedule: this.scheduleView, details: this.details, rich: this.rich, leafMap: this.leaf, repeated: this.repeated, letters: this.lettersView })); let was: GPURenderPipeline | null = null;
     for (const d of this.draws) { if (d.pipeline !== was) pass.setPipeline((was = d.pipeline)); this.one(pass, d.shape, d.first, d.copies, d.shape.key === "posed" ? 4 : d.shape.buffers.length > 3 && surfaceOf(d.mesh.material as THREE.Material).leaf ? 4 : 3); }
   }
   private glassPipeline: GPURenderPipeline | null = null;
-  renderGlass(pass: GPURenderPassEncoder, depth: GPUTextureView): void {
+  renderGlass(pass: GPURenderPassEncoder, depth: GPUTextureView, sky: Record<string, GPUTextureView | GPUSampler>): void {
     if (!this.glassPipeline) { const module = this.device.createShaderModule({ label: "glass", code: this.glassBinds.wgsl + GLASS }), blend = { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" } as const; this.glassPipeline = this.device.createRenderPipeline({ label: "glass", layout: this.glassBinds.layout, vertex: { module, buffers: this.panes[0]!.shape.layouts.slice(0, 2) }, fragment: { module, targets: [{ format: "rgba16float", blend: { color: blend, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } } }] }, primitive: { topology: "triangle-list", cullMode: "none" } }); }
-    pass.setPipeline(this.glassPipeline); pass.setBindGroup(0, this.glassBinds.with({ F: this.frame, matrices: this.matrices, gDepth: depth })); for (const p of this.panes) this.one(pass, p.shape, p.first, 1, 2);
+    pass.setPipeline(this.glassPipeline); pass.setBindGroup(0, this.glassBinds.with({ F: this.frame, matrices: this.matrices, gDepth: depth, skyMap: sky.skyMap!, skySamp: sky.skySamp! })); for (const p of this.panes) this.one(pass, p.shape, p.first, 1, 2);
   }
 }

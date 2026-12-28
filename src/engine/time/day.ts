@@ -108,10 +108,10 @@ const SUN_INTENSITY: Knots = [
 const SUN_COLOUR: ColourKnots = [
   [-1, "#ff6a2e"],
   [2, "#ff9450"],
-  [6, "#ffb574"],
-  [12, "#ffcb94"],
-  [25, "#ffe0bd"],
-  [45, "#fff3e3"],
+  [6, "#ffbe86"],
+  [12, "#ffdab4"],
+  [25, "#ffeedb"],
+  [45, "#fff8f0"],
 ];
 /** The moon fades in only once the sun has gone, so the key light never jumps between them. */
 const MOON_BY_SUN: Knots = [

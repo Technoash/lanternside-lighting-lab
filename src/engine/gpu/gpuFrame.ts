@@ -13,19 +13,20 @@ import { checkTown } from "./check.js";
 import { Binds, Clock, Kernel, Sheet, type Gpu } from "./device.js";
 import * as FSR from "./fsr3.wgsl.js";
 import { People } from "./people.js";
+import { Sky } from "./sky.js";
 import { FRAME_FLOATS } from "./light.wgsl.js";
 import * as P from "./passes.wgsl.js";
 import { WorldPass } from "./worldPass.js";
 
 export interface GpuInput {
   scene: THREE.Scene; glass: THREE.Scene; camera: THREE.PerspectiveCamera; stillVP: THREE.Matrix4; prevVP: THREE.Matrix4; invVP: THREE.Matrix4; prevDepthRow: THREE.Vector4; jitter: THREE.Vector2; frame: number;
-  sky: Record<string, THREE.IUniform>; sunRadius: number; exposure: number; sharpen: number; view: number; mirrors: boolean; bounce: number; samples: number; tight: boolean; steps: number; mipBias: number; split: boolean; bounceRate: 1 | 2 | 4; /** Rays only where the light is not yet settled. */ smart: boolean; /** Neighbours read once a group instead of once a pixel. */ shared: boolean;
+  sky: Record<string, THREE.IUniform>; /** Where the sun is, up or not. */ sun: THREE.Vector3; sunRadius: number; exposure: number; sharpen: number; view: number; mirrors: boolean; bounce: number; samples: number; tight: boolean; steps: number; mipBias: number; split: boolean; bounceRate: 1 | 2 | 4; /** Rays only where the light is not yet settled. */ smart: boolean; /** Neighbours read once a group instead of once a pixel. */ shared: boolean;
   /** Wet ground 0 to 1; haze a metre; glow 0 to 1; the wind; the person and her hair's colour. */
   /** The finish and the eye (Frame.camera, Frame.meter). */ camera_: number[]; meter: number[]; /** Frame.face, but for the hair's colour. */ faces: Float32Array; /** Seconds since the last frame, in steps the simulations can take. */ dt: number; jump: boolean; heads: Float32Array; bones: Float32Array;
   wet: number; haze: number; glow: number; /** Blades, and what treads on them: x, y, z and how wide, eight at most. */ grass: boolean; push: Float32Array; wind: THREE.Vector3; person: boolean; hairColour: [number, number, number]; time: number;
   width: number; height: number; shownWidth: number; shownHeight: number;
 }
-const RAY = ["F", "nodes<array<vec4u>", "tris<array<vec2u>", "instances<array<vec4f>", "lightTable<array<vec4f>", "lightGrid<array<vec2u>", "probes<array<vec2u>", "tex:schedule"], BUFFERS = ["tex:gColour", "tex:gMotion", "depth:gDepth"], LIGHT = ["tex:tDirect", "tex:tBounce", "tex:tMirror"], OUTS = ["out:oDirect", "out:oBounce", "out:oMirror"];
+const RAY = ["F", "nodes<array<vec4u>", "tris<array<vec2u>", "instances<array<vec4f>", "lightTable<array<vec4f>", "lightGrid<array<vec2u>", "probes<array<vec2u>", "tex:schedule", "tex:skyMap", "tex:cloudShade", "samp:skySamp"], BUFFERS = ["tex:gColour", "tex:gMotion", "depth:gDepth"], LIGHT = ["tex:tDirect", "tex:tBounce", "tex:tMirror"], OUTS = ["out:oDirect", "out:oBounce", "out:oMirror"];
 const LISTED = ["todo<array<u32, 12>", "list<array<u32>"];
 const TODO = "struct Todo { x: u32, y: u32, z: u32, count: atomic<u32> };", DONE = "struct Todo { x: u32, y: u32, z: u32, count: u32 };", ROW = "struct Row { at: vec4f, more: vec4f };";
 /** Which pixel of each 2x2 has the bounce ray, frame by frame: opposite corners in turn. */
@@ -37,12 +38,12 @@ export class GpuFrame {
   readonly world: WorldPass; readonly extras: Extras; private crop: [number, number, number, number] | null = null; private readonly linear: GPUSampler; private readonly eye: GPUBuffer; private readonly todo: GPUBuffer; private list!: GPUBuffer; private readonly probes: GPUBuffer; private readonly rows: GPUBuffer; private readonly rayLight: GPUBuffer; private readonly rowData = new Float32Array(2064 * 8);
   private readonly s: Record<"colour" | "motion" | "depth" | "lit" | "change" | "flick", Sheet>; private readonly rays: Sheet[]; private readonly low: Sheet; private past: Sheet[]; private now: Sheet[]; private work: Sheet[]; private spare: Sheet[];
   private surface: Sheet[]; private luma: Sheet[]; private masks: Sheet; private keep: Sheet[]; private flicker: Sheet[]; private picture: Sheet[]; private readonly wasJitter = new THREE.Vector2(); private last = -1; private snap = true;
-  readonly people: People; readonly grass: Grass;
+  readonly sky: Sky; readonly people: People; readonly grass: Grass;
   constructor(readonly gpu: Gpu, private readonly scene: RayScene, private readonly lights: LightField, private readonly cache: ProbeCache, leafMap: THREE.Texture) {
     const d = (this.device = gpu.device); this.context = this.canvas.getContext("webgpu")!; this.context.configure({ device: d, format: gpu.format, alphaMode: "opaque" }); this.canvas.style.pointerEvents = "none"; this.canvas.hidden = true; this.clock = new Clock(gpu); void d.lost.then((i) => { if (i.reason !== "destroyed") this.lost = i.message || "the graphics card dropped WebGPU"; });
     const store = (size: number, more = 0): GPUBuffer => d.createBuffer({ size, usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | more });
     this.frame = d.createBuffer({ size: FRAME_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }); this.eye = store(16); this.todo = store(48, GPUBufferUsage.INDIRECT); this.probes = store(ProbeCache.count * 40); this.rows = store(this.rowData.byteLength); this.rayLight = store(2064 * ProbeCache.rays * 16); this.linear = d.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear" });
-    this.extras = new Extras(gpu, this.frame); this.people = new People(gpu, this.frame); this.world = new WorldPass(gpu, this.frame, lights.uniforms.schedule!.value as THREE.DataTexture, leafMap); this.grass = new Grass(gpu, this.frame, this.world);
+    this.sky = new Sky(gpu, this.frame); this.extras = new Extras(gpu, this.frame); this.people = new People(gpu, this.frame); this.world = new WorldPass(gpu, this.frame, lights.uniforms.schedule!.value as THREE.DataTexture, leafMap); this.grass = new Grass(gpu, this.frame, this.world);
     const sheet = (): Sheet => new Sheet(d), three = (): Sheet[] => [sheet(), sheet(), sheet()], two = (): Sheet[] => [sheet(), sheet()], draw = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC;
     this.s = { colour: new Sheet(d, "rgba8unorm", draw), motion: new Sheet(d, "rgba16float", draw), depth: new Sheet(d, "depth32float", draw), lit: sheet(), change: new Sheet(d, "rgba16float", undefined, 3), flick: sheet() };
     this.rays = three(); this.low = sheet(); this.past = [...three(), sheet()]; this.now = [...three(), sheet()]; this.work = three(); this.spare = three(); this.surface = two(); this.luma = two(); this.masks = sheet(); this.keep = two(); this.flicker = two(); this.picture = two();
@@ -58,7 +59,7 @@ export class GpuFrame {
         [`react${s}`, make(`react${s}`, ["F", "tex:surface", "tex:surfaceWas", "tex:change", "tex:lumaNow", "tex:keepWas", "depth:gDepth", "samp:linear", "out:oMasks", "out:oKeep"], FSR.reactWgsl(on))],
         [`accumulate${s}`, make(`accumulate${s}`, ["F", "tex:lit", "tex:history", "tex:surface", "tex:masks", "tex:keep", "tex:flicker", "samp:linear", "out:oPicture"], FSR.accumulateWgsl(on))],
       ]; })) as Record<string, Kernel>,
-      compose: make("compose", ["F", ...BUFFERS, ...LIGHT, "out:oLit"], P.COMPOSE), exposure: make("exposure", ["F", "tex:picture", "samp:linear", "eye4=vec4f"], P.EXPOSURE),
+      compose: make("compose", ["F", ...BUFFERS, ...LIGHT, "tex:skyMap", "tex:airMap", "tex:cloudsA", "tex:cloudsB", "samp:skySamp", "out:oLit"], P.COMPOSE), exposure: make("exposure", ["F", "tex:picture", "samp:linear", "eye4=vec4f"], P.EXPOSURE),
       change: make("change", ["F", "tex:surface", "tex:lumaNow", "tex:lumaWas", "out:oChange"], FSR.CHANGE), halve: make("halve", ["tex:above", "samp:linear", "out:oHalf"], FSR.HALVE),
       flicker: make("flicker", ["F", "tex:surface", "tex:masks", "tex:lumaNow", "tex:flickerWas", "samp:linear", "out:oHistory", "out:oFlicker"], FSR.FLICKER),
     };
@@ -66,7 +67,7 @@ export class GpuFrame {
     const o = new Binds(d, ["F", "tex:picture", "eye4<vec4f", "tex:glow", "tex:wide", "tex:hair", "samp:linear"], GPUShaderStage.FRAGMENT), module = d.createShaderModule({ label: "output", code: o.wgsl + P.OUTPUT });
     this.outputKernel = { bind: o, ready: d.createRenderPipelineAsync({ label: "output", layout: o.layout, vertex: { module }, fragment: { module, targets: [{ format: gpu.format }] }, primitive: { topology: "triangle-list" } }).then((p) => { this.output = p; }) };
   }
-  async ready(): Promise<void> { const all = await Promise.allSettled([...Object.values(this.k).map((k) => k.ready), ...this.smooth.flat().map((k) => k.ready), this.outputKernel.ready, this.extras.ready, this.people.ready]), bad = all.find((r) => r.status === "rejected"); if (bad) throw (bad as PromiseRejectedResult).reason; }
+  async ready(): Promise<void> { const all = await Promise.allSettled([...Object.values(this.k).map((k) => k.ready), ...this.smooth.flat().map((k) => k.ready), this.outputKernel.ready, this.extras.ready, this.people.ready, this.sky.ready]), bad = all.find((r) => r.status === "rejected"); if (bad) throw (bad as PromiseRejectedResult).reason; }
   /** Rays at the town as it stands, on this card (gpu/check.ts). */
   checkTown(eye: THREE.Vector3, cast: (o: THREE.Vector3, d: THREE.Vector3, far: number) => number | null): ReturnType<typeof checkTown> { return checkTown(this.device, this.scene, eye, cast); }
   /** The town's light has to be gathered again: this copy of the probes has not been kept while the other frame ran. */
@@ -90,7 +91,7 @@ export class GpuFrame {
     const step = i.bounceRate === 2 ? [i.frame & 1, 0] : i.bounceRate === 4 ? STEPS4[i.frame & 3]! : [0, 0], l = this.lights.uniforms;
     put(...i.prevDepthRow.toArray()); put(...v3(c.position), i.frame % 4096); put(i.width, i.height, i.shownWidth, i.shownHeight); put(i.jitter.x, i.jitter.y, this.wasJitter.x, this.wasJitter.y); put(c.near, c.far, i.exposure, i.mipBias);
     put(...rgb("zenith"), u.starLight!.value as number); put(...rgb("horizon"), i.sunRadius); put(...rgb("ground"), i.exposure); put(...rgb("keyColour"), i.view ? 0 : i.sharpen); put(...v3(u.keyDir!.value as THREE.Vector3), this.snap ? 1 : 1 - Math.exp(-1.6 * dt)); put(...v3(s.topScale!.value as THREE.Vector3), i.bounce); put(...v3(s.topOffset!.value as THREE.Vector3), i.samples);
-    put(on(this.restart), on(this.restart), on(i.mirrors), i.view); put(Math.floor(8 * (i.shownWidth / i.width) ** 2), l.dynCount!.value as number, on(i.tight), this.cache.seed); put(i.smart ? 0 : step[0]!, i.smart ? 0 : step[1]!, i.smart ? 1 : i.bounceRate, on(i.smart)); put(i.wet, i.haze, i.view ? 0 : i.glow, i.time); put(i.wind.x, i.wind.y, i.wind.z, this.extras.share); put(...i.hairColour, this.extras.guides); put(...(this.crop ?? [0, 0, 0, 0])); this.cameraAt = o * 4; put(...(i.view ? [0, 1, 1, 0] : i.camera_)); put(...i.meter); f.set(i.faces, o); for (let p = 0; p < 2; p++) f.set(p ? this.extras.colour : i.hairColour, o + p * 24 + 20); o += 64; put(i.dt, this.lastDt, on(i.jump || this.people.isNew || this.extras.restyled), 0); this.lastDt = i.dt; f.set(i.heads, o); o += 32; for (const p of this.cache.origin) put(...v3(p), 0);
+    put(on(this.restart), on(this.restart), on(i.mirrors), i.view); put(Math.floor(8 * (i.shownWidth / i.width) ** 2), l.dynCount!.value as number, on(i.tight), this.cache.seed); put(i.smart ? 0 : step[0]!, i.smart ? 0 : step[1]!, i.smart ? 1 : i.bounceRate, on(i.smart)); put(i.wet, i.haze, i.view ? 0 : i.glow, i.time); put(i.wind.x, i.wind.y, i.wind.z, this.extras.share); put(...i.hairColour, this.extras.guides); put(...(this.crop ?? [0, 0, 0, 0])); this.cameraAt = o * 4; put(...(i.view ? [0, 1, 1, 0] : i.camera_)); put(...i.meter); f.set(i.faces, o); for (let p = 0; p < 2; p++) f.set(p ? this.extras.colour : i.hairColour, o + p * 24 + 20); o += 64; put(...this.sky.frame.slice(0, 4)); put(...this.sky.frame.slice(4)); put(i.dt, this.lastDt, on(i.jump || this.people.isNew || this.extras.restyled), 0); this.lastDt = i.dt; f.set(i.heads, o); o += 32; for (const p of this.cache.origin) put(...v3(p), 0);
     for (const k of ["dynPos", "dynDir", "dynColour"]) for (const v of l[k]!.value as THREE.Vector4[]) put(...v.toArray()); this.wasJitter.copy(i.jitter); this.snap = false; this.device.queue.writeBuffer(this.frame, 0, f);
   }
   private resize(i: GpuInput): void {
@@ -100,10 +101,10 @@ export class GpuFrame {
     for (const t of this.picture) changed = t.size(W, H) || changed; if (this.canvas.width !== W || this.canvas.height !== H) { this.canvas.width = W; this.canvas.height = H; } if (changed) this.restart = true;
   }
   render(i: GpuInput): void {
-    const d = this.device, q = d.queue, e = d.createCommandEncoder(), s = this.s, k = this.k, F = this.frame, raw = (t: RawTexture): GPUBuffer => t.buffer!; this.resize(i); const glows = (i.glow > 0 || i.camera_[0] > 0) && !i.view, x = this.extras; x.size(i.width, i.height, i.shownWidth, i.shownHeight, { haze: i.haze > 0, glow: glows }); this.crop = i.person && !i.view && x.hasHair ? x.crop(i.stillVP, i.shownWidth, i.shownHeight) : null; const traced = this.cache.schedule(i.camera.position, i.frame); this.fill(i); this.clock.start();
+    const d = this.device, q = d.queue, e = d.createCommandEncoder(), s = this.s, k = this.k, F = this.frame, raw = (t: RawTexture): GPUBuffer => t.buffer!; this.resize(i); const glows = (i.glow > 0 || i.camera_[0] > 0) && !i.view, x = this.extras; x.size(i.width, i.height, i.shownWidth, i.shownHeight, { haze: i.haze > 0, glow: glows }); this.crop = i.person && !i.view && x.hasHair ? x.crop(i.stillVP, i.shownWidth, i.shownHeight) : null; const traced = this.cache.schedule(i.camera.position, i.frame); this.sky.step(i.dt, i.sun); this.fill(i); this.clock.start();
     const X = Math.ceil(i.width / 8), Y = Math.ceil(i.height / 8), v = (t: Sheet): GPUTextureView => t.view, light = (t: Sheet[]): Record<string, GPUTextureView> => ({ tDirect: v(t[0]!), tBounce: v(t[1]!), tMirror: v(t[2]!) }), outs = (t: Sheet[]): Record<string, GPUTextureView> => ({ oDirect: v(t[0]!), oBounce: v(t[1]!), oMirror: v(t[2]!) }), buffers = { gColour: v(s.colour), gMotion: v(s.motion), gDepth: v(s.depth) };
-    const ray = { F, nodes: raw(this.scene.nodes), tris: raw(this.scene.tris), instances: raw(this.scene.instances), lightTable: raw(this.lights.table), lightGrid: raw(this.lights.grid), probes: this.probes, schedule: this.world.scheduleTable };
-    const part = (name: string, f: (p: GPUComputePassEncoder) => void): void => { const p = e.beginComputePass({ label: name, ...this.clock.part(name) }); f(p); p.end(); };
+    const ray = { F, nodes: raw(this.scene.nodes), tris: raw(this.scene.tris), instances: raw(this.scene.instances), lightTable: raw(this.lights.table), lightGrid: raw(this.lights.grid), probes: this.probes, schedule: this.world.scheduleTable, ...this.sky.forRays };
+    const part = (name: string, f: (p: GPUComputePassEncoder) => void): void => { const p = e.beginComputePass({ label: name, ...this.clock.part(name) }); f(p); p.end(); }; this.sky.render(part, i.sun);
 
     if (i.person) { this.people.step(part, e, i.bones, i.jump); this.world.people = this.people.buffers; const b = this.people.buffers; x.body = b && { now: b.now, index: b.index, count: this.people.indices }; }
     this.world.grassy = i.grass; if (i.grass) this.grass.gather(e, i.scene, i.camera, this.scene.revision, i.push); this.world.gather(i.scene, i.camera); this.world.gatherGlass(i.glass);
@@ -131,8 +132,8 @@ export class GpuFrame {
       for (let j = 0; j < i.steps; j++) { const to = j % 2 ? this.spare : this.work; this.smooth[i.shared ? 1 : 0]![j]!.run(p, { F, ...light(lit), gMotion: v(s.motion), gColour: v(s.colour), ...outs(to) }, X, Y); lit = to; }
     });
     // Her skin, then colour; then glass; then the air in front of it all.
-    const l3 = light(lit), airy = (i.haze > 0 || i.person) && !i.view; part("compose", (p) => { if (i.person) { x.spread(p, X, Y, { gColour: v(s.colour), tDirect: v(lit[0]!), tBounce: v(lit[1]!) }); l3.tDirect = v(x.skin); } k.compose!.run(p, { F, ...buffers, ...l3, oLit: v(s.lit) }, X, Y); });
-    if (this.world.hasGlass && !i.view) { const p = e.beginRenderPass({ label: "glass", colorAttachments: [{ view: v(s.lit), loadOp: "load", storeOp: "store" }], ...this.clock.part("compose") }); this.world.renderGlass(p, v(s.depth)); p.end(); }
+    const l3 = light(lit), airy = (i.haze > 0 || i.person) && !i.view; part("compose", (p) => { if (i.person) { x.spread(p, X, Y, { gColour: v(s.colour), tDirect: v(lit[0]!), tBounce: v(lit[1]!) }); l3.tDirect = v(x.skin); } k.compose!.run(p, { F, ...buffers, ...l3, ...this.sky.forView, oLit: v(s.lit) }, X, Y); });
+    if (this.world.hasGlass && !i.view) { const p = e.beginRenderPass({ label: "glass", colorAttachments: [{ view: v(s.lit), loadOp: "load", storeOp: "store" }], ...this.clock.part("compose") }); this.world.renderGlass(p, v(s.depth), this.sky.forRays); p.end(); }
     if (airy) part("compose", (p) => x.air(p, X, Y, i.haze > 0, { ...buffers, lit: v(s.lit), tDirect: v(lit[0]!), tBounce: v(lit[1]!) })); const L = airy ? x.lit : s.lit;
     if (this.crop) x.hairDraw(e, this.clock.part("hair"), v(s.depth));
     part("upscale", (p) => {

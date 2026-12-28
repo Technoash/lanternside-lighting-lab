@@ -5,6 +5,7 @@ import { MeshBVH } from "three-mesh-bvh";
 import type { Placed, RayScene } from "../engine/rays/rayScene.js";
 import { patchGbuffer, patchSurface, type SurfaceUniforms } from "../engine/render/surface.js";
 import { detailTexture } from "./details.js";
+import { boardsIn, Signs } from "./signs.js";
 import { isClearGlass, isDecal, specOf } from "./materials.js";
 import type { Built, ExtraBox, Manifest, Part, Request, TileSpec } from "./types.js";
 
@@ -18,6 +19,7 @@ export class Town {
   private readonly grid: typeof GRID;
   /** The tile a place is in. */
   nameAt(x: number, z: number): string { const g = this.grid, i = Math.min(g.nx - 1, Math.max(0, Math.floor((x - g.x0) / g.size))), j = Math.min(g.nz - 1, Math.max(0, Math.floor((z - g.z0) / g.size))); return this.manifest.grid ? `${i}_${j}` : `${String.fromCharCode(65 + i)}${j + 1}`; }
+  /** What is written on the signs. Only WebGPU can set it. */ readonly signs = new Signs(); readonly lettering = new THREE.Group();
   readonly root = new THREE.Group(); readonly glass = new THREE.Group();
   readonly tiles = new Map<string, Loaded>();
   private readonly pending = new Set<string>(); private readonly workers: Worker[]; private next = 0; private readonly waiting = new Map<number, { done: (b: Built[]) => void; fail: (e: Error) => void }>(); private busy = 0;
@@ -29,7 +31,13 @@ export class Town {
   constructor(readonly manifest: Manifest, private readonly rays: RayScene, private readonly u: SurfaceUniforms, private readonly glassMaterial: THREE.Material, private readonly anisotropy: number, makeWorker: () => Worker, private readonly folder = "town") {
     this.grid = manifest.grid ?? GRID;
     this.workers = Array.from({ length: Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 2)) }, () => { const w = makeWorker(); w.onmessage = (e) => { const j = this.waiting.get(e.data.id)!; this.waiting.delete(e.data.id); this.busy--; if (e.data.error) j.fail(new Error(e.data.error)); else j.done(e.data.built); }; w.onerror = (e) => { for (const j of this.waiting.values()) j.fail(new Error(e.message || "a loader script could not start")); this.waiting.clear(); }; return w; });
-    this.root.matrixAutoUpdate = false;
+    this.root.matrixAutoUpdate = false; this.root.add(this.lettering);
+  }
+  private words(g: THREE.BufferGeometry, name: string): void { const pair = this.material("letters"), m = new THREE.Mesh(g, pair[this.mode]); m.userData.pair = pair; m.userData.tile = name; m.matrixAutoUpdate = false; this.drawn.add(m); this.lettering.add(m); }
+  /** Street names on their plates: the road each stands nearest. */
+  private plates(): void {
+    const out: Parameters<Signs["letter"]>[0] = []; for (const p of this.manifest.protos) if (/^name-plate|^street_name/.test(p.name)) { const q = p.near, top = q.min[1]! + q.size[1]!, high = 0.27; for (const [x, y, z, yaw, s] of p.at) { let best = 1e9, name = ""; for (const r of this.manifest.roads) for (const [a, b] of r.line) { const d = Math.hypot(a! - x!, b! - z!); if (r.name && d < best) { best = d; name = r.name; } } for (const side of [1, -1]) { const n = new THREE.Vector3(Math.sin(yaw!) * side, 0, Math.cos(yaw!) * side); const deep = side > 0 ? q.min[2]! + q.size[2]! : -q.min[2]!; out.push({ board: { at: new THREE.Vector3(x!, y! + (top - high / 2 - 0.02) * s!, z!).addScaledVector(n, deep - 0.012), n, w: q.size[0]! * 0.98, h: high * 0.86, dark: false }, words: name.toUpperCase(), face: 1 }); } } }
+    if (out.length) this.words(this.signs.letter(out), "");
   }
   private url(p: string): string { return new URL(`${this.folder}/${p}`, document.baseURI).href; }
   private ask(r: Omit<Request, "id">): Promise<Built[]> { const id = this.next++; this.busy++; return new Promise((done, fail) => { this.waiting.set(id, { done, fail }); this.workers[id % this.workers.length]!.postMessage({ ...r, id }); }); }
@@ -40,7 +48,7 @@ export class Town {
     m = { rays: make(), maps: make() }; patchGbuffer(m.rays as THREE.MeshStandardMaterial, this.u); this.materials.set(mat, m); return m;
   }
   decal(): { rays: THREE.Material; maps: THREE.Material } {
-    let m = this.materials.get("~decal"); if (m) return m; m = { ...this.material("lines") }; const c = [m.rays, m.maps].map((x) => { const y = x.clone() as THREE.MeshStandardMaterial; const s = specOf("lines"); patchSurface(y, s, null, this.u); if (x === m!.rays) patchGbuffer(y, this.u); y.polygonOffset = true; y.polygonOffsetFactor = -1; y.polygonOffsetUnits = -4; return y; });
+    let m = this.materials.get("~decal"); if (m) return m; m = { ...this.material("lines") }; const c = [m.rays, m.maps].map((x) => { const y = x.clone() as THREE.MeshStandardMaterial; const s = specOf("lines"); patchSurface(y, s, detailTexture(s.detail, this.anisotropy), this.u); if (x === m!.rays) patchGbuffer(y, this.u); y.polygonOffset = true; y.polygonOffsetFactor = -1; y.polygonOffsetUnits = -4; return y; });
     m = { rays: c[0]!, maps: c[1]! }; this.materials.set("~decal", m); return m;
   }
   private geometry(p: Part, q: Built["quant"]): THREE.BufferGeometry {
@@ -67,6 +75,7 @@ export class Town {
   setMode(mode: Mode): void { this.mode = mode; for (const m of this.drawn) m.material = (m.userData.pair as Record<Mode, THREE.Material>)[mode]; }
 
   async loadProps(): Promise<void> {
+    this.plates();
     const list = this.manifest.protos, near = list.map((p) => ({ spec: p.near, rays: true })), far = list.flatMap((p) => (p.far ? [{ spec: p.far, rays: false }] : []));
     const built = await this.ask({ url: this.url(this.manifest.props.file), key: this.manifest.props.hash, packs: [...near, ...far], collide: false }); let f = near.length;
     const traced = built.slice(0, near.length).filter((b) => b.structure), slots = this.rays.placeAll(traced.map((b) => ({ structure: b.structure!, quant: b.quant })));
@@ -86,6 +95,7 @@ export class Town {
       const group = new THREE.Group(); group.matrixAutoUpdate = false; const interiors: THREE.Mesh[] = []; let triangles = 0;
       for (const p of b!.parts) { triangles += p.index.length / 3; if (isClearGlass(p.mat)) { const m = this.mesh(p, b!.quant, { rays: this.glassMaterial, maps: this.glassMaterial }); this.drawn.delete(m); this.glass.add(m); m.userData.tile = spec.name; continue; } const m = this.mesh(p, b!.quant, isDecal(p.layer) ? this.decal() : this.material(p.mat)); if (isDecal(p.layer)) { m.castShadow = false; m.renderOrder = 1; } if (p.layer === "interior") interiors.push(m); group.add(m); }
       const old = this.tiles.get(spec.name); if (old) this.drop(spec.name);
+      const boards = b!.parts.filter((p) => p.mat === "signage.face").flatMap((p) => boardsIn(p.vertices, p.index, b!.quant.min, b!.quant.size)).filter((x) => x.w > 0.9); const set = boards.map((board) => { const words = Signs.shop(board.at, this.manifest.buildings); return { board, words, face: Signs.face(words) }; }).sort((a, c) => c.board.w * c.board.h - a.board.w * a.board.h), kept: typeof set = []; for (const s of set) if (!kept.some((k) => k.words === s.words && k.board.n.dot(s.board.n) > 0.5 && k.board.at.distanceTo(s.board.at) < 14)) kept.push(s); if (kept.length) this.words(this.signs.letter(kept), spec.name);
       const placed = b!.structure ? this.rays.place(b!.structure, b!.quant) : null; this.built.ms += b!.ms; this.built.tiles++; if (b!.cached) this.built.cached++;
       let collision: Loaded["collision"] = null;
       if (b!.collision) { const c = b!.collision, g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(c.positions, 3)); g.setIndex(new THREE.BufferAttribute(c.index, 1)); const bvh = MeshBVH.deserialize({ roots: c.roots, index: c.index, indirectBuffer: c.order } as never, g, { setIndex: false } as never); collision = { bvh, box: new THREE.Box3(new THREE.Vector3(...b!.quant.min), new THREE.Vector3(...b!.quant.min.map((v, k) => v + b!.quant.size[k]!))) }; }
@@ -97,7 +107,7 @@ export class Town {
   private drop(name: string): void {
     const t = this.tiles.get(name); if (!t) return; this.root.remove(t.group); t.group.traverse((o) => { if (o instanceof THREE.Mesh) { this.drawn.delete(o); o.geometry.dispose(); } });
     for (const g of [...this.glass.children]) if (g.userData.tile === name) { this.glass.remove(g); (g as THREE.Mesh).geometry.dispose(); }
-    if (t.placed) this.rays.release(t.placed); this.rays.setStatic(name, null); this.tiles.delete(name);
+    for (const m of this.lettering.children.filter((c) => c.userData.tile === name)) { this.lettering.remove(m); this.drawn.delete(m as THREE.Mesh); (m as THREE.Mesh).geometry.dispose(); } if (t.placed) this.rays.release(t.placed); this.rays.setStatic(name, null); this.tiles.delete(name);
   }
   private distance(s: TileSpec, p: THREE.Vector3): number { const dx = Math.max(s.min[0]! - p.x, 0, p.x - s.min[0]! - s.size[0]!), dz = Math.max(s.min[2]! - p.z, 0, p.z - s.min[2]! - s.size[2]!); return Math.hypot(dx, dz); }
   /** Ask for what is near, let go of what is far. */

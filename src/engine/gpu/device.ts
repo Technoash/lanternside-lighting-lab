@@ -29,6 +29,9 @@ function binding(spec: string, i: number, visibility: number): { name: string; w
   const m = /^(\w+)([<=:])(.*)$/.exec(spec)!, [, a, sign, b] = m as unknown as [string, string, string, string];
   if (sign === "<") return { name: a, wgsl: `${at} var<storage, read> ${a}: ${b};`, layout: { ...e, buffer: { type: "read-only-storage" } } };
   if (sign === "=") return { name: a, wgsl: `${at} var<storage, read_write> ${a}: ${b};`, layout: { ...e, buffer: { type: "storage" } } };
+  if (a === "vol") return { name: b, wgsl: `${at} var ${b}: texture_3d<f32>;`, layout: { ...e, texture: { viewDimension: "3d" } } };
+  if (a === "cube") return { name: b, wgsl: `${at} var ${b}: texture_storage_3d<rgba8unorm, write>;`, layout: { ...e, storageTexture: { access: "write-only", format: "rgba8unorm", viewDimension: "3d" } } };
+  if (a === "NOW") return { name: a, wgsl: `${at} var<uniform> NOW: ${b};`, layout: { ...e, buffer: { type: "uniform" } } };
   if (a === "tex") return { name: b, wgsl: `${at} var ${b}: texture_2d<f32>;`, layout: { ...e, texture: {} } };
   if (a === "array") return { name: b, wgsl: `${at} var ${b}: texture_2d_array<f32>;`, layout: { ...e, texture: { viewDimension: "2d-array" } } };
   if (a === "depth") return { name: b, wgsl: `${at} var ${b}: texture_depth_2d;`, layout: { ...e, texture: { sampleType: "depth" } } };
@@ -71,7 +74,7 @@ export class Kernel {
     this.binds = new Binds(device, list, GPUShaderStage.COMPUTE, types); const source = this.binds.wgsl + suited(code);
     this.ready = compiled(device, name, source).then((module) => device.createComputePipelineAsync({ label: name, layout: this.binds.layout, compute: { module } })).then((p) => { this.pipeline = p; }).catch((e: Error) => { const m = `shader "${name}": ${e.message}`; went(m); throw new Error(m); });
   }
-  run(pass: GPUComputePassEncoder, set: Record<string, Resource>, x: number | GPUBuffer, y = 1): void { pass.setPipeline(this.pipeline); pass.setBindGroup(0, this.binds.with(set)); if (typeof x === "number") pass.dispatchWorkgroups(x, y); else pass.dispatchWorkgroupsIndirect(x, y === 1 ? 0 : y); }
+  run(pass: GPUComputePassEncoder, set: Record<string, Resource>, x: number | GPUBuffer, y = 1, z = 1): void { pass.setPipeline(this.pipeline); pass.setBindGroup(0, this.binds.with(set)); if (typeof x === "number") pass.dispatchWorkgroups(x, y, z); else pass.dispatchWorkgroupsIndirect(x, y === 1 ? 0 : y); }
 }
 const HALF = (): number => GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC;
 /** A texture that is remade when its size changes. */

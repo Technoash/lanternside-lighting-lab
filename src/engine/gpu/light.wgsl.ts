@@ -3,6 +3,7 @@
 // from storage buffers holding the very bytes the WebGL textures hold, in the layout the
 // game uses (engine/rays/format.ts), with its glass, water and land kinds.
 import { CELL, CELL_Y, GRID, GRID_MIN, MAX_DYNAMIC } from "../lighting/lights.js";
+import { DOME_WGSL, NIGHT_WGSL, SHADE_WGSL as CLOUDS_WGSL } from "./sky.wgsl.js";
 import { DIM, SPACING } from "../lighting/probes.js";
 
 /** Everything a frame's passes share. Only vec4s, so its layout is plain; gpuFrame.ts fills it in this order. */
@@ -33,12 +34,14 @@ struct Frame {
   // Two people's faces, six rows each: how much of each of sixteen shapes (town/face.ts, SHAPES); where the eyes point and how wide the pupil is; the hair's colour.
   face: array<vec4f, 12>,
   eyes: array<vec4f, 4>, // each eyeball's middle on the body at rest, and its radius
+  cloudy: vec4f,     // how old each map of the clouds is, how far between them, how cloudy
+  drift: vec4f,      // how far the wind has carried them, and the wind
   clock: vec4f,      // seconds this frame stands for, and the last one; whether somebody was moved by hand
   head: array<mat4x4f, 2>, // carries what is fixed to a head from the body at rest into the world
   probeOrigin: array<vec4f, 3>,
   dynPos: array<vec4f, ${MAX_DYNAMIC}>, dynDir: array<vec4f, ${MAX_DYNAMIC}>, dynColour: array<vec4f, ${MAX_DYNAMIC}>,
 };`;
-export const FRAME_FLOATS = 64 + 70 * 4 + 3 * 4 + MAX_DYNAMIC * 12;
+export const FRAME_FLOATS = 64 + 72 * 4 + 3 * 4 + MAX_DYNAMIC * 12;
 
 export const SURFACE_WGSL = /* wgsl */ `
 struct Coat { rough: f32, glow: f32 };
@@ -64,21 +67,27 @@ fn paneRadiance(random: f32, occupancy: f32) -> vec3f {
   let share = textureLoad(schedule, vec2i(i32(occupancy * 255.0 + 0.5), 6), 0).r; if (random >= share) { return vec3f(0.0); }
   return mix(vec3f(1.0, 0.62, 0.32), vec3f(0.85, 0.9, 1.0), step(0.8, fract(random * 57.3))) * (0.22 + 0.3 * fract(random * 91.7));
 }`;
-export const SKY_WGSL = /* wgsl */ `
-fn skyRadiance(d: vec3f) -> vec3f {
-  let up = max(d.y, 0.0); var c = mix(F.horizon.rgb, F.zenith.rgb, pow(up, 0.45)); let s = max(dot(d, F.keyDir.xyz), 0.0);
-  c += F.keyColour.rgb * (0.05 * pow(s, 8.0) + 0.12 * pow(s, 64.0)) * (1.0 - 0.6 * up);
-  if (d.y < 0.0) { return mix(c, F.ground.rgb, min(1.0, -d.y * 6.0)); } return c;
-}`;
-export const SKY_VIEW_WGSL = /* wgsl */ `
+/** The dome as light: needs \`skyMap\` and \`skySamp\` (sky.wgsl.ts). */
+export const SKY_WGSL = DOME_WGSL + /* wgsl */ `
+fn skyRadiance(d: vec3f) -> vec3f { let c = textureSampleLevel(skyMap, skySamp, domeOf(d), 0.0).rgb; if (d.y < 0.0) { return mix(c, F.ground.rgb, min(1.0, -d.y * 6.0)); } return c; }
+fn skyOpen() -> f32 { return textureLoad(skyMap, vec2i(64), 0).a; }`;
+export const SKY_VIEW_WGSL = NIGHT_WGSL + /* wgsl */ `
+/** Over the grain the march leaves. */
+fn soft(t: texture_2d<f32>, uv: vec2f) -> vec4f { let e = 1.0 / vec2f(textureDimensions(t)); return 0.25 * (textureSampleLevel(t, skySamp, uv + e * vec2f(1.3, 0.5), 0.0) + textureSampleLevel(t, skySamp, uv + e * vec2f(-0.5, 1.3), 0.0) + textureSampleLevel(t, skySamp, uv + e * vec2f(-1.3, -0.5), 0.0) + textureSampleLevel(t, skySamp, uv + e * vec2f(0.5, -1.3), 0.0)); }
+/** A map of the clouds as the wind has left it since it was drawn. */
+fn blown(d: vec3f, age: f32) -> vec2f { let t = 1700.0 / max(d.y, 0.05); let q = d.xz * t - F.drift.zw * age; return domeOf(normalize(vec3f(q.x, d.y * t, q.y))); }
 fn starHash(p: vec3f) -> f32 { return fract(sin(dot(p, vec3f(127.1, 311.7, 74.7))) * 43758.5453); }
 fn skyView(d: vec3f) -> vec3f {
-  var c = skyRadiance(d); let s = dot(d, F.keyDir.xyz);
-  c += min(F.keyColour.rgb * 40.0, vec3f(30.0)) * smoothstep(0.99996, 0.99999, s) * (0.05 + step(0.05, F.keyColour.r));
+  if (d.y < -0.002) { return skyRadiance(vec3f(d.x, 0.0, d.z)); } var c = textureSampleLevel(airMap, skySamp, domeOf(d), 0.0).rgb + night(d); let s = dot(d, F.keyDir.xyz); var cloud = vec4f(0.0, 0.0, 0.0, 1.0);
+  if (F.cloudy.w > 0.0) { cloud = mix(soft(cloudsA, blown(d, F.cloudy.x)), soft(cloudsB, blown(d, F.cloudy.y)), F.cloudy.z); }
+  if (F.keyColour.r > 0.2) { c += min(F.keyColour.rgb * 40.0, vec3f(60.0)) * smoothstep(0.999955, 0.99999, s); }
+  else if (s > 0.9998) { // The moon, with its seas; larger than life, as it is on film.
+    let X = normalize(cross(F.keyDir.xyz, vec3f(0.0, 1.0, 0.0))); let Y = cross(X, F.keyDir.xyz); let m = vec2f(dot(d, X), dot(d, Y)) / 0.0085; let r = dot(m, m); if (r < 1.0) { let lit = saturate(dot(normalize(vec3f(m, sqrt(1.0 - r))), normalize(vec3f(0.55, 0.2, 0.8)))); let sea = 0.62 + 0.38 * smoothstep(-0.25, 0.35, sin(m.x * 5.1 + sin(m.y * 4.3) * 1.3) * sin(m.y * 4.7 + 1.1 + sin(m.x * 3.7)) + 0.25 * sin(m.x * 13.0 + m.y * 9.0)); c = mix(c, vec3f(0.95, 0.92, 0.84) * lit * sea * 0.8, smoothstep(1.0, 0.94, r)); } }
   if (F.zenith.w > 0.0 && d.y > 0.0) { c += vec3f(0.5) * F.zenith.w * step(0.9985, starHash(floor(d * 260.0))) * smoothstep(0.0, 0.2, d.y); }
-  return c;
+  return c * cloud.a + cloud.rgb;
 }
-fn haze(c: vec3f, d: vec3f, dist: f32) -> vec3f { return mix(F.horizon.rgb * 0.92 + F.keyColour.rgb * 0.03 * pow(max(dot(d, F.keyDir.xyz), 0.0), 8.0), c, exp(-max(0.0, dist - 40.0) * 0.00042)); }`;
+/** Air between here and there: blue goes first, and what is far takes on the sky behind it. */
+fn haze(c: vec3f, d: vec3f, dist: f32) -> vec3f { let far = max(0.0, dist - 25.0); let left = exp(-far * vec3f(0.000135, 0.000165, 0.000215)); return c * left + skyRadiance(normalize(vec3f(d.x, max(d.y, 0.035), d.z))) * (1.0 - left) * vec3f(0.86, 0.93, 1.0); }`;
 
 export const RANDOM_WGSL = /* wgsl */ `
 var<private> rng: u32;
@@ -272,7 +281,7 @@ export const SHADE_WGSL = /* wgsl */ `
 fn emissionOf(h: Hit) -> vec3f { let a = f32(h.data >> 8u) / 255.0; let b = f32(h.data & 255u) / 255.0; if (h.kind == 2u) { return glowRadiance(a, b); } if (h.kind == 3u) { return paneRadiance(a, b); } return vec3f(0.0); }
 fn keyLight(P: vec3f, N: vec3f, u: vec2f, reach: f32) -> vec3f {
   if (dot(N, F.keyDir.xyz) <= 0.0 || F.keyDir.y < -0.02 || F.keyColour.r + F.keyColour.b < 1e-4) { return vec3f(0.0); }
-  let d = coneDir(F.keyDir.xyz, u, F.horizon.w); return F.keyColour.rgb * max(0.0, dot(N, d)) * transmitted(P, d, reach);
+  let d = coneDir(F.keyDir.xyz, u, F.horizon.w); return F.keyColour.rgb * max(0.0, dot(N, d)) * select(cloudOver(P), skyOpen(), reach == 300.0 /* a probe remembers for minutes: give it the day's share, not this moment's */) * transmitted(P, d, reach);
 }
 fn lampLight(P: vec3f, N: vec3f, u: vec3f) -> vec3f {
   let l = pickLamp(P, N, u.x); if (!l.ok) { return vec3f(0.0); }
@@ -280,4 +289,4 @@ fn lampLight(P: vec3f, N: vec3f, u: vec3f) -> vec3f {
   if (r < 0.35) { return l.e; } return l.e * transmitted(P, to / r, r - 0.3);
 }`;
 /** All of it, for any pass that fires rays. */
-export const RAYS_WGSL = (steps?: number): string => [RANDOM_WGSL, traceWgsl(steps), EMISSION_WGSL, LIGHTS_WGSL, SKY_WGSL, SHADE_WGSL, PROBES_WGSL].join("\n");
+export const RAYS_WGSL = (steps?: number): string => [RANDOM_WGSL, traceWgsl(steps), EMISSION_WGSL, LIGHTS_WGSL, SKY_WGSL, CLOUDS_WGSL, SHADE_WGSL, PROBES_WGSL].join("\n");

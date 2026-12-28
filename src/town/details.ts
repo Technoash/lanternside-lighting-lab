@@ -1,32 +1,51 @@
-// Stand-ins for the game's CC0 textures: grey patterns that average a half, so a
-// surface keeps its mean colour. Enough fine detail to judge the upscaler by.
+// Stand-ins for the game's CC0 textures, made here: each a pattern whose light averages a half, so a surface keeps its mean
+// colour, and in its alpha how high each point stands, so light can catch the joints and stones.
 import * as THREE from "three";
 import type { Detail } from "./materials.js";
-const SIZE = 512;
+const SIZE = 512, N = SIZE * SIZE;
 function rng(a: number): () => number { return () => { a = (a + 0x6d2b79f5) >>> 0; let t = Math.imul(a ^ (a >>> 15), a | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
-function draw(kind: Detail): HTMLCanvasElement {
-  const c = document.createElement("canvas"); c.width = c.height = SIZE; const g = c.getContext("2d", { willReadFrequently: true })!; const r = rng(kind.length * 977 + kind.charCodeAt(0));
-  g.fillStyle = "#808080"; g.fillRect(0, 0, SIZE, SIZE);
-  const grid = (w: number, h: number, gap: number, mortar: string, shift: boolean, vary: number): void => { g.fillStyle = mortar; g.fillRect(0, 0, SIZE, SIZE); for (let y = 0, row = 0; y < SIZE; y += h, row++) for (let x = shift && row % 2 ? -w / 2 : 0; x < SIZE; x += w) { const v = 128 + (r() - 0.5) * vary; g.fillStyle = `rgb(${v + 4},${v},${v - 4})`; g.fillRect(x + gap, y + gap, w - 2 * gap, h - 2 * gap); } };
-  if (kind === "brick") grid(64, 21.333, 1.6, "#a5a29c", true, 60);
-  if (kind === "paving") grid(128, 64, 1.5, "#58554f", true, 26);
-  if (kind === "tiles") grid(64, 64, 1.5, "#5c5852", false, 34);
-  if (kind === "wood") for (let x = 0; x < SIZE; x += 64) { const v = 128 + (r() - 0.5) * 40; g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(x, 0, 63, SIZE); for (let i = 0; i < 40; i++) { g.fillStyle = `rgba(0,0,0,${0.05 + r() * 0.1})`; g.fillRect(x + r() * 62, r() * SIZE, 1, 60 + r() * 200); } }
-  if (kind === "grass") for (let i = 0; i < 26000; i++) { const v = 70 + r() * 130; g.strokeStyle = `rgba(${v * 0.95},${v},${v * 0.7},.55)`; const x = r() * SIZE, y = r() * SIZE; g.beginPath(); g.moveTo(x, y); g.lineTo(x + (r() - 0.5) * 7, y - 3 - r() * 8); g.stroke(); }
-  const img = g.getImageData(0, 0, SIZE, SIZE), d = img.data, amount = kind === "asphalt" ? 70 : kind === "rough" ? 22 : kind === "grass" ? 8 : 16; let sum = [0, 0, 0];
-  for (let i = 0; i < d.length; i += 4) { const n = (r() - 0.5) * amount; for (let k = 0; k < 3; k++) { d[i + k] = d[i + k]! + n; sum[k]! += (d[i + k]! / 255) ** 2.2; } }
-  const k = sum.map((s) => (0.5 / (s / (SIZE * SIZE))) ** (1 / 2.2)); for (let i = 0; i < d.length; i += 4) for (let j = 0; j < 3; j++) d[i + j] = d[i + j]! * k[j]!;
-  g.putImageData(img, 0, 0); return c;
+const wrap = (v: number, n: number): number => ((v % n) + n) % n, step = (a: number, b: number, x: number): number => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+/** Smooth noise that joins up with itself: `n` by `m` lumps across. */
+function lumps(r: () => number, n: number, m = n): (x: number, y: number) => number {
+  const g = Float32Array.from({ length: n * m }, () => r()); return (x, y) => { const u = (x / SIZE) * n, v = (y / SIZE) * m, i = Math.floor(u), j = Math.floor(v), f = u - i, h = v - j, a = f * f * (3 - 2 * f), b = h * h * (3 - 2 * h), at = (p: number, q: number): number => g[wrap(q, m) * n + wrap(p, n)]!; return (at(i, j) * (1 - a) + at(i + 1, j) * a) * (1 - b) + (at(i, j + 1) * (1 - a) + at(i + 1, j + 1) * a) * b; };
+}
+/** The nearest of n by n scattered points: how far, how far the next, and a number of its own. */
+function stones(r: () => number, n: number): (x: number, y: number) => [number, number, number] {
+  const p = Float32Array.from({ length: n * n * 3 }, () => r()), c = SIZE / n; return (x, y) => { const i = Math.floor(x / c), j = Math.floor(y / c); let a = 1e9, b = 1e9, own = 0; for (let v = -1; v <= 1; v++) for (let u = -1; u <= 1; u++) { const k = (wrap(j + v, n) * n + wrap(i + u, n)) * 3, dx = (i + u + p[k]!) * c - x, dy = (j + v + p[k + 1]!) * c - y, d = Math.sqrt(dx * dx + dy * dy); if (d < a) { b = a; a = d; own = p[k + 2]!; } else if (d < b) b = d; } return [a / c, b / c, own]; };
+}
+/** How bright, how warm, and how high, for each point of a pattern. */
+type Point = (x: number, y: number) => [number, number, number];
+function pattern(kind: Detail): Point {
+  const r = rng(kind.length * 977 + kind.charCodeAt(0)), fine = lumps(r, 256), mid = lumps(r, 64), soft = lumps(r, 16), broad = lumps(r, 5);
+  /** Blocks laid in rows: how far in from the joint, and the block's own number. */
+  const laid = (w: number, h: number, shift: number): ((x: number, y: number) => [number, number, number]) => { const nx = Math.round(SIZE / w), ny = Math.round(SIZE / h), own = Float32Array.from({ length: nx * ny * 2 }, () => r()); return (x, y) => { const j = Math.floor(y / h), X = x + (j % 2) * shift * w, i = Math.floor(X / w), u = X - i * w, v = y - j * h, k = (wrap(j, ny) * nx + wrap(i, nx)) * 2; return [Math.min(u, w - u, v, h - v), own[k]!, own[k + 1]!]; }; };
+  if (kind === "brick") { const b = laid(64, SIZE / 24, 0.5); return (x, y) => { const [e, own, two] = b(x, y), rag = e + (mid(x, y) - 0.5) * 1.6, k = step(0.9, 2.6, rag), pit = step(0.78, 0.95, fine(x, y)) * 0.25; const tone = own < 0.12 ? 0.62 : own > 0.9 ? 1.22 : 0.88 + own * 0.24; return [k * (tone * (0.92 + 0.16 * fine(x, y)) * (0.93 + 0.14 * soft(x, y)) - pit * 0.3) + (1 - k) * (1.02 + 0.2 * fine(x, y)), k * (two - 0.5) * 0.10 - (1 - k) * 0.06, k * (0.8 + 0.12 * fine(x, y) - pit * 0.5) + (1 - k) * 0.25]; }; }
+  if (kind === "paving") { const b = laid(128, 64, 0.5), chips = stones(r, 90); return (x, y) => { const [e, own, two] = b(x, y), k = step(0.8, 3.2, e + (mid(x, y) - 0.5) * 1.4), c = chips(x, y), fleck = c[2] > 0.72 && c[0] < 0.42 ? (c[2] - 0.86) * 1.6 : 0; return [k * ((0.86 + 0.22 * own) * (0.94 + 0.12 * soft(x, y)) * (0.95 + 0.10 * fine(x, y)) + fleck) + (1 - k) * 0.42, k * (two - 0.5) * 0.07, k * (0.74 + 0.10 * own + 0.10 * fine(x, y)) + (1 - k) * 0.15]; }; }
+  if (kind === "tiles") { const b = laid(64, 64, 0); return (x, y) => { const [e, own, two] = b(x, y), k = step(0.8, 2.4, e); return [k * (0.86 + 0.26 * own) * (0.94 + 0.12 * soft(x, y)) + (1 - k) * 0.42, k * (two - 0.5) * 0.08, k * (0.78 + 0.08 * step(2, 9, e)) + (1 - k) * 0.2]; }; }
+  if (kind === "wood") { const own = Float32Array.from({ length: 8 * 3 }, () => r()), grain = lumps(r, 170, 6), knots = stones(r, 7); return (x, y) => { const i = Math.floor(x / 64), u = x - i * 64, e = Math.min(u, 64 - u), k = step(0.4, 1.8, e), Y = y + own[i * 3]! * SIZE, kn = knots(x, Y), ring = kn[2] > 0.93 ? Math.max(0, 1 - kn[0] * 5.5) : 0, bend = u * 0.35 + (broad(x, Y) - 0.5) * 26 + ring * 14, g = 0.5 + 0.5 * Math.sin(bend * 1.7 + own[i * 3 + 1]! * 9), f = grain(x, Y); return [k * ((0.84 + 0.30 * own[i * 3 + 2]!) * (0.88 + 0.10 * g + 0.16 * f) - ring * 0.22) + (1 - k) * 0.3, (own[i * 3 + 1]! - 0.5) * 0.10 - ring * 0.05, k * (0.72 + 0.10 * f + 0.06 * g) + (1 - k) * 0.15]; }; }
+  if (kind === "asphalt") { const big = stones(r, 86), small = stones(r, 150); return (x, y) => { const a = big(x, y), b = small(x, y), s = step(0.60, 0.30, a[0]) * step(0.3, 0.45, a[2]), t = step(0.55, 0.3, b[0]); const tone = 0.80 + s * (a[2] - 0.45) * 0.75 + (1 - s) * (0.22 * t * b[2] + 0.16 * (fine(x, y) - 0.5)); return [tone * (0.9 + 0.2 * soft(x, y)), (a[2] - 0.6) * 0.10 * s, 0.35 + 0.42 * s + 0.16 * t]; }; }
+  if (kind === "rough") return (x, y) => { const pit = step(0.80, 0.97, mid(x, y)) * step(0.4, 0.8, fine(x, y)); return [0.90 + 0.10 * fine(x, y) + 0.10 * (mid(x, y) - 0.5) + 0.10 * (soft(x, y) - 0.5) - pit * 0.18, (broad(x, y) - 0.5) * 0.03, 0.6 + 0.18 * fine(x, y) + 0.16 * (mid(x, y) - 0.5) - pit * 0.3]; };
+  const tufts = stones(r, 120); return (x, y) => { const t = tufts(x, y); return [0.62 + 0.5 * t[2] * (1 - t[0]) + 0.25 * fine(x, y) + 0.2 * (soft(x, y) - 0.5), (t[2] - 0.5) * 0.12, 0.4 + 0.5 * (1 - t[0])]; };
+}
+/** The pattern's own bytes: rgb as sRGB, and its heights. */
+const bytes = new Map<Detail, Uint8ClampedArray>();
+export function detailBytes(kind: Detail): Uint8ClampedArray {
+  let out = bytes.get(kind); if (out) return out; out = new Uint8ClampedArray(N * 4); const f = pattern(kind), rgb = new Float32Array(N * 3), sum = [0, 0, 0];
+  for (let y = 0, i = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++, i++) { const [v, warm, high] = f(x, y), c = [v * (1 + warm), v, v * (1 - warm)]; for (let k = 0; k < 3; k++) { const l = Math.max(0.01, c[k]!); rgb[i * 3 + k] = l * l; sum[k]! += l * l; } out[i * 4 + 3] = high * 255; }
+  for (let i = 0; i < N; i++) for (let k = 0; k < 3; k++) out[i * 4 + k] = 255 * Math.min(1, (rgb[i * 3 + k]! * 0.5 * N) / sum[k]!) ** (1 / 2.2); bytes.set(kind, out); return out;
 }
 const made = new Map<Detail, THREE.Texture | null>();
 export function detailTexture(kind: Detail, anisotropy: number): THREE.Texture | null {
   if (kind === "none") return null; const had = made.get(kind); if (had) return had;
-  const t = new THREE.CanvasTexture(draw(kind)); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = anisotropy; made.set(kind, t); return t;
+  const c = document.createElement("canvas"); c.width = c.height = SIZE; const solid = detailBytes(kind).slice(); for (let i = 3; i < solid.length; i += 4) solid[i] = 255; c.getContext("2d")!.putImageData(new ImageData(solid as Uint8ClampedArray<ArrayBuffer>, SIZE, SIZE), 0, 0);
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = anisotropy; t.userData.bytes = detailBytes(kind); made.set(kind, t); return t;
 }
-/** Every detail texture there is, for a renderer that wants them side by side. */
+/** Every detail texture there is, for a renderer that wants them side by side. surfaces.wgsl.ts knows them by their places here. */
 export function detailLayers(): THREE.Texture[] { return (["asphalt", "paving", "brick", "grass", "rough", "wood", "tiles"] as const).map((k) => detailTexture(k, 16)!); }
+/** Sprigs: twigs with pointed leaves either side, some behind others. The holes are what the light comes through. */
 export function leafTexture(): THREE.Texture {
-  const c = document.createElement("canvas"); c.width = c.height = 128; const g = c.getContext("2d")!, r = rng(5); g.fillStyle = "#fff";
-  for (let i = 0; i < 150; i++) { g.save(); g.translate(r() * 128, r() * 128); g.rotate(r() * 6.3); g.beginPath(); g.ellipse(0, 0, 8, 3.6, 0, 0, 6.3); g.fill(); g.restore(); }
+  const S = 512, c = document.createElement("canvas"); c.width = c.height = S; const g = c.getContext("2d")!, r = rng(5);
+  const leaf = (x: number, y: number, a: number, l: number, v: number): void => { for (const dx of [-S, 0, S]) for (const dy of [-S, 0, S]) { if (x + dx < -40 || x + dx > S + 40 || y + dy < -40 || y + dy > S + 40) continue; g.save(); g.translate(x + dx, y + dy); g.rotate(a); const w = l * 0.27, tone = (k: number): string => `rgb(${Math.min(255, v * k * 1.03)},${Math.min(255, v * k)},${Math.min(255, v * k * 0.88)})`; g.fillStyle = tone(1); g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(l * 0.35, -w * 1.5, l, 0); g.lineTo(0, 0); g.fill(); g.fillStyle = tone(0.82); g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(l * 0.35, w * 1.5, l, 0); g.lineTo(0, 0); g.fill(); g.strokeStyle = tone(1.22); g.lineWidth = 1.1; g.beginPath(); g.moveTo(0, 0); g.lineTo(l * 0.92, 0); g.stroke(); g.restore(); } };
+  for (let t = 0; t < 34; t++) { const x = r() * S, y = r() * S, a = r() * 6.3, long = 70 + r() * 70, depth = 0.55 + 0.45 * (t / 34); for (let k = 0; k < 9; k++) { const s = (k / 8) * long, side = k % 2 ? 1 : -1, bend = Math.sin(k * 0.5) * 6; leaf(x + Math.cos(a) * s - Math.sin(a) * bend, y + Math.sin(a) * s + Math.cos(a) * bend, a + side * (0.5 + r() * 0.55), 26 + r() * 16, 215 * depth * (0.78 + r() * 0.4)); } }
   const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t;
 }

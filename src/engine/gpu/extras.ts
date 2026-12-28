@@ -6,7 +6,7 @@ import { Binds, Kernel, Sheet, type Gpu } from "./device.js";
 import * as X from "./extras.wgsl.js";
 type Set_ = Record<string, GPUTextureView | GPUSampler | GPUBuffer>;
 type Part = (name: string, f: (p: GPUComputePassEncoder) => void) => void;
-const RAY = ["F", "nodes<array<vec4u>", "tris<array<vec2u>", "instances<array<vec4f>", "lightTable<array<vec4f>", "lightGrid<array<vec2u>", "probes<array<vec2u>", "tex:schedule"];
+const RAY = ["F", "nodes<array<vec4u>", "tris<array<vec2u>", "instances<array<vec4f>", "lightTable<array<vec4f>", "lightGrid<array<vec2u>", "probes<array<vec2u>", "tex:schedule", "tex:skyMap", "tex:cloudShade", "samp:skySamp"];
 export const LEVELS = 6;
 
 export class Extras {

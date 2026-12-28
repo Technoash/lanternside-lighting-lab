@@ -11,14 +11,14 @@ import { CLASS, type SurfaceSpec } from "../../town/materials.js";
 
 export interface SurfaceUniforms { schedule: THREE.IUniform; viewProj: THREE.IUniform<THREE.Matrix4>; prevViewProj: THREE.IUniform<THREE.Matrix4>; leafMap: THREE.IUniform; mipBias: THREE.IUniform<number> }
 /** What a patched material is, for a renderer that writes its own shaders (gpu/worldPass.ts). */
-export interface SurfaceFacts { kind: number; leaf: boolean; detail: THREE.Texture | null; scale: number; more: number; prev: THREE.IUniform<THREE.Matrix4> | null }
+export interface SurfaceFacts { kind: number; leaf: boolean; detail: THREE.Texture | null; scale: number; more: number; prev: THREE.IUniform<THREE.Matrix4> | null; /** Where a car's windows are (town/car.ts, Shape.glass). */ car?: number[] }
 const facts = new WeakMap<THREE.Material, SurfaceFacts>(), PLAIN: SurfaceFacts = { kind: 0, leaf: false, detail: null, scale: 1, more: 0, prev: null };
 export const surfaceOf = (m: THREE.Material): SurfaceFacts => facts.get(m) ?? PLAIN;
 const replace = (text: string, from: string, to: string): string => { if (!text.includes(from)) throw new Error(`three's shader no longer has ${from}`); return text.replace(from, to); };
 
 export function patchSurface(material: THREE.MeshStandardMaterial, spec: SurfaceSpec, detail: THREE.Texture | null, u: SurfaceUniforms): void {
   const leaf = spec.class === CLASS.leaf, glow = spec.class === CLASS.glow, pane = spec.class === CLASS.window;
-  facts.set(material, { kind: spec.class, leaf, detail, scale: 1 / spec.metres, more: spec.more ?? 0, prev: null });
+  facts.set(material, { kind: spec.class, leaf, detail, scale: 1 / spec.metres, more: spec.more ?? 0, prev: null, ...(spec.car && { car: spec.car }) });
   addPatch(material, {
     name: "surface", key: `surface:${detail ? 1 : 0}${spec.class}`,
     apply(shader) {

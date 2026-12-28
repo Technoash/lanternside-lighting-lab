@@ -3,10 +3,11 @@
 // change one, change the other. Row 0 is the bottom of the picture throughout, as in
 // WebGL; only the last pass turns it over.
 import { DIM, PROBE_RAYS as RAYS } from "../lighting/probes.js";
+import { LEAF_ROUGH, WATER_ROUGH } from "./surfaces.wgsl.js";
 import { RAYS_WGSL, SKY_VIEW_WGSL, SKY_WGSL, SURFACE_WGSL } from "./light.wgsl.js";
 
 const PIXEL = /* wgsl */ `
-struct Pixel { P: vec3f, N: vec3f, O: vec3f, view: vec3f, coat: Coat, u: vec2f, pick: f32, sky: bool, skin: bool, worn: bool };
+struct Pixel { P: vec3f, N: vec3f, O: vec3f, view: vec3f, coat: Coat, u: vec2f, pick: f32, sky: bool, skin: bool, worn: bool, leaf: bool, water: bool };
 // Skin's roughness is a number nothing else in the town has: that is how a pass knows it.
 const SKIN = 0.531;
 // Sun through what is thin (an ear, the edge of a nose): how thick it is along the way to the light is a ray's answer too.
@@ -26,7 +27,7 @@ fn pixelAt(at: vec2i) -> Pixel {
   p.coat = decodeSurface(textureLoad(gColour, at, 0).a);
   // Skin is drawn and traced as one shape, so a ray may start close to it: a nose shades a cheek.
   p.skin = abs(p.coat.rough - SKIN) < 0.003; // Cloth on somebody has moved away from the stiff copy the rays know: start well clear of it.
-  let worn = abs(p.coat.rough - 0.98) < 0.003; p.worn = worn; p.O = p.P + p.N * (select(select(0.02, 0.045, worn), 0.003, p.skin) + dist * 0.0011) - view * (select(0.004, 0.001, p.skin) + dist * 0.0006);
+  let worn = abs(p.coat.rough - 0.98) < 0.003; p.worn = worn; p.leaf = abs(p.coat.rough - ${LEAF_ROUGH}) < 0.003; p.water = abs(p.coat.rough - ${WATER_ROUGH}) < 0.003; p.O = p.P + p.N * (select(select(0.02, 0.045, worn), 0.003, p.skin) + dist * 0.0011) - view * (select(0.004, 0.001, p.skin) + dist * 0.0006);
   p.u = fract(vec2f(spread(c, 0.0), spread(c.yx + 31.7, 17.0)) + onward(u32(F.eye.w))); p.pick = fract(spread(c + vec2f(19.4, 71.2), 0.0) + f32(u32(F.eye.w) * 2654435769u) / 4294967296.0); return p;
 }
 fn lightHit(P: vec3f, n: vec3f) -> vec3f {
@@ -37,8 +38,17 @@ fn lightHit(P: vec3f, n: vec3f) -> vec3f {
   let a = rnd(); let b = rnd(); return near + lampLight(P, n, vec3f(a, b, rnd())) / (1.0 - q);
 }
 fn turned(u: vec2f, i: i32) -> vec2f { return fract(u + vec2f(f32(i) / F.topOffset.w, f32(i) * 0.61803399)); }
-fn direct(p: Pixel, i: i32) -> vec3f { let v = turned(p.u, i); let k = keyLight(p.O + F.keyDir.xyz * select(0.0, 0.06, p.worn), select(p.N, normalize(p.N + F.keyDir.xyz * 0.24), p.worn) /* light wanders through threads: cloth has no hard edge where it turns away */, v, 3000.0); /* Past the stiff copy of what it hangs from. */ let l = lampLight(p.O, p.N, vec3f(fract(p.pick + f32(i) * 0.61803399), fract(v + 0.37))); return k + l + through(p); }
-fn bounced(p: Pixel, i: i32) -> vec4f {
+/** Light in water: what lies on the bottom, dimmer and bluer the deeper it is, and the water's own glow. */
+fn under(p: Pixel, v: vec2f) -> vec3f {
+  let d = normalize(refract(p.view, p.N, 0.75)); let h = trace(p.O - p.N * 0.04, d, 24.0); let sun = F.keyColour.rgb * max(0.0, F.keyDir.y) * cloudOver(p.P); let sky = skyRadiance(vec3f(0.0, 1.0, 0.0)); let glow = (sun * 0.35 + sky) * vec3f(0.010, 0.042, 0.050); if (!h.found) { return glow; }
+  let gone = exp(-h.t * vec3f(0.42, 0.13, 0.10)); let deep = max(0.0, h.t * -d.y); let at = p.P + d * h.t; let t = F.air.w * 0.7; let w = at.xz * 1.9; let net = pow(saturate(1.0 - abs(sin(w.x + sin(w.y * 1.3 + t) * 1.2 + t * 0.6) + sin(w.y * 1.15 + sin(w.x * 1.2 - t) * 1.1)) * 0.75), 3.0) * exp(-deep * 0.5) * smoothstep(0.03, 0.4, deep);
+  var c = h.albedo * (sun * keySeen(p.O, v) * (0.75 + 1.8 * net) + sky * 0.8) * gone + glow * (1.0 - gone.g); let lap = sin(F.air.w * 0.55 + p.P.x * 0.21 + p.P.z * 0.17) * 0.07; let foam = smoothstep(0.24 + lap, 0.02, deep) * smoothstep(0.35, 0.62, fract(sin(dot(floor(p.P.xz * 9.0), vec2f(12.99, 78.23))) * 43758.5) * 0.35 + 0.5 * (0.5 + 0.5 * sin(p.P.x * 3.1 + sin(p.P.z * 2.7) * 2.0 + F.air.w * 0.4)) + 0.25); return mix(c, (sun * keySeen(p.O, v) + sky) * 0.8, foam * 0.75);
+}
+fn keySeen(O: vec3f, v: vec2f) -> f32 { return dot(transmitted(O, coneDir(F.keyDir.xyz, v, F.horizon.w), 400.0), vec3f(0.33)); }
+fn direct(p: Pixel, i: i32) -> vec3f { let v = turned(p.u, i); if (p.water) { return under(p, v); }
+  // A leaf lets light through: lit from behind it glows, yellower than from in front.
+  if (p.leaf) { let c = dot(p.N, F.keyDir.xyz); let k = keyLight(p.O + F.keyDir.xyz * 0.12, F.keyDir.xyz, v, 3000.0); let l = lampLight(p.O, p.N, vec3f(fract(p.pick + f32(i) * 0.61803399), fract(v + 0.37))); return k * (max(c, 0.0) * 0.82 + max(-c, 0.0) * vec3f(0.62, 0.66, 0.20) + 0.06) + l; } let k = keyLight(p.O + F.keyDir.xyz * select(0.0, 0.06, p.worn), select(p.N, normalize(p.N + F.keyDir.xyz * 0.24), p.worn) /* light wanders through threads: cloth has no hard edge where it turns away */, v, 3000.0); /* Past the stiff copy of what it hangs from. */ let l = lampLight(p.O, p.N, vec3f(fract(p.pick + f32(i) * 0.61803399), fract(v + 0.37))); return k + l + through(p); }
+fn bounced(p: Pixel, i: i32) -> vec4f { if (p.water) { return vec4f(0.0, 0.0, 0.0, 1.0); }
   let v = turned(p.u, i); let reach = F.topScale.w; let d = cosineDir(p.N, fract(v.yx + vec2f(0.61, 0.17))); let h = trace(p.O, d, reach); var B: vec3f;
   if (h.found) { B = min(h.albedo * lightHit(p.O + d * h.t + h.normal * 0.02, h.normal) + emissionOf(h), vec3f(6.0)); }
   else { let e = p.O + d * reach; if (probeRing(e) >= 0) { B = probeLight(e, d, 1.0); } else { B = skyRadiance(d); } }
@@ -48,8 +58,11 @@ fn glossy(p: Pixel) -> bool { return F.flags.z > 0.5 && p.coat.rough < 0.4 && p.
 /** Its light, and one more than how far away what it shows is. */
 fn mirrored(p: Pixel) -> vec4f {
   var r = coneDir(reflect(p.view, p.N), p.u, p.coat.rough * p.coat.rough * 1.5); if (dot(r, p.N) < 0.01) { r = normalize(r + p.N * 0.05); }
-  let m = trace(p.O, r, 260.0); if (!m.found) { return vec4f(min(skyRadiance(r), vec3f(6.0)), 261.0); }
-  return vec4f(mix(min(m.albedo * lightHit(p.O + r * m.t + m.normal * 0.02, m.normal) + emissionOf(m), vec3f(6.0)), F.horizon.rgb, 1.0 - exp(-m.t * 0.0012)), 1.0 + m.t);
+  // The sea leans every way: what would look into it looks along it.
+  if (p.water && r.y < 0.012) { r = normalize(vec3f(r.x, 0.012 - r.y * 0.3, r.z)); }
+  let m = trace(p.O, r, 260.0); if (!m.found) { // The sun itself, as wide as the surface makes it.
+    let tight = mix(900.0, 90.0, saturate(p.coat.rough * 3.0)); let sun = F.keyColour.rgb * (tight * 0.5) * pow(saturate(dot(r, F.keyDir.xyz)), tight); return vec4f(min(skyRadiance(r), vec3f(6.0)) + min(sun, vec3f(select(14.0, 40.0, p.water))) * cloudOver(p.P), 261.0); }
+  return vec4f(mix(min(m.albedo * lightHit(p.O + r * m.t + m.normal * 0.02, m.normal) + emissionOf(m), vec3f(6.0)), skyRadiance(normalize(vec3f(r.x, 0.03, r.z))), 1.0 - exp(-m.t * 0.0002)), 1.0 + m.t);
 }`;
 const HEAD = `@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {\n  if (any(id.xy >= vec2u(F.size.xy))) { return; } let at = vec2i(id.xy); let vUv = (vec2f(id.xy) + 0.5) / F.size.xy;`;
 const traced = SURFACE_WGSL + RAYS_WGSL() + PIXEL;

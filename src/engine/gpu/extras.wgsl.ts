@@ -128,7 +128,7 @@ export const HAZE = SURFACE_WGSL + RAYS_WGSL(256) + /* wgsl */ `
     let a = (f32(i) + u) / 3.0; let t = far * a * a; let dt = far * 2.0 * a / 3.0; let P = F.eye.xyz + d * t; let low = exp(-max(0.0, P.y - F.eye.y) * 0.05); var L = probeLight(P, vec3f(0.0, 1.0, 0.0), 0.0) * 0.8;
     // A ray is only fired as often as its light could show, and counts for the more when it is: the same on average, for a fraction of the rays.
     let here = thick * low * exp(-thick * t) * dt; let seen = here * open * ${ONE_IN};
-    if (F.keyDir.y > -0.02) { let k = F.keyColour.rgb * ahead; let p = clamp(dot(k, vec3f(0.33)) * seen, 0.14, 1.0); if (rnd() < p) { L += k / p * transmitted(P, coneDir(F.keyDir.xyz, vec2f(rnd(), rnd()), F.horizon.w), 3000.0); } }
+    if (F.keyDir.y > -0.02) { let k = F.keyColour.rgb * ahead; let p = clamp(dot(k, vec3f(0.33)) * seen, 0.14, 1.0); if (rnd() < p) { L += k / p * cloudOver(P) * transmitted(P, coneDir(F.keyDir.xyz, vec2f(rnd(), rnd()), F.horizon.w), 3000.0); } }
     let l = pickLamp(P, vec3f(0.0), rnd()); if (l.ok) { let e = l.at - P; let r = length(e); let k = min(l.e, vec3f(14.0)) * 0.32; let p = clamp(dot(k, vec3f(0.33)) * seen, 0.14, 1.0); if (r > 0.3 && rnd() < p) { L += k / p * transmitted(P, e / r, r - 0.3); } }
     S += L * here;
   }
