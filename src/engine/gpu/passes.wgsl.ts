@@ -31,7 +31,7 @@ fn lightHit(P: vec3f, n: vec3f) -> vec3f {
   let a = rnd(); let b = rnd(); return near + lampLight(P, n, vec3f(a, b, rnd())) * 2.0;
 }
 fn turned(u: vec2f, i: i32) -> vec2f { return fract(u + vec2f(f32(i) / F.topOffset.w, f32(i) * 0.61803399)); }
-fn direct(p: Pixel, i: i32) -> vec3f { let v = turned(p.u, i); let k = keyLight(p.O + F.keyDir.xyz * select(0.0, 0.06, p.worn), p.N, v, 3000.0); /* Past the stiff copy of what it hangs from. */ let l = lampLight(p.O, p.N, vec3f(rnd(), fract(v + 0.37))); return k + l + through(p); }
+fn direct(p: Pixel, i: i32) -> vec3f { let v = turned(p.u, i); let k = keyLight(p.O + F.keyDir.xyz * select(0.0, 0.06, p.worn), select(p.N, normalize(p.N + F.keyDir.xyz * 0.24), p.worn) /* light wanders through threads: cloth has no hard edge where it turns away */, v, 3000.0); /* Past the stiff copy of what it hangs from. */ let l = lampLight(p.O, p.N, vec3f(rnd(), fract(v + 0.37))); return k + l + through(p); }
 fn bounced(p: Pixel, i: i32) -> vec4f {
   let v = turned(p.u, i); let reach = F.topScale.w; let d = cosineDir(p.N, fract(v.yx + vec2f(0.61, 0.17))); let h = trace(p.O, d, reach); var B: vec3f;
   if (h.found) { B = min(h.albedo * lightHit(p.O + d * h.t + h.normal * 0.02, h.normal) + emissionOf(h), vec3f(6.0)); }
