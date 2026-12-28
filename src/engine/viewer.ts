@@ -41,7 +41,7 @@ export class Viewer {
   // The game's own shadow maps, for "maps" mode.
   readonly sun = new THREE.DirectionalLight(0xffffff, 1); private readonly fill = new THREE.HemisphereLight(0xffffff, 0x3a3226, 1); private readonly shadowFit = new ShadowFit(); private shadowsBuilt = false;
   private readonly spots: THREE.SpotLight[] = []; readonly glassMaterial: THREE.ShaderMaterial; private readonly glassScene = new THREE.Scene();
-  private readonly windNow = new THREE.Vector3(); private clockNow = 0;
+  private readonly windNow = new THREE.Vector3(); clockNow = 0;
   readonly gpu: GpuFrame | null; private wasOnGpu = false; private scaleNow = 1;
   constructor(readonly container: HTMLElement, lamps: LampSpec[], leafMap: THREE.Texture, gpu: Gpu | null) {
     RawTexture.device = gpu?.device ?? null;

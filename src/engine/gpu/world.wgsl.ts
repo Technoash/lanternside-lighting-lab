@@ -6,6 +6,7 @@ import { CAR_SIDE, CAR_TOP, CAR_USE, CAR_WGSL } from "./car.wgsl.js";
 import { GROWTH_WGSL, GUST_WGSL, LAWN } from "./grass.wgsl.js";
 import { HOLE, LEAFY, LETTERS, SEA, WEAR_WGSL, WORN } from "./surfaces.wgsl.js";
 import { EMISSION_WGSL, PROBES_WGSL, SKY_WGSL, SURFACE_WGSL } from "./light.wgsl.js";
+import { seaLook } from "./sea.wgsl.js";
 import { WET_WGSL } from "./rain.wgsl.js";
 export const MATERIAL_FLOATS = 16;
 export const NOISE_WGSL = /* wgsl */ `
@@ -52,7 +53,8 @@ const SOAKED = /* wgsl */ `if (F.rain.z + F.rain.w > 0.0 && (more == 2 || more =
   }`;
 export const worldWgsl = (o: { leaf: boolean; detail: boolean; moves: boolean; both?: boolean; posed?: boolean; /** Which layer of a hedge's leaves this is, out from its shape. */ shell?: number }): string => SURFACE_WGSL + EMISSION_WGSL + /* wgsl */ `
 struct Material { colour: vec4f, glow: vec4f, more: vec4f, car: vec4f }; // rgb, roughness; what it gives off, class; detail layer, repeats a metre, what rain or closeness does to it (1 wets, 2 skin, 3 cloth)
-${NOISE_WGSL}fn hash3(p: vec3f) -> f32 { return hash2(p.xy + p.z * vec2f(37.0, 17.0)); }
+${NOISE_WGSL}${o.detail ? seaLook("repeated") : ""}
+fn hash3(p: vec3f) -> f32 { return hash2(p.xy + p.z * vec2f(37.0, 17.0)); }
 fn smooth3(p: vec3f) -> f32 { let i = floor(p); let f = fract(p); let u = f * f * (3.0 - 2.0 * f); let a = mix(mix(hash3(i), hash3(i + vec3f(1.0, 0.0, 0.0)), u.x), mix(hash3(i + vec3f(0.0, 1.0, 0.0)), hash3(i + vec3f(1.0, 1.0, 0.0)), u.x), u.y); let b = mix(mix(hash3(i + vec3f(0.0, 0.0, 1.0)), hash3(i + vec3f(1.0, 0.0, 1.0)), u.x), mix(hash3(i + vec3f(0.0, 1.0, 1.0)), hash3(i + vec3f(1.0)), u.x), u.y); return mix(a, b, u.z); }
 struct Out { @builtin(position) clip: vec4f, @location(0) tint: vec3f, @location(1) at: vec3f, @location(2) n: vec3f, @location(3) now: vec4f, @location(4) was: vec4f, @location(5) @interpolate(flat) material: u32${o.leaf ? ", @location(6) leaf: vec2f" : ""}${o.posed ? ", @location(6) world: vec3f, @location(7) rim: f32" : ""}${o.moves ? ", @location(6) own: vec3f, @location(7) ownN: vec3f, @location(8) @interpolate(flat) mine: u32, @location(9) @interpolate(flat) fast: f32" : ""} };
 ${o.posed ? FABRIC_WGSL : ""}${o.detail ? GROWTH_WGSL : ""}
@@ -79,7 +81,7 @@ struct Surface { @location(0) colour: vec4f, @location(1) motion: vec4f };
   ${o.detail ? LAWN : ""}
   ${o.detail ? WORN : ""}
   // Where the town stands by the sea at nought: grass gives way to sand as the ground comes down to it, and what the waves reach is dark.
-  ${o.detail ? "if (F.rain.y > 0.5 && v.at.y < 2.0 && v.n.y > 0.5) { let q = v.at.xz; if (more == 5) { let bare = 1.0 - smoothstep(0.80, 1.15, v.at.y + (smooth2(q * 0.7) - 0.5) * 0.7); c = mix(c, vec3f(0.33, 0.275, 0.19) * (0.70 + 0.35 * smooth2(q * 8.0) + 0.15 * smooth2(q * 41.0)), bare); } let damp = 1.0 - smoothstep(0.16, 0.34, v.at.y + (smooth2(q * 0.5 + F.air.w * 0.03) - 0.5) * 0.16); c *= mix(1.0, 0.58, damp); rough = mix(rough, min(rough, 0.45), damp); }" : ""}
+  ${o.detail ? "if (F.rain.y > 0.5 && v.at.y < 2.0 && v.n.y > 0.5) { let q = v.at.xz; if (more == 5) { let bare = 1.0 - smoothstep(0.80, 1.15, v.at.y + (smooth2(q * 0.7) - 0.5) * 0.7); c = mix(c, vec3f(0.33, 0.275, 0.19) * (0.70 + 0.35 * smooth2(q * 8.0) + 0.15 * smooth2(q * 41.0)), bare); } var damp = 1.0 - smoothstep(0.16, 0.34, v.at.y + (smooth2(q * 0.5 + F.air.w * 0.03) - 0.5) * 0.16); if (F.sea.y > 0.5) { /* As far up as the last waves came, drying since. */ let left = waterAt(q, 0.0).shore.y; damp = smoothstep(0.02, 0.5, left); rough = mix(rough, 0.19, smoothstep(0.72, 0.97, left)); } c *= mix(1.0, 0.58, damp); rough = mix(rough, min(rough, 0.45), damp); }" : ""}
   ${o.leaf ? `if (more == ${LEAFY}) { c *= sprig.rgb * 1.45 * mix(vec3f(1.0), vec3f(0.50, 0.66, 0.46), smoothstep(0.92, 1.12, c.g / max(c.r, 1e-3))); /* green ones as deep as the hedge or crown they stand out from; blossom and autumn as they are */ c *= mix(vec3f(0.82, 0.9, 0.7), vec3f(1.18, 1.1, 1.0), smooth2(v.at.xz * 0.9 + v.at.y)); }` : ""}
   ${o.detail || o.leaf || o.posed ? "" : SEA}
   // Rain: ground darkens and shines; water lies flat where the ground dips, and mirrors. Only what faces up.

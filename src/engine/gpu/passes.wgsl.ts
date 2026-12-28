@@ -4,10 +4,11 @@
 // WebGL; only the last pass turns it over.
 import { DIM, PROBE_RAYS as RAYS } from "../lighting/probes.js";
 import { LEAF_ROUGH, WATER_ROUGH } from "./surfaces.wgsl.js";
+import { seaLook } from "./sea.wgsl.js";
 import { RAYS_WGSL, SKY_VIEW_WGSL, SKY_WGSL, SURFACE_WGSL } from "./light.wgsl.js";
 
-const PIXEL = /* wgsl */ `
-struct Pixel { P: vec3f, N: vec3f, O: vec3f, view: vec3f, coat: Coat, u: vec2f, pick: f32, sky: bool, skin: bool, worn: bool, leaf: bool, water: bool, gap: f32 };
+const PIXEL = seaLook("skySamp") + /* wgsl */ `
+struct Pixel { P: vec3f, N: vec3f, O: vec3f, view: vec3f, coat: Coat, u: vec2f, pick: f32, sky: bool, skin: bool, worn: bool, leaf: bool, water: bool, sea: bool, gap: f32 };
 // Skin's roughness is a number nothing else in the town has: that is how a pass knows it.
 const SKIN = 0.531;
 // Sun through what is thin (an ear, the edge of a nose), and only from behind: where skin merely turns from the sun the ray is out again at once, and that is no thin place. How thick it is along the way to the light is a ray's answer too.
@@ -29,7 +30,9 @@ fn skirtOf(P: vec3f, N: vec3f) -> f32 {
 fn pixelAt(at: vec2i) -> Pixel {
   var p: Pixel; let depth = textureLoad(gDepth, at, 0); p.sky = depth >= 1.0; if (p.sky) { return p; }
   let c = vec2f(at) + 0.5; p.P = worldAt(c / F.size.xy, depth); var view = p.P - F.eye.xyz; let dist = length(view); view /= dist; p.view = view; p.gap = dist;
-  p.N = octDecode(textureLoad(gMotion, at, 0).xy); if (dot(p.N, view) > 0.0) { p.N = -p.N; }
+  p.N = octDecode(textureLoad(gMotion, at, 0).xy); let seen = textureLoad(gColour, at, 0); p.sea = abs(seen.a - encodeSurface(${WATER_ROUGH}, 0.0)) < 0.002 && seen.g > 0.5;
+  // The far side of a wave still faces up, not down: what is turned away is only turned back to the edge. From under the water it is the surface's other side.
+  if (dot(p.N, view) > 0.0) { if (p.sea && F.sea.z <= 0.0) { p.N = normalize(p.N - view * (dot(p.N, view) + 0.03)); } else { p.N = -p.N; } }
   p.coat = decodeSurface(textureLoad(gColour, at, 0).a);
   // Skin is drawn and traced as one shape, so a ray may start close to it: a nose shades a cheek.
   p.skin = abs(p.coat.rough - SKIN) < 0.003; // Cloth on somebody has moved away from the stiff copy the rays know: start well clear of it.
@@ -51,7 +54,23 @@ fn lightSeen(P: vec3f, n: vec3f) -> vec3f { let near = probeLight(P + n * 0.25, 
 fn turned(u: vec2f, i: i32) -> vec2f { return fract(u + vec2f(f32(i) / F.topOffset.w, f32(i) * 0.61803399)); }
 /** Light in water: what lies on the bottom, dimmer and bluer the deeper it is, and the water's own glow. */
 fn grain2(p: vec2f) -> f32 { let i = floor(p); let f = fract(p); let u = f * f * (3.0 - 2.0 * f); let h = fract(sin(vec4f(dot(i, vec2f(12.99, 78.23)), dot(i + vec2f(1.0, 0.0), vec2f(12.99, 78.23)), dot(i + vec2f(0.0, 1.0), vec2f(12.99, 78.23)), dot(i + 1.0, vec2f(12.99, 78.23)))) * 43758.5); return mix(mix(h.x, h.y, u.x), mix(h.z, h.w, u.x), u.y); }
+/** Into the sea: the same, but where the rays no longer have the bed the waves' own map of it does, and what is thrown up in front of the light glows. */
+fn seaUnder(p: Pixel, v: vec2f) -> vec3f {
+  if (F.sea.z > 0.0) { return vec3f(0.0); } let d = normalize(refract(p.view, p.N, 0.75)); let w = waterAt(p.P.xz, 0.0); let sun = F.keyColour.rgb * max(0.0, F.keyDir.y) * cloudOver(p.P); let sky = skyRadiance(vec3f(0.0, 1.0, 0.0)); let lit = keySeen(p.O, v);
+  let thin = saturate(p.P.y * 0.9) * pow(saturate(0.5 + 0.5 * dot(normalize(p.view.xz + vec2f(1e-5)), normalize(F.keyDir.xz + vec2f(1e-5)))), 2.0) * saturate(1.2 - F.keyDir.y); let glow = (sun * (0.35 + 2.2 * thin * lit) + sky) * vec3f(0.012, 0.050, 0.054);
+  var t = 60.0; var ground = vec3f(0.27, 0.235, 0.165); let near = p.gap < 200.0; if (near) { let h = trace(p.O - p.N * 0.04, d, 24.0); if (h.found) { t = h.t; ground = select(h.albedo, mix(h.albedo, ground, 0.75), h.normal.y > 0.5); } } if (!near || t > 59.0) { let deep = max(p.P.y - w.shore.x, 0.02); if (w.shore.x > -8.5) { t = deep / max(-d.y, 0.25); } }
+  let gone = exp(-t * DRINKS); let deep = t * max(-d.y, 0.0); let q = p.P.xz + d.xz * t; let fine = 1.0 - smoothstep(20.0, 70.0, p.gap); let bent = q + F.keyDir.xz * deep * 0.6 / max(F.keyDir.y, 0.3); var gather = 1.0; if (fine > 0.0) { gather = mix(1.0, 0.80 + 0.80 * netOf(bent, F.air.w) * exp(-deep * 0.3), fine * smoothstep(0.02, 0.35, deep)); }
+  return ground * (0.9 + 0.2 * grain2(q * 0.7)) * (sun * lit * gather * exp(-deep * DRINKS) + sky * 0.8) * gone + glow * (1.0 - gone.g);
+}
+/** Seen from below: straight up a round window onto the world, bent small, and past its edge a mirror of the bed. */
+fn fromBelow(p: Pixel) -> vec4f {
+  let up = refract(p.view, p.N, 1.333); let sky = skyRadiance(vec3f(0.0, 1.0, 0.0)); let sun = F.keyColour.rgb * max(0.0, F.keyDir.y); let glow = (sun * 0.35 + sky) * vec3f(0.018, 0.075, 0.081);
+  let r = normalize(reflect(p.view, p.N)); let h = trace(p.P + p.N * 0.05, r, 24.0); var back = glow; if (h.found) { let at = p.P + r * h.t; back = mix(glow, h.albedo * (sun * (0.4 + netOf(at.xz, F.air.w)) + sky) * exp(-max(0.0, -at.y) * DRINKS), exp(-h.t * DRINKS)); } if (dot(up, up) < 0.5) { return vec4f(back, 1.0 + min(h.t, 60.0)); }
+  let d = normalize(up); let c = saturate(dot(d, -p.N)); let k = pow(1.0 - c, 4.0); let m = trace(p.P - p.N * 0.05, d, 260.0); var over = min(skyRadiance(d), vec3f(6.0)) + min(F.keyColour.rgb * 160.0 * pow(saturate(dot(d, F.keyDir.xyz)), 700.0), vec3f(40.0)) * cloudOver(p.P); if (m.found) { over = min(m.albedo * lightSeen(p.P - p.N * 0.05 + d * m.t + m.normal * 0.02, m.normal) + emissionOf(m), vec3f(6.0)); }
+  return vec4f(mix(over, back, k), 100.0);
+}
 fn under(p: Pixel, v: vec2f) -> vec3f {
+  if (p.sea) { return seaUnder(p, v); }
   let d = normalize(refract(p.view, p.N, 0.75)); let h = trace(p.O - p.N * 0.04, d, 24.0); let sun = F.keyColour.rgb * max(0.0, F.keyDir.y) * cloudOver(p.P); let sky = skyRadiance(vec3f(0.0, 1.0, 0.0)); let glow = (sun * 0.35 + sky) * vec3f(0.010, 0.042, 0.050); if (!h.found) { return glow; }
   let gone = exp(-h.t * vec3f(0.42, 0.13, 0.10)); let deep = max(0.0, h.t * -d.y); let at = p.P + d * h.t; let t = F.air.w * 0.7; let w = at.xz * 3.4 + grain2(at.xz * 0.9) * 2.0; let net = pow(saturate(1.0 - abs(sin(w.x + sin(w.y * 1.3 + t) * 1.2 + t * 0.6) + sin(w.y * 1.15 + sin(w.x * 1.2 - t) * 1.1)) * 0.75), 3.0) * exp(-deep * 0.5) * smoothstep(0.03, 0.4, deep) * (1.0 - smoothstep(12.0, 45.0, p.gap));
   // Whatever the land is made of, its bed is silt: grass and paths stop at the water's edge.
@@ -65,7 +84,8 @@ fn direct(p: Pixel, i: i32) -> vec3f { let v = turned(p.u, i); if (p.water) { re
   // A leaf lets light through: lit from behind it glows, yellower than from in front.
   if (p.leaf) { let c = dot(p.N, F.keyDir.xyz); /* What sun gets into a crown is passed on from leaf to leaf: some rays start past the next few. */ let k = keyLight(p.O + F.keyDir.xyz * (0.12 + 0.6 * v.y * v.y), F.keyDir.xyz, fract(v.yx * vec2f(7.0, 1.0)), 3000.0); let l = lampLight(p.O, p.N, vec3f(fract(p.pick + f32(i) * 0.61803399), fract(v + 0.37))); return k * (max(c, 0.0) * 0.82 + max(-c, 0.0) * vec3f(0.62, 0.66, 0.20) + 0.06) + l; } let k = keyLight(p.O + F.keyDir.xyz * select(0.0, 0.06, p.worn), select(p.N, normalize(p.N + F.keyDir.xyz * 0.24), p.worn) /* light wanders through threads: cloth has no hard edge where it turns away */, v, 3000.0); /* Past the stiff copy of what it hangs from. */ let l = lampLight(p.O, p.N, vec3f(fract(p.pick + f32(i) * 0.61803399), fract(v + 0.37))); return k + l + through(p); }
 /** Light from all round. For water, which has none, how deep it is instead: compose() lets the shallows lose their shine. */
-fn bounced(p: Pixel, i: i32) -> vec4f { if (p.water) { let d = trace(p.P + vec3f(0.0, 0.01, 0.0), vec3f(0.0, -1.0, 0.0), 0.6); return vec4f(vec3f(select(1.0, saturate((d.t - 0.01) / 0.5), d.found)), 1.0); }
+fn bounced(p: Pixel, i: i32) -> vec4f { if (p.sea) { /* For the sea, what falls on its foam. */ let up = normalize(p.N + vec3f(0.0, 0.6, 0.0)); let k = keyLight(p.O, up, turned(p.u, i), 400.0); return vec4f(k + probeLight(p.O + vec3f(0.0, 0.3, 0.0), vec3f(0.0, 1.0, 0.0), 0.667), 1.0); }
+  if (p.water) { let d = trace(p.P + vec3f(0.0, 0.01, 0.0), vec3f(0.0, -1.0, 0.0), 0.6); return vec4f(vec3f(select(1.0, saturate((d.t - 0.01) / 0.5), d.found)), 1.0); }
   let v = turned(p.u, i); let reach = F.topScale.w; var q = fract(v.yx + vec2f(0.61, 0.17)); var N = p.N; var O = p.O; /* A leaf is lit on both its sides: every other ray asks behind it, and each stands for two. */ if (p.leaf) { q.x *= 2.0; if (q.x >= 1.0) { q.x -= 1.0; N = -N; O = p.P * 2.0 - O; } } let d = cosineDir(N, q); let h = trace(O, d, reach); var B: vec3f;
   if (h.found) { B = min(h.albedo * lightHit(O + d * h.t + h.normal * 0.02, h.normal) + emissionOf(h), vec3f(6.0)); }
   else { let e = O + d * reach; if (probeRing(e) >= 0) { B = probeLight(e, d, 1.0); } else { B = skyRadiance(d); } }
@@ -74,6 +94,7 @@ fn bounced(p: Pixel, i: i32) -> vec4f { if (p.water) { let d = trace(p.P + vec3f
 fn glossy(p: Pixel) -> bool { return F.flags.z > 0.5 && p.coat.rough < 0.4 && p.coat.glow == 0.0; }
 /** Its light, and one more than how far away what it shows is. */
 fn mirrored(p: Pixel) -> vec4f {
+  if (p.sea && F.sea.z > 0.0) { return fromBelow(p); }
   let N = p.N;
   var r = coneDir(reflect(p.view, N), p.u, p.coat.rough * p.coat.rough * 1.5); if (dot(r, p.N) < 0.01) { r = normalize(r + p.N * 0.05); }
   // The sea leans every way: what would look into it looks along it.
@@ -273,13 +294,22 @@ ${near ? block(stride, [{ name: "nearD", type: "vec3f", read: "textureLoad(tDire
     if (gw > 1.2) { g1 /= gw; let lr = dot(r.rgb, vec3f(0.33)); let farR = (1.2 + n * 0.12) * sqrt(max(g2 / gw - g1 * g1, 0.0)) + 0.06 * g1; sumR += r.rgb * (min(lr, g1 + farR) / max(lr, 1e-5) - 1.0); } }` : ""}
   textureStore(oDirect, at, vec4f(sumD / wd, n)); textureStore(oBounce, at, vec4f(sumB / wb, b.a)); textureStore(oMirror, at, vec4f(sumR / wr, r.a));
 }`; };
-export const COMPOSE = SURFACE_WGSL + SKY_WGSL + SKY_VIEW_WGSL + /* wgsl */ `
+export const COMPOSE = SURFACE_WGSL + SKY_WGSL + SKY_VIEW_WGSL + seaLook("skySamp") + /* wgsl */ `
+/** The view through water: what it takes from things, and the sun coming down through it in shafts, each hung from a bright place in the net the waves make. */
+fn drowned(c0: vec3f, v: vec3f, dist: f32, at: vec2f) -> vec3f {
+  let top = F.eye.y + F.sea.z; let S = normalize(refract(-F.keyDir.xyz, vec3f(0.0, 1.0, 0.0), 0.75)); let sun = F.keyColour.rgb * max(0.0, F.keyDir.y); let sky = skyRadiance(vec3f(0.0, 1.0, 0.0)); let far = min(dist, 45.0); let thick = DRINKS * 0.62;
+  let ahead = dot(v, -S); let toward = 0.35 + 1.5 * pow(saturate(ahead), 6.0) + 0.35 * saturate(ahead); var air = vec3f(0.0); let u = fract(52.9829189 * fract(dot(at + 5.588238 * (F.eye.w % 64.0), vec2f(0.06711056, 0.00583715))));
+  for (var i = 0; i < 14; i++) { let a = (f32(i) + u) / 14.0; let t = far * a * a; let dt = far * 2.0 * a / 14.0; let P = F.eye.xyz + v * t; let deep = max(0.0, top - P.y); let q = P.xz - S.xz * deep / min(S.y, -0.2) * -1.0; let beam = netOf(q * 0.42, F.air.w * 0.6); let lit = exp(-(deep + t) * thick); air += (sun * toward * (0.25 + 2.0 * beam * beam * exp(-deep * 0.07)) + sky * 0.9) * lit * dt; }
+  return c0 * exp(-dist * thick) + air * vec3f(0.0045, 0.0135, 0.0150);
+}
 ${HEAD}
-  let depth = textureLoad(gDepth, at, 0); var v = worldAt(vUv, depth) - F.eye.xyz; let dist = length(v); v /= dist; if (depth >= 1.0) { textureStore(oLit, at, vec4f(skyView(v), 1.0)); return; }
-  let g = textureLoad(gColour, at, 0); let m = textureLoad(gMotion, at, 0); let base = g.rgb * g.rgb; let N = octDecode(m.xy); let coat = decodeSurface(g.a);
-  let D4 = textureLoad(tDirect, at, 0); let D = D4.rgb; let B = textureLoad(tBounce, at, 0).rgb; let water = abs(coat.rough - ${WATER_ROUGH}) < 0.003; var c = base * (D + select(B, vec3f(0.0), water)); if (coat.glow > 0.0) { c = base * coat.glow; }
+  let depth = textureLoad(gDepth, at, 0); var v = worldAt(vUv, depth) - F.eye.xyz; let dist = length(v); v /= dist; if (depth >= 1.0) { textureStore(oLit, at, vec4f(select(skyView(v), drowned(vec3f(0.0), v, 200.0, vec2f(at)), F.sea.z > 0.0), 1.0)); return; }
+  let g = textureLoad(gColour, at, 0); let m = textureLoad(gMotion, at, 0); var base = g.rgb * g.rgb; let N = octDecode(m.xy); let coat = decodeSurface(g.a);
+  let D4 = textureLoad(tDirect, at, 0); let D = D4.rgb; var B = textureLoad(tBounce, at, 0).rgb; let water = abs(coat.rough - ${WATER_ROUGH}) < 0.003; let sea = water && base.g > 0.5; let foam = select(0.0, base.r, sea); let heap = base.b; let fell = B; if (sea) { B = vec3f(1.0 - foam); } if (water) { base = vec3f(1.0); } let P = F.eye.xyz + v * dist; let sunk = F.sea.z > 0.0 && !water;
+  var D2 = D; if (sunk) { let deep = max(0.0, F.eye.y + F.sea.z - P.y); D2 *= exp(-deep * DRINKS) * (0.55 + 1.5 * netOf(P.xz + F.keyDir.xz / max(F.keyDir.y, 0.3) * deep * 0.6, F.air.w) * exp(-deep * 0.12)); B *= exp(-deep * DRINKS); }
+  var c = base * (D2 + select(B, vec3f(0.0), water)); if (sea) { c = mix(c, fell * 0.62 * heap, foam); } if (coat.glow > 0.0) { c = base * coat.glow; }
   if (coat.rough < 0.4 && coat.glow == 0.0) { let k = 1.0 - max(0.0, abs(dot(v, N))); c = mix(c, textureLoad(tMirror, at, 0).rgb, (0.04 + 0.96 * k * k * k * k * k) * (1.0 - smoothstep(0.355, 0.4, coat.rough)) /* a drying road loses its reflections by degrees */ * select(1.0, smoothstep(0.02, 0.45, B.r), water)); }
-  c = haze(c, v, dist); let view = i32(F.flags.w);
+  if (F.sea.z > 0.0) { if (sea) { c = textureLoad(tMirror, at, 0).rgb; } c = drowned(c, v, dist, vec2f(at)); } else { c = haze(c, v, dist); } let view = i32(F.flags.w);
   switch (view) { case 1: { c = D + B; } case 2: { c = B; } case 3: { c = D; } case 4: { c = vec3f(0.5) + vec3f(m.zw * 40.0, 0.0); } case 5: { c = N * 0.5 + 0.5; } case 7: { c = select(vec3f(D4.a / 64.0), vec3f(1.0, 0.1, 0.1), D4.a < 3.0); } default: {} }
   textureStore(oLit, at, vec4f(c, 1.0));
 }`;
