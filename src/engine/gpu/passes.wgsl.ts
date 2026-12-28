@@ -288,7 +288,7 @@ var<workgroup> part: array<vec2f, 64>;
   part[row] = sum; workgroupBarrier(); if (row != 0u) { return; }
   var whole = vec2f(0.0); for (var i = 0; i < 64; i++) { whole += part[i]; } let now = whole.x / whole.y; eye4.x = mix(eye4.x, now, F.keyDir.w);
   // What the lens is focused on: whatever is in the middle, nearest first. And how much of the sun it can see.
-  var f = 0.0; var fw = 0.0; for (var i = 0; i < 81; i++) { let o = (vec2f(f32(i % 9), f32(i / 9)) - 4.0) / 4.0; let d = textureLoad(gDepth, vec2i((vec2f(0.5, 0.52) + o * vec2f(0.075, 0.10)) * F.size.xy), 0); let z = 1.0 / select(viewDepthOf(d), 400.0, d >= 1.0); let k = (1.2 - dot(o, o) * 0.5) * (0.05 + z); f += z * k; fw += k; } eye4.y = mix(eye4.y, f / fw, min(1.0, F.keyDir.w * 3.0));
+  var f = 0.0; var fw = 0.0; for (var i = 0; i < 81; i++) { let o = (vec2f(f32(i % 9), f32(i / 9)) - 4.0) / 4.0; let d = textureLoad(gDepth, vec2i((vec2f(0.5, 0.52) + o * vec2f(0.075, 0.10)) * F.size.xy), 0); let z = 1.0 / select(viewDepthOf(d), 400.0, d >= 1.0); /* Much the nearest counts, or a cheek with a street behind it puts the focus between the two, on nothing. */ let near = 0.05 + z; let k = (1.2 - dot(o, o) * 0.5) * near * near * near; f += z * k; fw += k; } eye4.y = mix(eye4.y, f / fw, min(1.0, F.keyDir.w * 3.0));
   let s = F.stillVP * vec4f(F.keyDir.xyz, 0.0); var seen = 0.0; if (s.w > 0.0 && F.keyColour.r > 0.2) { let at = s.xy / s.w * 0.5 + 0.5; for (var i = 0; i < 25; i++) { let q = at + (vec2f(f32(i % 5), f32(i / 5)) - 2.0) * vec2f(0.004, 0.007); if (all(q > vec2f(0.0)) && all(q < vec2f(1.0)) && textureLoad(gDepth, vec2i(q * F.size.xy), 0) >= 1.0) { seen += smoothstep(8.0, 30.0, dot(textureSampleLevel(picture, linear, at, 0.0).rgb, vec3f(0.33))) / 25.0; } } } eye4.z = mix(eye4.z, seen, min(1.0, F.keyDir.w * 8.0));
   // An eye that opened for every cloud would hide it. It lets some of the shade stand: most under a passing cloud, less under a sky grey all over.
   let day = smoothstep(0.2, 1.0, F.keyColour.r); let dim = mix(0.66, 0.86, saturate(F.cloudy.w * 3.0 - 2.0)); eye4.w = mix(eye4.w, mix(1.0, mix(dim, 1.0, cloudOver(F.eye.xyz)), day), min(1.0, F.keyDir.w * 3.0));
@@ -309,10 +309,12 @@ fn finish(c0: vec3f, uv: vec2f) -> vec3f {
 }
 fn eyeOpen() -> f32 { return eye4.w * clamp(F.ground.w * pow(F.meter.x / max(exp(eye4.x) * F.ground.w, 1e-4), F.meter.y), F.ground.w * F.meter.z, max(F.meter.w, F.ground.w)); }
 // Hair is laid on after the lens, so a head that is out of focus has its hair softened here.
+/** How far a point spreads, as the lens pass has it (coc in extras.wgsl.ts). */
+fn spread(z: f32) -> f32 { if (F.shot.y > 0.0) { return min(abs(1.0 / z - F.shot.x) * F.shot.y, 0.018); } if (F.camera.x <= 0.0) { return 0.0; } let f = max(eye4.y, 0.02); return min(abs(1.0 / z - f) * 0.0055 * smoothstep(4.5, 1.1, 1.0 / f), 0.012); }
 fn hairAt(q: vec2f) -> vec4f {
-  let h = textureSampleLevel(hair, linear, q, 0.0); if (F.shot.y <= 0.0) { return h; } let uv = F.crop.xy + q * F.crop.zw; var z = 1.0; var best = 1e9;
+  let h = textureSampleLevel(hair, linear, q, 0.0); if (F.shot.y <= 0.0 && (F.camera.x <= 0.0 || eye4.y < 0.23)) { return h; } let uv = F.crop.xy + q * F.crop.zw; var z = 1.0; var best = 1e9;
   for (var k = 0; k < 2; k++) { let s = F.stillVP * (F.head[k] * vec4f(0.0, 1.6, 0.0, 1.0)); if (s.w < 0.1) { continue; } let d = distance((s.xy / s.w * 0.5 + 0.5 - uv) * s.w, vec2f(0.0)); if (d < best) { best = d; z = s.w; } }
-  let c = min(abs(1.0 / z - F.shot.x) * F.shot.y, 0.018); if (c * F.size.w < 1.0) { return h; } var sum = h; for (var i = 0; i < 12; i++) { let a = f32(i) * 2.39996; sum += textureSampleLevel(hair, linear, q + vec2f(cos(a) * F.size.w / F.size.z, sin(a)) * c * sqrt((f32(i) + 0.5) / 12.0) / F.crop.zw, 0.0); } return sum / 13.0;
+  let c = spread(z); if (c * F.size.w < 1.0) { return h; } var sum = h; for (var i = 0; i < 12; i++) { let a = f32(i) * 2.39996; sum += textureSampleLevel(hair, linear, q + vec2f(cos(a) * F.size.w / F.size.z, sin(a)) * c * sqrt((f32(i) + 0.5) / 12.0) / F.crop.zw, 0.0); } return sum / 13.0;
 }
 fn screen(p0: vec2i, e: f32) -> vec3f { let p = clamp(p0, vec2i(0), vec2i(F.size.zw) - 1); var c = textureLoad(picture, p, 0).rgb; let uv = (vec2f(p) + 0.5) / F.size.zw;
   if (F.camera.x > 0.0) { let b = textureSampleLevel(blurred, linear, uv, 0.0); if (b.a > 0.0) { c = mix(c, b.rgb, b.a); } }
