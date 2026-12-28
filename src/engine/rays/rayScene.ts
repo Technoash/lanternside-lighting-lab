@@ -57,16 +57,12 @@ export class RayScene {
     let nodeAt = 0, triAt = 0;
     for (const { structure: s, quant } of list) {
       const root = nodeRow * NODES_PER_ROW + nodeAt, nodes = relocate(s.nodes, root, 0);
-      this.offsetTriangles(nodes, s.nodeCount, triRow * WIDTH + triAt * 3);
+      offsetTriangles(nodes, s.nodeCount, triRow * WIDTH + triAt * 3);
       n.set(nodes, nodeAt * 8); t.set(s.tris, triAt * 12); nodeAt += s.nodeCount; triAt += s.triCount;
       out.push({ root, quant, nodeRow, nodeRows, triRow, triRows, triangles: s.triCount });
     }
     this.nodes.write(nodeRow, n); this.tris.write(triRow, t); this.triangles += triCount; this.nodeCount += nodeCount;
     return out;
-  }
-  /** A leaf's link becomes the first texel of its first triangle. */
-  private offsetTriangles(n: Uint32Array, count: number, base: number): void {
-    for (let i = 3; i < count * 8; i += 4) { const l = n[i]!; if (l & 0x80000000 && (l >>> 26) & 31) n[i] = ((l & 0xfc000000) | ((l & 0x03ffffff) * 3 + base)) >>> 0; }
   }
   release(p: Placed): void { this.nodeRows.give(p.nodeRow, p.nodeRows); this.triRows.give(p.triRow, p.triRows); this.triangles -= p.triangles; }
 
@@ -106,8 +102,12 @@ export class RayScene {
     this.nodes.write(0, row);
   }
 }
+/** A leaf's link becomes the first texel of its first triangle. */
+export function offsetTriangles(n: Uint32Array, count: number, base: number): void {
+  for (let i = 3; i < count * 8; i += 4) { const l = n[i]!; if (l & 0x80000000 && (l >>> 26) & 31) n[i] = ((l & 0xfc000000) | ((l & 0x03ffffff) * 3 + base)) >>> 0; }
+}
 const M = new THREE.Matrix4(), C = new THREE.Vector3();
-function writeInstance(out: Float32Array, i: number, it: Instance): Box {
+export function writeInstance(out: Float32Array, i: number, it: Instance): Box {
   const { min, size } = it.structure.quant, e = M.copy(it.matrix).invert().elements, o = i * 16;
   for (let r = 0; r < 3; r++) { const s = 65535 / size[r]!; out[o + r * 4] = e[r]! * s; out[o + r * 4 + 1] = e[4 + r]! * s; out[o + r * 4 + 2] = e[8 + r]! * s; out[o + r * 4 + 3] = (e[12 + r]! - min[r]!) * s; }
   out[o + 12] = it.structure.root; out[o + 13] = it.colour ?? 0;
