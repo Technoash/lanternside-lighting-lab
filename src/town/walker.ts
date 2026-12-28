@@ -2,7 +2,7 @@
 // (jump, vault, climb, fall), which are recordings bent to fit what is in the way.
 import * as THREE from "three";
 import { blend, copyPose, Moves, pose, Seam, type Pose } from "./motion.js";
-export interface Ground { /** Height of what is under a point, or null for nothing near. */ under(p: THREE.Vector3, from: number, reach: number): number | null; /** Distance to a wall this way, or null. */ ahead(p: THREE.Vector3, dir: THREE.Vector3, reach: number): number | null }
+export interface Ground { /** Height of what is under a point, or null for nothing near. */ under(p: THREE.Vector3, from: number, reach: number): number | null; /** Distance to a wall this way, or null, and which way it faces. */ ahead(p: THREE.Vector3, dir: THREE.Vector3, reach: number, normal?: THREE.Vector3): number | null }
 type Clip = ReturnType<Moves["clip"]>;
 /** The fastest each is recorded running steadily, metres a second. */ const RUN = [3.6, 4.0];
 const LN2 = 0.6931, TAU = Math.PI * 2, wrap = (a: number): number => a - TAU * Math.round(a / TAU), clamp = THREE.MathUtils.clamp, smooth = THREE.MathUtils.smoothstep;
@@ -50,7 +50,15 @@ export class Walker {
     const { goal, vel, acc, want, at } = this, path: number[] = [], heads: number[] = [], c = Math.cos(this.yaw), s = Math.sin(this.yaw), asks = want.lengthSq() > 0.02, to = asks ? Math.atan2(want.x, want.z) : this.face; for (const u of [1 / 3, 2 / 3, 1]) { const t = u / this.rate, e = Math.exp(-y * t), one = (k: "x" | "z"): number => { const j0 = vel[k] - want[k], j1 = acc[k] + j0 * y; return e * (-j1 / (y * y) + (-j0 - j1 * t) / y) + j1 / (y * y) + j0 / y + want[k] * t + goal[k] - at[k]; }, x = one("x"), z = one("z"), h = wrap(this.face + wrap(to - this.face) * (1 - Math.exp(-6.5 * t)) - this.yaw); path.push(x * c - z * s, x * s + z * c); heads.push(Math.sin(h), Math.cos(h)); }
     const now = this.clip.kind === "move" ? (this.clip.first + Math.floor(this.t)) * 2 + this.side : -1, got = this.moves.find(this.moves.ask(this.shown, this.was, dt * this.rate, [...path, ...heads]), must ? -1 : now), f = this.moves.frame(got.id); if (f.clip === this.clip && f.side === this.side && Math.abs(f.at - this.t) < 6 && !must) return; this.cut(f.clip, f.at, f.side, 0.13, dt);
   }
-  private slide(p: THREE.Vector3, v: THREE.Vector3, dt: number): void { for (const [x, z] of [[v.x, 0], [0, v.z]] as const) { const l = Math.hypot(x, z) * dt; if (l < 1e-5) continue; const d = new THREE.Vector3(x, 0, z).normalize(); if ([0.5, 1.2].some((h) => this.ground.ahead(p.clone().setY(p.y + h), d, l + 0.3) !== null)) { if (x) v.x = 0; else v.z = 0; } else p.addScaledVector(d, l); } }
+  /** Along walls, whichever way they face, and never nearer than a shoulder: what is taken from the speed is only the part of it that goes into the wall. */
+  private slide(p: THREE.Vector3, v: THREE.Vector3, dt: number): void {
+    const n = new THREE.Vector3(), d = new THREE.Vector3(), from = new THREE.Vector3(), wall = new THREE.Vector3();
+    for (let turn = 0; ; turn++) {
+      const l = Math.hypot(v.x, v.z); if (l * dt < 1e-5) return; if (turn === 4) { v.x = v.z = 0; return; } d.set(v.x / l, 0, v.z / l); let room = 1e9, into = 0;
+      for (const h of [0.5, 1.2]) for (const s of [0, -0.2, 0.2]) { const far = this.ground.ahead(from.set(p.x + d.z * s, p.y + h, p.z - d.x * s), d, l * dt + 0.75, n); if (far === null) continue; n.y = 0; if (n.lengthSq() < 1e-6) continue; n.normalize(); let c = d.dot(n); if (c > 0) { n.negate(); c = -c; } const gap = far * -c - 0.28 + (s ? 0.08 : 0); if (gap < room && l * dt * -c > Math.max(0, gap)) { room = gap; into = l * -c; wall.copy(n); } }
+      if (room === 1e9) { p.addScaledVector(d, l * dt); return; } const off = into - Math.max(0, room) / dt + 1e-4; v.x += wall.x * off; v.z += wall.z * off;
+    }
+  }
   private special(dt: number): void {
     const { at } = this; this.grip *= Math.exp(-14 * dt); this.loose = true; if (this.act === "climb") { this.climb(dt); return; }
     const [a, b] = this.clip.air!, air = this.t >= a && this.t < b, f = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw)); if (!this.hold) this.t += dt * 30; this.moves.sample(this.clip, this.t, this.side, this.raw); copyPose(this.shown, this.was); copyPose(this.raw, this.shown); this.seam.apply(this.shown, dt);

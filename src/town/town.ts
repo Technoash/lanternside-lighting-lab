@@ -10,7 +10,7 @@ import { isClearGlass, isDecal, specOf } from "./materials.js";
 import type { Built, ExtraBox, Manifest, Part, Request, TileSpec } from "./types.js";
 
 export type Mode = "rays" | "maps";
-interface Loaded { spec: TileSpec; group: THREE.Group; placed: Placed | null; collision: { bvh: MeshBVH; box: THREE.Box3; made: { mat: string; end: number }[] } | null; interiors: THREE.Mesh[]; triangles: number }
+interface Loaded { spec: TileSpec; group: THREE.Group; placed: Placed | null; collision: { bvh: MeshBVH; box: THREE.Box3; made: { mat: string; end: number }[]; /** Its clear glass, which light goes through and people do not. */ panes: MeshBVH | null } | null; interiors: THREE.Mesh[]; triangles: number }
 interface Proto { near: Part[]; quant: Built["quant"]; placed: Placed | null; radius: number; sets: { meshes: THREE.InstancedMesh[]; from: number; to: number }[]; at: { m: THREE.Matrix4; p: THREE.Vector3; tile: string }[] }
 /** Lanternside's tiles, 100 m, lettered from its west edge; another world says its own in its manifest. */
 const GRID = { x0: -400, z0: -400, size: 100, nx: 8, nz: 8 };
@@ -98,7 +98,9 @@ export class Town {
       const boards = b!.parts.filter((p) => p.mat === "signage.face").flatMap((p) => boardsIn(p.vertices, p.index, b!.quant.min, b!.quant.size)).filter((x) => x.w > 0.9); const set = boards.map((board) => { const words = Signs.shop(board.at, this.manifest.buildings); return { board, words, face: Signs.face(words) }; }).sort((a, c) => c.board.w * c.board.h - a.board.w * a.board.h), kept: typeof set = []; for (const s of set) if (!kept.some((k) => k.words === s.words && k.board.n.dot(s.board.n) > 0.5 && k.board.at.distanceTo(s.board.at) < 14)) kept.push(s); if (kept.length) this.words(this.signs.letter(kept), spec.name);
       const placed = b!.structure ? this.rays.place(b!.structure, b!.quant) : null; this.built.ms += b!.ms; this.built.tiles++; if (b!.cached) this.built.cached++;
       let collision: Loaded["collision"] = null;
-      if (b!.collision) { const c = b!.collision, g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(c.positions, 3)); g.setIndex(new THREE.BufferAttribute(c.index, 1)); const bvh = MeshBVH.deserialize({ roots: c.roots, index: c.index, indirectBuffer: c.order } as never, g, { setIndex: false } as never); collision = { bvh, made: c.made, box: new THREE.Box3(new THREE.Vector3(...b!.quant.min), new THREE.Vector3(...b!.quant.min.map((v, k) => v + b!.quant.size[k]!))) }; }
+      if (b!.collision) { const c = b!.collision, g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(c.positions, 3)); g.setIndex(new THREE.BufferAttribute(c.index, 1)); const bvh = MeshBVH.deserialize({ roots: c.roots, index: c.index, indirectBuffer: c.order } as never, g, { setIndex: false } as never); const glass = b!.parts.filter((p) => isClearGlass(p.mat) && p.index.length); let panes: MeshBVH | null = null;
+        if (glass.length) { const at = new Float32Array(glass.reduce((n, p) => n + p.index.length, 0) * 3); let i = 0; for (const p of glass) { const u = new Uint16Array(p.vertices.buffer, p.vertices.byteOffset); for (const v of p.index) for (let k = 0; k < 3; k++) at[i++] = b!.quant.min[k]! + (u[v * 8 + k]! / 65535) * b!.quant.size[k]!; } const pg = new THREE.BufferGeometry(); pg.setAttribute("position", new THREE.BufferAttribute(at, 3)); panes = new MeshBVH(pg); }
+        collision = { bvh, panes, made: c.made, box: new THREE.Box3(new THREE.Vector3(...b!.quant.min), new THREE.Vector3(...b!.quant.min.map((v, k) => v + b!.quant.size[k]!))) }; }
       this.tiles.set(spec.name, { spec, group, placed, collision, interiors, triangles }); this.root.add(group);
       this.rays.setStatic(spec.name, [...(placed ? [{ structure: placed, matrix: new THREE.Matrix4() }] : []), ...this.protos.flatMap((p) => (p.placed ? p.at.filter((a) => a.tile === spec.name).map((a) => ({ structure: p.placed!, matrix: a.m })) : []))]);
       this.onChange(b!.quant.min, b!.quant.min.map((v, k) => v + b!.quant.size[k]!));
@@ -140,4 +142,19 @@ export class Town {
     for (const t of this.tiles.values()) { if (!t.collision) continue; this.ray.set(o, d); if (!t.collision.box.containsPoint(o) && (!this.ray.intersectBox(t.collision.box, hit) || hit.distanceTo(o) > far)) continue; const h = t.collision.bvh.raycastFirst(this.ray, THREE.DoubleSide); if (h && h.distance < far && (!best || h.distance < best.distance)) best = { distance: h.distance, normal: h.face!.normal.clone(), mat: t.collision.made.find((m) => h.faceIndex! < m.end)?.mat ?? "" }; }
     return best;
   }
+  /** Everything on wheels (vehicles.ts), so that nobody walks through a car. */ blocks: Block[] = [];
+  /** The nearest thing a body can't pass: the town, its glass, and cars. For a camera, only what is standing still, or each car going by would push it about. */
+  block(o: THREE.Vector3, d: THREE.Vector3, far: number, still = false): { distance: number; normal: THREE.Vector3 } | null {
+    let best: { distance: number; normal: THREE.Vector3 } | null = this.cast(o, d, far);
+    for (const t of this.tiles.values()) { const g = t.collision?.panes; if (!g) continue; this.ray.set(o, d); if (!t.collision!.box.containsPoint(o) && !this.ray.intersectsBox(t.collision!.box)) continue; const h = g.raycastFirst(this.ray, THREE.DoubleSide); if (h && h.distance < far && (!best || h.distance < best.distance)) best = { distance: h.distance, normal: h.face!.normal.clone() }; }
+    for (const b of this.blocks) {
+      if (!b.root.visible || (still && Math.abs(b.speed) > 0.5)) continue; const x = o.x - b.root.position.x, z = o.z - b.root.position.z; if (x * x + z * z > (far + 3.2) ** 2) continue;
+      // Into the car's own frame, where it is two boxes: the body, and the cabin on it. From inside one there is no way in, only out.
+      const c = Math.cos(b.heading), s = Math.sin(b.heading), p = [x * c - z * s, o.y - b.root.position.y, x * s + z * c], v = [d.x * c - d.z * s, d.y, d.x * s + d.z * c];
+      for (const [lo, hi] of b.boxes) { let a = -1e9, e = 1e9, axis = 0; for (let k = 0; k < 3; k++) { if (Math.abs(v[k]!) < 1e-7) { if (p[k]! < lo[k]! || p[k]! > hi[k]!) a = 1e9; continue; } const t0 = (lo[k]! - p[k]!) / v[k]!, t1 = (hi[k]! - p[k]!) / v[k]!; if (Math.min(t0, t1) > a) { a = Math.min(t0, t1); axis = k; } e = Math.min(e, Math.max(t0, t1)); } if (a < 0 || a > e || a >= far || (best && a >= best.distance)) continue; const n = [0, 0, 0]; n[axis] = -Math.sign(v[axis]!); best = { distance: a, normal: new THREE.Vector3(n[0]! * c + n[2]! * s, n[1]!, -n[0]! * s + n[2]! * c) }; }
+    }
+    return best;
+  }
 }
+/** Something that moves and is solid, as boxes in its own frame (its front is -z). */
+export interface Block { root: THREE.Object3D; heading: number; speed: number; boxes: [number[], number[]][] }

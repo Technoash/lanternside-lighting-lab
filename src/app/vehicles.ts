@@ -23,8 +23,10 @@ export class Car {
         const g = p.geometry; const m = new THREE.Mesh(g, pair.rays); m.userData.pair = pair; m.matrixAutoUpdate = false; m.receiveShadow = true; m.castShadow = false; parent.add(m); return m; });
       this.movers.push({ mesh: parent, prev, meshes });
     };
+    { const all = new THREE.Box3(), high = new THREE.Box3(), p = new THREE.Vector3(); for (const l of parts.body) { const a = l.geometry.getAttribute("position"); for (let i = 0; i < a.count; i++) { p.fromBufferAttribute(a, i); if (Math.abs(p.x) > 0.95) continue; all.expandByPoint(p); if (p.y > 1.02) high.expandByPoint(p); } } const waist = 0.98, m = all.min, x = all.max; this.boxes.push([[m.x, 0, m.z], [x.x, waist, x.z]], [[high.min.x, waist, high.min.z], [high.max.x, high.max.y, high.max.z]]); }
     mover(parts.body, this.root); for (const w of WHEELS) { const g = new THREE.Group(); g.position.set(...w); this.root.add(g); this.wheels.push(g); mover(parts.wheel, g); }
   }
+  /** What of it is in the way: the body, and the cabin above the waist. */ readonly boxes: [number[], number[]][] = [];
   setMode(mode: Mode): void { for (const m of this.movers) for (const x of m.meshes) x.material = (x.userData.pair as Record<Mode, THREE.Material>)[mode]; }
   drive(dt: number, throttle: number, turn: number, brake: boolean, town: Town): void {
     /* Tyres pull, brake and turn no harder than the ground lets them, and soft ground holds the car back. */ const v = this.speed, g = GRIP[this.on], hold = 9.5 * g.mu; this.speed += throttle * Math.min(hold, throttle * v < 0 ? 16 : 7.5 * (1 - Math.min(1, Math.abs(v) / 42))) * dt; this.speed -= Math.sign(v) * Math.min(Math.abs(v), (Math.abs(v) * 0.12 + (brake ? Math.min(hold * 1.1, Math.abs(v) * 2.6) : 0) + 9.81 * g.drag) * dt); if (!throttle && Math.abs(this.speed) < 0.15) this.speed = 0; this.speed = Math.max(-9, this.speed);
