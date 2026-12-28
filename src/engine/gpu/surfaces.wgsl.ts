@@ -35,13 +35,13 @@ fn wornWall(c0: vec3f, r0: f32, along: f32, up: f32, px: f32, high: f32, layer: 
   else if (layer == 4 && px < 0.012) { let hair = smoothstep(0.66, 0.80, smooth2(vec2f(along, up) * 0.45 + 140.0)); if (hair > 0.0) { let d = net(vec2f(along, up) * 0.55 + vec2f(smooth2(vec2f(along, up) * 3.0), smooth2(vec2f(up, along) * 3.0 + 7.0)) * 0.5); let k = (1.0 - smoothstep(0.002, 0.005 + px, d)) * hair; w.c *= 1.0 - 0.5 * k; w.h -= k; } }
   return w;
 }
-struct Leaves { h: f32, shade: f32, lean: vec2f };
+struct Leaves { h: f32, shade: f32, lean: vec2f, own: f32 };
 /** Small leaves lying over one another: which is on top here, how light it is, and which way it leans. \`q\` in leaves. */
 fn leavesAt(q: vec2f) -> Leaves {
-  let i = floor(q); let f = fract(q); var best = Leaves(0.0, 0.30, vec2f(0.0)); for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
-    let o = vec2f(f32(x), f32(y)); let r = spot2(i + o); let s = spot2(i + o + 41.0); let d0 = f - o - 0.5 - (r - 0.5) * 0.8; let a = s.x * 6.2832; let u = vec2f(cos(a), sin(a)); let d = vec2f(dot(d0, u), dot(d0, vec2f(-u.y, u.x))); let l = d.x / 0.78; if (abs(l) > 1.0) { continue; } let wide = 0.40 * (1.0 - l * l) * (1.0 - 0.25 * l); if (abs(d.y) > wide) { continue; }
-    let h = 0.25 + 0.75 * s.y - 0.25 * abs(l); if (h > best.h) { best = Leaves(h, (0.55 + 0.6 * s.y) * (0.85 + 0.3 * r.y) * select(1.0, 0.86, d.y > 0.0) + 0.18 * (1.0 - smoothstep(0.0, 0.05, abs(d.y))), u * (r.x - 0.5) * 1.5 + vec2f(-u.y, u.x) * sign(d.y) * 0.35); }
-  } } return best;
+  let i = floor(q); let f = fract(q); var best = Leaves(0.0, 0.30, vec2f(0.0), 0.5); var over = 0.0; var dim = 0.0; for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
+    let o = vec2f(f32(x), f32(y)); let r = spot2(i + o); let s = spot2(i + o + 41.0); let d0 = f - o - 0.5 - (r - 0.5) * 0.8; let a = s.x * 6.2832; let u = vec2f(cos(a), sin(a)); let d = vec2f(dot(d0, u), dot(d0, vec2f(-u.y, u.x))); let l = d.x / 0.78; if (abs(l) > 1.0) { continue; } let wide = 0.40 * (1.0 - l * l) * (1.0 - 0.25 * l); let h = 0.25 + 0.75 * s.y - 0.25 * abs(l); if (abs(d.y) > wide) { let near = 1.0 - (abs(d.y) - wide) / 0.16; if (near > 0.0 && h > over) { over = h; dim = near; } continue; }
+    if (h > best.h) { best = Leaves(h, (0.55 + 0.6 * s.y) * (0.85 + 0.3 * r.y) * select(1.0, 0.86, d.y > 0.0) + 0.18 * (1.0 - smoothstep(0.0, 0.05, abs(d.y))), u * (r.x - 0.5) * 1.5 + vec2f(-u.y, u.x) * sign(d.y) * 0.35, r.y); }
+  } } if (over > best.h) { best.shade *= 1.0 - 0.5 * dim; } /* the shadow of the leaf on top */ return best;
 }
 /** The sea's shape: which way it leans here, from long swells down to ripples, leaving out what is too small to see. */
 fn waves(q: vec2f, t: f32, px: f32, open: f32) -> vec3f {
@@ -62,7 +62,9 @@ fn rings(q0: vec2f, t: f32, px: f32) -> vec2f {
 export const WORN = /* wgsl */ `
   let layer = i32(m.more.x); let flat_ = a.y > a.x && a.y > a.z; let q2 = at / max(m.more.y, 1e-4); var lift = 0.0; var bite = array<f32, 7>(0.55, 0.9, 1.15, 0.0, 0.5, 0.45, 0.6)[layer];
   if (more == ${LEAFY}) {
-    let near = 1.0 - smoothstep(0.014, 0.036, size); c = m.colour.rgb * v.tint * v.tint; let big = smooth2(q2 * 1.7) * 0.5 + smooth2(q2 * 0.45 + 8.0) * 0.5; c *= mix(vec3f(0.80, 0.86, 0.72), vec3f(1.22, 1.16, 1.05), big); { let far = smoothstep(0.012, 0.05, size); let lump = smooth2(q2 * 3.1 + 5.0) * 0.6 + smooth2(q2 * 7.7) * 0.4; c *= mix(1.0, 0.42 + 0.75 * lump, far) * mix(1.0, 0.72 + 0.28 * n.y, far); let g = dot(c, vec3f(0.3, 0.6, 0.1)); c = mix(c, vec3f(g) * vec3f(1.0, 1.02, 0.8), 0.25 * far); n = normalize(n + (vec3f(smooth2(q2 * 3.1 + 31.0), lump, smooth2(q2 * 3.1 + 67.0)) - 0.5) * 1.3 * far); } if (near > 0.0) { let L = leavesAt(q2 * 27.0 + SHELL * vec2f(7.37, 3.19)); if (SHELL > 0.0 && L.h < 0.42 + SHELL * 0.07 + 0.12 * (1.0 - near)) { discard; } let deep = 0.30 + 0.70 * saturate(L.h * 0.55 + SHELL / ${SHELLS}.0 * 0.75); c *= mix(1.0, L.shade * 1.25 * deep, near); let s = select(select(vec3f(L.lean, 0.0), vec3f(0.0, L.lean.y, L.lean.x), a.x > a.z), vec3f(L.lean.x, 0.0, L.lean.y), flat_); n = normalize(n + s * 0.8 * near); } else if (SHELL > 0.0) { discard; } rough = ${LEAF_ROUGH};
+    let near = 1.0 - smoothstep(0.014, 0.036, size); c = m.colour.rgb * v.tint * v.tint; let big = smooth2(q2 * 1.7) * 0.5 + smooth2(q2 * 0.45 + 8.0) * 0.5; c *= mix(vec3f(0.80, 0.86, 0.72), vec3f(1.22, 1.16, 1.05), big); { let far = smoothstep(0.012, 0.05, size); let lump = smooth2(q2 * 3.1 + 5.0) * 0.6 + smooth2(q2 * 7.7) * 0.4; c *= mix(1.0, 0.42 + 0.75 * lump, far) * mix(1.0, 0.72 + 0.28 * n.y, far); let g = dot(c, vec3f(0.3, 0.6, 0.1)); c = mix(c, vec3f(g) * vec3f(1.0, 1.02, 0.8), 0.25 * far); n = normalize(n + (vec3f(smooth2(q2 * 3.1 + 31.0), lump, smooth2(q2 * 3.1 + 67.0)) - 0.5) * 1.3 * far); } 
+    // Too far off to see one leaf, it is clumps of them that catch the light, twice the size each time the leaves are lost.
+    let step2 = floor(clamp(log2(max(size, 1e-5) / 0.015) + hash2(floor(q2 * 2.3)) * 0.8, 0.0, 4.0)); if (SHELL == 0.0 || near > 0.0) { let L = leavesAt(q2 * 31.0 * exp2(-step2) + SHELL * vec2f(7.37, 3.19)); if (SHELL > 0.0 && (step2 > 0.0 || L.h < 0.42 + SHELL * 0.07 + 0.12 * (1.0 - near))) { discard; } let part = 1.0 - 0.14 * step2; let deep = mix(0.62 + 0.45 * L.h, 0.30 + 0.70 * saturate(L.h * 0.55 + SHELL / ${SHELLS}.0 * 0.75), near); c *= mix(1.0, L.shade * 1.25 * deep, part) * mix(vec3f(0.92, 0.97, 0.90), vec3f(1.22, 1.10, 0.76), smoothstep(0.55, 1.0, L.own) * part); let s = select(select(vec3f(L.lean, 0.0), vec3f(0.0, L.lean.y, L.lean.x), a.x > a.z), vec3f(L.lean.x, 0.0, L.lean.y), flat_); n = normalize(n + s * 0.8 * part); let grey = dot(c, vec3f(0.3, 0.6, 0.1)); c = mix(vec3f(grey), c, 0.84); } else if (SHELL > 0.0) { discard; } rough = ${LEAF_ROUGH};
   } else {
     let high = grain.a;
     if (m.colour.r > 0.8 && layer == 0) { // Paint on the road, worn off the tops of the stones where wheels go.

@@ -78,7 +78,7 @@ struct Surface { @location(0) colour: vec4f, @location(1) motion: vec4f };
   ${o.detail ? WORN : ""}
   // Where the town stands by the sea at nought: grass gives way to sand as the ground comes down to it, and what the waves reach is dark.
   ${o.detail ? "if (F.rain.y > 0.5 && v.at.y < 2.0 && v.n.y > 0.5) { let q = v.at.xz; if (more == 5) { let bare = 1.0 - smoothstep(0.80, 1.15, v.at.y + (smooth2(q * 0.7) - 0.5) * 0.7); c = mix(c, vec3f(0.33, 0.275, 0.19) * (0.70 + 0.35 * smooth2(q * 8.0) + 0.15 * smooth2(q * 41.0)), bare); } let damp = 1.0 - smoothstep(0.16, 0.34, v.at.y + (smooth2(q * 0.5 + F.air.w * 0.03) - 0.5) * 0.16); c *= mix(1.0, 0.58, damp); rough = mix(rough, min(rough, 0.45), damp); }" : ""}
-  ${o.leaf ? `if (more == ${LEAFY}) { c *= sprig.rgb / max(sprig.a, 0.2) * 1.45; c *= mix(vec3f(0.82, 0.9, 0.7), vec3f(1.18, 1.1, 1.0), smooth2(v.at.xz * 0.9 + v.at.y)); }` : ""}
+  ${o.leaf ? `if (more == ${LEAFY}) { c *= sprig.rgb / max(sprig.a, 0.2) * 1.45 * mix(vec3f(1.0), vec3f(0.50, 0.66, 0.46), smoothstep(0.92, 1.12, c.g / max(c.r, 1e-3))); /* green ones as deep as the hedge or crown they stand out from; blossom and autumn as they are */ c *= mix(vec3f(0.82, 0.9, 0.7), vec3f(1.18, 1.1, 1.0), smooth2(v.at.xz * 0.9 + v.at.y)); }` : ""}
   ${o.detail || o.leaf || o.posed ? "" : SEA}
   // Rain: ground darkens and shines; water lies flat where the ground dips, and mirrors. Only what faces up.
   ${o.moves ? CAR_WET : o.detail || o.leaf || o.posed ? "" : PANE_WET}

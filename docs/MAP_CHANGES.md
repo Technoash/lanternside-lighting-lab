@@ -13,6 +13,7 @@ drawn. A town exported again without these rules needs the same repairs again.
 | The town exporter (kept out of this repository) | Sections 3 and 4 |
 | `src/town/materials.ts` and the shaders, while drawing | Sections 5 to 8 |
 | `src/town/surfaces.ts`, from the names of the materials | Section 9 |
+| `src/engine/gpu/grass.wgsl.ts`, while drawing | Section 10 |
 
 Counts are for two towns: the sample in this repository, and the V2 town.
 
@@ -136,6 +137,22 @@ one for feet, one for tyres. Footsteps, tyre grip and noise, dust, wear, grass a
 - Test it in the build: list every collision material with its area, and fail on any name the lists do not know.
 
 **In V2 today** the ground called `land` names no material. The lab takes it for grass.
+
+## 10. How a lawn is kept
+
+**Seen:** every lawn the same, from a front garden to a clifftop, because all of it is one material called `grass`.
+
+**Changed:** nothing in the map. The lab guesses (`growth` in `src/engine/gpu/grass.wgsl.ts`): `land` is left wild; `grass` is mown, except on banks
+steeper than about 20 degrees and in odd corners picked by a slow pattern. Grass stands longer along the foot of anything upright, which is
+found by drawing the walls and props into the lawn's own map. Clover, coarse grass, dry patches and daisies are patterns.
+
+**Rule for the generator**
+- Say how each lawn is kept, on the lawn itself: `mown`, `verge`, `rough` or `meadow`. A garden, a park and a cliff are not one material.
+- Say whose it is, so that a neat garden can lie next to a neglected one, with the change on the boundary and not across the middle.
+- Mark where people cut across, and goalmouths and gateways: grass is thin there and nothing in the map says so.
+- What lies under a lawn stops at its edge. Paving carried on beneath the grass, a few centimetres down, was taken for paving on top of it, and the
+  strip had no blades. The lab now ignores anything more than 2 cm lower than the lawn.
+- Tree crowns are a few dozen flat faces. Leaves drawn on them hide it from the front but not in outline: give crowns more, smaller lobes.
 
 ## What to do first in V3
 
