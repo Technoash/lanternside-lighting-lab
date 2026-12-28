@@ -5,7 +5,7 @@
 import { GUST } from "./people.wgsl.js";
 import { RAYS_WGSL, SURFACE_WGSL } from "./light.wgsl.js";
 /** Points along a guide hair, and steps along a drawn one. */
-export const POINTS = 20, STEPS = 26;
+export const POINTS = 20, STEPS = 26; /** Below this share of the hairs, half the bends. */ export const COARSE = 0.5;
 
 /**
  * Guide hairs, a step a frame: each point falls, is carried by the wind, is drawn back toward how the hair was combed
@@ -78,10 +78,10 @@ fn scattered(L: vec3f, V: vec3f, T: vec3f, C: vec3f) -> vec3f { let n = normaliz
 // Light in 32 bits: three numbers of nine bits under one power of two.
 fn packed(c0: vec3f) -> u32 { let c = clamp(c0, vec3f(0.0), vec3f(6.0e4)); let top = max(c.r, max(c.g, c.b)); let e = clamp(i32(floor(log2(max(top, 1e-9)))) + 1, -15, 16); let q = vec3u(min(round(c * exp2(f32(9 - e))), vec3f(511.0))); return q.r | (q.g << 9u) | (q.b << 18u) | (u32(e + 15) << 27u); }
 @compute @workgroup_size(32) fn main(@builtin(global_invocation_id) id: vec3u) {
-  let n = id.x; let last = arrayLength(&hairs); let loose = u32(F.wind.w * f32(last)); if (n >= last) { return; } let h = hairs[n]; let brow = (h.ids.x & 0xffffu) >= u32(F.hair.w); if (!brow && n > loose + 64u) { return; }
+  let n = id.x; let last = arrayLength(&hairs); if (n >= last) { return; } let h = hairs[n]; let brow = (h.ids.x & 0xffffu) >= u32(F.hair.w); if (!brow && fract(h.pad) > F.wind.w * 0.9 + 0.01 /* pad: whose it is, and how far down their list */) { return; }
   damp = F.rain[2u + min(u32(h.pad), 1u)]; let end = select(0.80 + 0.20 * rand(n + 9u), 1.0, brow); let own = rand(n + 101u); let dye = pow(F.face[u32(h.pad) * 6u + 5u].rgb, vec3f(1.0 + 0.15 * damp)) * (1.0 - 0.38 * damp); var P: array<vec3f, ${STEPS + 1}>; for (var i = 0u; i <= ${STEPS}u; i++) { P[i] = point(h, n, f32(i) / ${STEPS}.0 * end, brow); }
   // Cropped hair points every way: its glints would be sparks, not a sheen.
-  let shine = select(1.0, 0.30, h.pad > 0.5) * mix(0.35, 1.0, smoothstep(0.25, 0.9, F.wind.w)) * (1.0 + 0.3 * damp); let key = F.keyColour.rgb * 3.1416;
+  let shine = select(1.0, 0.30, h.pad >= 1.0) * mix(0.35, 1.0, smoothstep(0.25, 0.9, F.wind.w)) * (1.0 + 0.3 * damp); let key = F.keyColour.rgb * 3.1416;
   for (var i = 0u; i <= ${STEPS}u; i++) {
     let s0 = f32(i) / ${STEPS}.0; let at = min(u32(s0 * end * ${POINTS - 1}.0), ${POINTS - 1}u); let k = ((h.ids.x & 0xffffu) * ${POINTS}u + at) * 3u; let k2 = ((h.ids.x >> 16u) * ${POINTS}u + at) * 3u; let sky = (lit[k] + lit[k2]) * 0.5; let way = lit[k + 2u].xyz + lit[k2 + 2u].xyz;
     let T = normalize(P[min(i + 1u, ${STEPS}u)] - P[max(i, 1u) - 1u] + vec3f(1e-7)); let V = normalize(F.eye.xyz - P[i]); let calm = 1.0 - smoothstep(0.25, 0.9, F.wind.w); /* A few wide ribbons stand for many hairs far off: each is their average, not one of them. */ var C = dye * mix(0.72 + 0.56 * own, 1.0, calm * 0.85) * mix(mix(0.72, 1.25, s0 * s0), 0.95, calm); if (brow) { C = min(dye * 0.42, vec3f(0.045)); }
@@ -94,7 +94,7 @@ struct Out { @builtin(position) clip: vec4f, @location(0) light: vec3f, @locatio
 fn rand(i: u32) -> f32 { var x = i * 747796405u + 2891336453u; x = ((x >> ((x >> 28u) + 4u)) ^ x) * 277803737u; return f32((x >> 22u) ^ x) / 4294967296.0; }
 fn spot(n: u32, i: u32) -> vec3f { return bitcast<vec3f>(strands[n * ${STEPS + 1}u + i].xyz); }
 @vertex fn vs(@builtin(instance_index) n: u32, @builtin(vertex_index) v0: u32) -> Out {
-  var v: Out; let i = v0 / 2u; let me = strands[n * ${STEPS + 1}u + i]; let p = bitcast<vec3f>(me.xyz); let T = normalize(spot(n, min(i + 1u, ${STEPS}u)) - spot(n, max(i, 1u) - 1u) + vec3f(1e-7)); let s0 = f32(i) / ${STEPS}.0;
+  var v: Out; let i = v0 / 2u * select(1u, 2u, F.wind.w < ${COARSE}); /* small on the screen, every other bend is less than a pixel */ let me = strands[n * ${STEPS + 1}u + i]; let p = bitcast<vec3f>(me.xyz); let T = normalize(spot(n, min(i + 1u, ${STEPS}u)) - spot(n, max(i, 1u) - 1u) + vec3f(1e-7)); let s0 = f32(i) / ${STEPS}.0;
   let view = F.eye.xyz - p; let dist = length(view); let side = normalize(cross(T, view)); let wide = select(0.00021 / F.wind.w, 0.00020, n >= ${"${count}"}u) * (1.0 - 0.75 * s0 * s0); let px = dist * 2.0 / (F.stillVP[1].y * F.size.w) * 1.15;
   let drawn = max(wide, px * 0.9); v.cover = wide / drawn; v.clip = cropped(p + side * drawn * (f32(v0 & 1u) - 0.5)); v.light = vec3f(vec3u(me.w, me.w >> 9u, me.w >> 18u) & vec3u(511u)) * exp2(f32(i32(me.w >> 27u) - 24)); v.own = vec3f(rand(n + 101u), rand(n + 203u), select(0.0, 1.0, n >= ${"${count}"}u)); return v;
 }
