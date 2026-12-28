@@ -91,6 +91,10 @@ All made from numbers in `src/audio/town/`: no recordings, no loops. **Nobody ha
 
 `sounds` needs no server. It makes a clip of each sound evened to about -20 LUFS, so the quiet ones can be judged at all. `walk` and `drive` are at their true levels.
 
+### The sea
+
+Surf is driven by the waves in sight: `scene.ts` asks the sea how hard it is breaking at a few places off the shore in each quarter, sixty times a second. With your head under, the "Under water" snapshot shuts the town out and a bed of its own comes in, on the channel "In the water". `PORT=<port> node scripts/audio-sea.mjs` plays 40 seconds of the beach into memory: surf and waves are 0.96 alike, and under water everything above 2 kHz drops by 35 dB. A town with no `sea.bin` keeps the old surf, which has a time of its own.
+
 ### Choices worth knowing
 
 - **Rain on roofs, awnings and windows has its own channel, "Rain overhead".** Going indoors shuts out the weather channel, and these are what you should then hear.

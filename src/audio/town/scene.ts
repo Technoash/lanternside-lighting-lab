@@ -15,13 +15,14 @@ interface Ground { mu: number; rough: number; loose: number; drag: number; squea
 export interface World {
   town: Walls & { here(x: number, z: number): boolean }; protos: Parameters<typeof treesOf>[0];
   car: Car; traffic: Car[]; parked: Car[]; people: Someone[]; passers: () => Passer[]; driving: () => boolean; hour: () => number; /** The clock the wind blows by. */ clock: () => number;
+  /** The sea as it stands now, where there is one: how high it is, the ground under it, how much the wave there is breaking, and how tall it stands. */ sea?: { at(x: number, z: number): { height: number; bed: number; breaking: number; swell: number } } | null;
   /** A material's name in, what a foot meets out. */ made: (mat: string) => string; grip: Record<string, Ground>;
 }
 export interface Step { foot?: number; at: Vec3; /** What it lands on: a name from FOOT in town/surfaces.ts. */ made: string; speed: number }
 
 /** By the hour, 0 to 24: how busy the town is, and how much the birds have to say. Both guesses at an ordinary day. */
 const BUSY: Curve = [[0, 0.22], [3, 0.05], [5, 0.15], [7, 0.75], [8.5, 1], [10, 0.75], [15, 0.8], [17.3, 1], [19, 0.7], [22, 0.42], [24, 0.22]], SONG: Curve = [[3.6, 0], [4.6, 0.9], [6, 1], [9, 0.4], [14, 0.22], [18.5, 0.45], [20.5, 0.5], [21.4, 0]];
-const NEAREST = 4, RAINED = 3, HEARD = 110;
+/** Metres off the edge of the water. */ const OFF = [3, 10, 20, 34], NEAREST = 4, RAINED = 3, HEARD = 110;
 /** The lab's own gusts (engine/gpu/people.wgsl.ts), so that leaves, hair and skirts are all moved by the same wind. */
 export const gust = (p: Vec3, t: number): number => 0.55 + 0.45 * Math.sin(t * 0.9 + p.x * 0.7 + p.z * 0.5) * Math.sin(t * 0.37 + 1.7) + 0.35 * Math.sin(t * 2.3 + p.y * 3 + p.x * 2) + 0.18 * Math.sin(t * 5.1 + p.x * 9 + p.y * 7);
 const away = (a: Vec3, b: Vec3): number => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z), clothOf = (fit: string): string => (/maxi|skirt/.test(fit) ? "skirt" : /tank|tee|shirt/.test(fit) ? "denim" : "light");
@@ -31,6 +32,7 @@ export class Scene {
   readonly rays: RayAcoustics; readonly around: Around; /** 0 outside, 1 in a room. */ indoors = 0; /** 0 to 1: under a roof or an awning at all. */ covered = 0;
   readonly box = new Gearbox(); private readonly beds = new Map<string, Handle>(); private others: Other[] = []; private readonly rained = new Map<Car, Handle>(); private engine_: Handle | null = null; private tyres: Handle | null = null;
   private heading: number | null = null; private left = 99; private skid = 0; private pick = 0; private drip = 0; private sing = 4; private readonly dice = random(77); private readonly feet = new Map<Passer, { was: number; made: string; stale: number }>(); private readonly fell = new Map<Someone, { y: number; v: number }>(); private wasHeavy = false; private wasIn = false; private quiet = 0;
+  /** Metres of water over your ears. */ under = 0; /** How hard the waves are breaking in each quarter. */ readonly falling = [0, 0, 0, 0];
   private readonly audio: AudioEngine; private readonly w: World;
   constructor(audio: AudioEngine, w: World) {
     this.audio = audio; this.w = w; this.rays = new RayAcoustics(w.town, w.made); this.around = new Around(treesOf(w.protos), w.made, (x, z) => w.town.here(x, z)); this.rays.also = (cast) => this.around.feel(cast); audio.acoustics = this.rays;
@@ -41,7 +43,7 @@ export class Scene {
   frame(eye: Vec3, dt: number, s: { rain: number; wet: number; wind: number }): void {
     const { w, rays, around, audio } = this, hour = w.hour(); around.step(eye, dt);
     const over = rays.over.floors > 0, shut = over && rays.sky < 0.45 ? smoothstep((0.45 - rays.sky) / 0.2) : 0, k = towards(dt, 0.3); this.indoors += (shut - this.indoors) * k; this.covered += ((over ? 1 : 0) - this.covered) * k; const inside = this.indoors > (this.wasIn ? 0.35 : 0.6); if (inside !== this.wasIn) { this.wasIn = inside; audio.snapshot("indoors", inside); } const heavy = s.rain > (this.wasHeavy ? 0.6 : 0.72); if (heavy !== this.wasHeavy) { this.wasHeavy = heavy; audio.snapshot("heavy-rain", heavy); }
-    this.rain(eye, s.rain, dt); this.air(eye, s.wind, dt, hour, s.rain); this.drive(dt, s); this.traffic(eye, dt, s.wet); this.crowd(eye, dt); this.falls(dt);
+    this.water(eye); this.rain(eye, s.rain, dt); this.air(eye, s.wind, dt, hour, s.rain); this.drive(dt, s); this.traffic(eye, dt, s.wet); this.crowd(eye, dt); this.falls(dt);
   }
 
   private rain(eye: Vec3, rain: number, dt: number): void {
@@ -52,10 +54,16 @@ export class Scene {
     // On the cars nearest you, each from its own place.
     for (const [car, h] of this.rained) if (!on || !car.root.visible || away(car.root.position, eye) > 17 || !h.alive) { h.stop(); this.rained.delete(car); } else h.set({ rain }); if (on && (this.drip -= dt) < 0) { this.drip = 0.25; for (const car of [w.car, ...w.parked, ...w.traffic]) if (this.rained.size < RAINED && car.root.visible && !this.rained.has(car) && away(car.root.position, eye) < 13) { const h = this.audio.cue("rain-car", { follow: car.root.position, values: { rain } }); if (h) this.rained.set(car, h); } }
   }
+  /** The waves in sight are the waves you hear: the loudest of a few places off the shore in each quarter. And whether you are under one. */
+  private water(eye: Vec3): void {
+    const { sea } = this.w, { around: a, falling, audio } = this; if (!sea) return; falling.fill(0); if (a.shore < 240) for (const e of a.edges) { if (e.far > 900) continue; let most = 0; for (const more of OFF) { const w = sea.at(eye.x + e.x * (e.far + more), eye.z + e.z * (e.far + more)); if (w.height > w.bed) most = Math.max(most, w.breaking * smoothstep((w.swell - 0.08) / 0.75)); } falling[e.quarter] = Math.max(falling[e.quarter], most); }
+    const w = a.shore < 5 || eye.y < 3 ? sea.at(eye.x, eye.z) : null, was = this.under > 0; this.under = w && w.bed < w.height ? Math.max(0, w.height - eye.y) : 0; if (was !== this.under > 0) audio.snapshot("underwater", !was);
+    this.bed("under", this.under > 0 ? 1 : 0, { deep: clamp(this.under / 5, 0, 1), surge: w ? clamp(0.15 + 0.7 * w.breaking + 0.35 * w.swell, 0, 1) : 0 });
+  }
   private air(eye: Vec3, wind: number, dt: number, hour: number, rain: number): void {
-    const { around: a, rays, audio } = this, blow = wind * Math.max(0.08, gust(eye, this.w.clock())), open = 0.3 * rays.sky + 0.7 * Math.min(1, rays.reach.reduce((x, y) => x + y, 0) / 180), q = (v: number[]): Values => ({ q0: v[0], q1: v[1], q2: v[2], q3: v[3] });
+    const { around: a, rays, audio, w, falling } = this, blow = wind * Math.max(0.08, gust(eye, this.w.clock())), open = 0.3 * rays.sky + 0.7 * Math.min(1, rays.reach.reduce((x, y) => x + y, 0) / 180), q = (v: number[]): Values => ({ q0: v[0], q1: v[1], q2: v[2], q3: v[3] });
     this.bed("wind-leaves", Math.max(...a.leaves) * Math.min(1, wind), { blow, ...q(a.leaves) }); this.bed("wind-air", wind, { blow: blow * (0.4 + 0.6 * open) * (1 - 0.6 * this.indoors), howl: clamp(1.1 - open, 0, 1) });
-    this.bed("sea", a.shore < 240 ? 1 : 0, { surf: a.beach, size: clamp(0.25 + wind * 0.11, 0, 1), shore: a.shore, ...q(a.sea) });
+    this.bed("sea", a.shore < 240 ? 1 : 0, { surf: a.beach, size: clamp(0.25 + wind * 0.11, 0, 1), shore: a.shore, seen: w.sea ? 1 : 0, c0: falling[0], c1: falling[1], c2: falling[2], c3: falling[3], ...q(a.sea) });
     const shut = this.indoors, busy = curveAt(BUSY, hour); this.bed("town-far", 1, { busy: busy * (1 - 0.25 * rain) * (1 - 0.45 * shut), bright: clamp(busy * 0.8 + 0.15 - 0.6 * shut, 0, 1), indoors: shut });
     // A bird in a real tree, when there is one, it is light enough and it is not pouring.
     const song = curveAt(SONG, hour) * clamp(1 - rain * 3, 0, 1) * clamp(1.6 - wind / 5, 0, 1); if (song > 0.01 && (this.sing -= dt * song) < 0) { this.sing = 1.2 + 5 * this.dice(); const { trees } = a, t = trees[Math.floor(this.dice() * trees.length)]; if (t) audio.cue("bird", { at: { x: t.x, y: t.y + t.tall * 0.75, z: t.z } }); }

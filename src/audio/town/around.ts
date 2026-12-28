@@ -5,10 +5,12 @@ import { quarterOf, type Hit, type RayAcoustics } from "./rays.js";
 export interface Tree { x: number; y: number; z: number; /** How far it spreads, and how tall it is. */ wide: number; tall: number }
 type Cast = (o: Vec3, d: Vec3, far: number) => Hit | null;
 const DOWN: Vec3 = { x: 0, y: -1, z: 0 }, CELL = 24, SPOTS = 12, WAYS = 8, OUT_TO = [5, 12, 24, 45, 80, 130, 200], STEPS = OUT_TO.length;
+/** Any soft ground is a beach by the time it meets the sea: the picture turns grass to sand there (engine/gpu/world.wgsl.ts). */ const BEACH = new Set(["sand", "gravel", "grass", "dirt", "mud"]);
 const SOFT = new Set(["grass", "foliage", "bark", "dirt", "mud", "carpet", "cloth", "sand", "snow"]);
 
 export class Around {
   /** By quarter, 0 to 1. */ readonly hard = [1, 1, 1, 1]; readonly soft = [0, 0, 0, 0]; readonly leaves = [0, 0, 0, 0]; readonly sea = [0, 0, 0, 0];
+  /** The edge of the water each way that was looked: a direction, and metres to it, 999 for none. */ readonly edges = Array.from({ length: WAYS }, (_, i) => { const a = ((i + 0.5) / WAYS) * Math.PI * 2, x = Math.sin(a), z = -Math.cos(a); return { x, z, quarter: quarterOf(x, z), far: 999 }; });
   /** Metres to the water, and how much of a beach there is before it. */ shore = 999; beach = 0;
   private readonly cells = new Map<string, Tree[]>(); private spot = 0; private readonly spots: { hard: number; soft: number }[] = Array.from({ length: SPOTS }, () => ({ hard: 1, soft: 0 })); private way = 0; private far = 0; private halves = 0; private dry = 0; private deep = 999; private found: number[] = new Array(WAYS).fill(999); private sandy: number[] = new Array(WAYS).fill(0); private last = ""; private wait = 0; private turn = 0; private near: Tree[] = [];
   private readonly from: Vec3 = { x: 0, y: 0, z: 0 }; private readonly eye: Vec3 = { x: 0, y: 0, z: 0 }; private trees4 = [0, 0, 0, 0];
@@ -33,7 +35,7 @@ export class Around {
     const a = ((this.way + 0.5) / WAYS) * Math.PI * 2, d = this.halves ? (this.dry + this.deep) / 2 : OUT_TO[this.far]; from.x = eye.x + Math.sin(a) * d; from.z = eye.z - Math.cos(a) * d; from.y = 90; let hit = false, n = 0;
     if (this.here(from.x, from.z)) { const h = cast(from, DOWN, 140); n = 1; hit = !h || 90 - h.distance < -0.02; if (!hit) this.last = this.made(h!.mat); }
     if (hit) this.deep = d; else this.dry = d; const done = this.halves ? --this.halves === 0 : hit ? ((this.halves = 4), false) : ++this.far >= STEPS; if (!done) return n || 1;
-    const wet = this.deep < 900; this.found[this.way] = wet ? (this.dry + this.deep) / 2 : 999; this.sandy[this.way] = wet && (this.last === "sand" || this.last === "gravel") ? 1 : 0; this.far = this.halves = this.dry = 0; this.deep = 999; this.last = ""; this.way = (this.way + 1) % WAYS; return n || 1;
+    const wet = this.deep < 900; this.edges[this.way].far = this.found[this.way] = wet ? (this.dry + this.deep) / 2 : 999; if (!wet || this.last) this.sandy[this.way] = wet && BEACH.has(this.last) ? 1 : 0; /* With water all the way there is nothing to say: it stays what it was. */ this.far = this.halves = this.dry = 0; this.deep = 999; this.last = ""; this.way = (this.way + 1) % WAYS; return n || 1;
   }
 }
 /** Everything with leaves on it, from the town's own list of what stands where. */

@@ -84,22 +84,39 @@ class Wind extends Live {
   }
 }
 
-/** Waves coming in, each quarter with its own. `surf`: 1 breaks on a beach, 0 slaps at a quay. */
+/** Waves coming in, each quarter with its own. `surf`: 1 breaks on a beach, 0 slaps at a quay. `seen`: 1 when `c0` to `c3` say how hard the waves in sight are breaking now, 0 to keep a time of its own. */
 class Sea extends Live {
-  static get parameterDescriptors() { return [k("surf", 1, 0, 1), k("size", 0.5, 0, 1), ...QUARTERS]; }
-  constructor() { super(); const each = (f) => Array.from({ length: 4 }, f); this.rng = each(() => new Dice()); this.pink = each(() => new Pink()); this.y = new Float64Array(4); this.h = each(() => new Filter(1700, 0.6)); this.hy = new Float64Array(4); this.o = new Float64Array(4); this.t = new Float64Array(4); this.long = new Float64Array(4); this.tall = new Float64Array(4); this.wasA = new Float64Array(4); this.wasH = new Float64Array(4); this.knocks = new Knocks(48); this.due = 0; this.far = each(() => new Drift(this.dice, 0.2)); for (let c = 0; c < 4; c++) { this.next(c); this.t[c] = this.dice.any() * this.long[c]; } }
+  static get parameterDescriptors() { return [k("surf", 1, 0, 1), k("size", 0.5, 0, 1), k("seen", 0, 0, 1), ...[0, 1, 2, 3].map((i) => k(`c${i}`, 0, 0, 1)), ...QUARTERS]; }
+  constructor() { super(); this.ran = new Float64Array(4); const each = (f) => Array.from({ length: 4 }, f); this.rng = each(() => new Dice()); this.pink = each(() => new Pink()); this.y = new Float64Array(4); this.h = each(() => new Filter(1700, 0.6)); this.hy = new Float64Array(4); this.o = new Float64Array(4); this.t = new Float64Array(4); this.long = new Float64Array(4); this.tall = new Float64Array(4); this.wasA = new Float64Array(4); this.wasH = new Float64Array(4); this.knocks = new Knocks(48); this.due = 0; this.far = each(() => new Drift(this.dice, 0.2)); for (let c = 0; c < 4; c++) { this.next(c); this.t[c] = this.dice.any() * this.long[c]; } }
   next(c) { this.t[c] = 0; this.long[c] = this.dice.between(4.6, 10.5); this.tall[c] = gainOf(this.dice.between(-7, 1.5)); }
   process(_, [out], p) {
-    if (!this.on) return false; const surf = p.surf[0], size = p.size[0], dt = 128 / sampleRate, n = Math.min(4, out.length);
+    if (!this.on) return false; const surf = p.surf[0], size = p.size[0], seen = p.seen[0], dt = 128 / sampleRate, n = Math.min(4, out.length);
     for (let c = 0; c < n; c++) {
-      if ((this.t[c] += dt) > this.long[c]) this.next(c); const t = this.t[c], q = p[`q${c}`][0], tall = this.tall[c], s = t - 1.1;
+      if ((this.t[c] += dt) > this.long[c]) this.next(c); const t = this.t[c], q = p[`q${c}`][0], tall = mix(this.tall[c], 1, seen), s = t - 1.1;
       // It draws up, falls over, runs up the sand hissing and drains away. Behind it all are the waves farther along.
-      const crash = s < 0 ? 0.16 * smooth((s + 1.1) / 1.1) : 0.16 * Math.exp(-s * 0.9) + (1 - Math.exp(-s / 0.09)) * Math.exp(-s / 1.15), wash = s < 0.15 ? 0 : (1 - Math.exp(-(s - 0.15) / 0.7)) * Math.exp(-(s - 0.15) / 2.1), end = smooth((this.long[c] - t) / 0.9), level = mix(0.16, 1, surf) * mix(0.45, 1, size), along = 0.17 * gainOf(this.far[c].next());
+      const real = p[`c${c}`][0] ** 2.2; /* Some wave is always breaking somewhere: it is the big ones that count. */ this.ran[c] += (real - this.ran[c]) * dt / (real > this.ran[c] ? 0.6 : 2.1); const crash = mix(s < 0 ? 0.16 * smooth((s + 1.1) / 1.1) : 0.16 * Math.exp(-s * 0.9) + (1 - Math.exp(-s / 0.09)) * Math.exp(-s / 1.15), real, seen), wash = mix(s < 0.15 ? 0 : (1 - Math.exp(-(s - 0.15) / 0.7)) * Math.exp(-(s - 0.15) / 2.1), this.ran[c] * 0.42, seen), end = mix(smooth((this.long[c] - t) / 0.9), 1, seen), level = mix(0.16, 1, surf) * mix(0.45, 1, size), along = 0.17 * gainOf(this.far[c].next());
       const A = q * level * (along + crash * tall * end) * 2.5, H = q * level * surf * (along * 0.10 + wash * tall * end * 0.3), dA = (A - this.wasA[c]) / 128, dH = (H - this.wasH[c]) / 128, a = slope(mix(900, 1900 + 1100 * crash, surf)), b = slope(3200), e = slope(3600); let o = this.o[c], y = this.y[c], h = this.hy[c], gA = this.wasA[c], gH = this.wasH[c]; const d = out[c], rng = this.rng[c], pink = this.pink[c], f = this.h[c];
       for (let i = 0; i < 128; i++) { const w = rng.white(); y += (pink.run(w) - y) * a; f.run(w); h += (f.high - h) * b; gA += dA; gH += dH; o += (y * gA + h * gH - o) * e; d[i] = o; } this.y[c] = y; this.o[c] = o; this.hy[c] = h; this.wasA[c] = A; this.wasH[c] = H;
       // Slaps and gulps against stone, thickest as each wave arrives.
       const rate = (1 - surf) * (2 + 34 * crash * tall) + surf * 16 * wash; if (q > 0.01 && this.dice.any() < rate * dt) this.knocks.hit(c, Math.floor(this.dice.any() * 128), surf > 0.5 ? this.dice.pitch(900, 3800) : this.dice.pitch(210, 1050), this.dice.between(0.006, surf > 0.5 ? 0.012 : 0.034), q * level * this.dice.between(0.15, 1) * (surf > 0.5 ? 0.09 : 1.5));
     }
+    this.knocks.add(out, 1); return true;
+  }
+}
+
+/** What there is to hear with your head under: the water's own weight, waves going over, and bubbles. `deep` and `surge`: 0 to 1. */
+class Under extends Live {
+  static get parameterDescriptors() { return [k("deep", 0.3, 0, 1), k("surge", 0.3, 0, 1)]; }
+  constructor() { super(); const each = (f) => Array.from({ length: 4 }, f); this.rng = each(() => new Dice()); this.pink = each(() => new Pink()); this.low = each(() => new Filter(150, 0.8)); this.mid = each(() => new Filter(420, 0.7)); this.slow = each(() => new Drift(this.dice, 0.35)); this.was = new Float64Array(4); this.wasM = new Float64Array(4); this.knocks = new Knocks(40); this.rise = 0; this.left = 0; this.side = 0; this.hz = 700; }
+  process(_, [out], p) {
+    if (!this.on) return false; const deep = p.deep[0], surge = p.surge[0], dt = 128 / sampleRate, n = Math.min(4, out.length);
+    for (let c = 0; c < n; c++) {
+      const sway = gainOf(2.2 * this.slow[c].next()), A = 0.56 * sway * mix(0.55, 1, surge), M = 0.36 * sway * surge * mix(1, 0.35, deep), dA = (A - this.was[c]) / 128, dM = (M - this.wasM[c]) / 128; let a = this.was[c], m = this.wasM[c]; this.low[c].set(mix(210, 110, deep), 0.8); this.mid[c].set(mix(620, 260, deep) * (0.8 + 0.5 * surge), 0.7);
+      const d = out[c], rng = this.rng[c], pink = this.pink[c], lo = this.low[c], hi = this.mid[c]; for (let i = 0; i < 128; i++) { const w = pink.run(rng.white()); lo.run(w); hi.run(w); a += dA; m += dM; d[i] = lo.low * a + hi.low * m; } this.was[c] = A; this.wasM[c] = M;
+    }
+    // Bubbles come in strings, each a little higher than the last as they shrink.
+    if (this.left <= 0 && this.dice.any() < (0.25 + 2.2 * surge) * dt) { this.left = 2 + Math.floor(this.dice.any() * 9); this.side = Math.floor(this.dice.any() * n); this.hz = this.dice.pitch(380, 1300); }
+    if (this.left > 0 && this.dice.any() < 16 * dt) { this.left--; this.hz *= this.dice.between(0.96, 1.13); this.knocks.hit(this.side, Math.floor(this.dice.any() * 128), this.hz, this.dice.between(0.008, 0.026), this.dice.between(0.01, 0.045)); }
     this.knocks.add(out, 1); return true;
   }
 }
@@ -174,7 +191,7 @@ class Road extends Live {
 class Passing extends Live {
   static get parameterDescriptors() { return [...WORKS, ...ROAD, k("pitch", 1, 0.8, 1.25)]; }
   constructor() { super(); this.motor = new Motor(this.dice, false); this.tyres = new Tyres(this.dice); }
-  process(_, [out], p) { if (!this.on) return false; const v = p.speed[0]; this.motor.add(out[0], p.revs[0] * p.pitch[0], p.load[0], 0.34); if (v > 0.1) this.tyres.add(out, v, p.rough[0], p.loose[0], p.soft[0], p.wet[0], 0, 0, 1); return true; }
+  process(_, [out], p) { if (!this.on) return false; const v = p.speed[0]; this.motor.add(out[0], p.revs[0] * p.pitch[0], p.load[0], 0.34); if (v > 0.1 || this.tyres.g[4] > 1e-7 || this.tyres.g[0] > 1e-7) /* They fade when it stops dead. */ this.tyres.add(out, v, p.rough[0], p.loose[0], p.soft[0], p.wet[0], 0, 0, 1); return true; }
 }
 /** Air going by: far steeper with speed than anything else about a car. */
 class Air extends Live {
@@ -186,4 +203,4 @@ class Air extends Live {
     return true;
   }
 }
-for (const [name, made] of Object.entries({ Rain, Wind, Sea, Hum, Engine, Road, Passing, Air })) registerProcessor(`town-${name.toLowerCase()}`, made);
+for (const [name, made] of Object.entries({ Rain, Wind, Sea, Under, Hum, Engine, Road, Passing, Air })) registerProcessor(`town-${name.toLowerCase()}`, made);

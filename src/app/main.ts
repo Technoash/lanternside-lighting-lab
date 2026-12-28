@@ -190,7 +190,7 @@ async function start(): Promise<void> {
   };
   const copy = async (): Promise<void> => { const t = $("report") as HTMLTextAreaElement; try { await navigator.clipboard.writeText(t.value); note("Copied."); } catch { panel(true); tab("test"); t.focus(); t.select(); note(document.execCommand("copy") ? "Copied." : "Copying isn't allowed here: hold on the text to copy it."); } };
   for (const b of ["copy", "copy2"]) $(b).addEventListener("click", () => void copy()); $("fine").addEventListener("click", () => { $("trouble").hidden = true; }); void about();
-  sound.meet({ town, protos: manifest.protos, car, traffic: traffic.cars.map((c) => c.car), parked: parking.cars, people, passers: () => crowd["people"], driving: () => controls.mode === "drive", hour: () => hour, clock: () => v["clockNow"], made: footOf, grip: GRIP });
+  sound.meet({ sea, town, protos: manifest.protos, car, traffic: traffic.cars.map((c) => c.car), parked: parking.cars, people, passers: () => crowd["people"], driving: () => controls.mode === "drive", hour: () => hour, clock: () => v["clockNow"], made: footOf, grip: GRIP });
   let last = performance.now(), ema = 16, shown = 0;
   const loop = (now: number): void => {
     if (paused) { last = now; requestAnimationFrame(loop); return; } const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); ema += (now - last - ema) * 0.06; last = now; tick(dt); v.render(); sound.frame(v.camera, { rain: v.settings.rain, wet: v.settings.wet, wind: v.settings.wind }, dt);

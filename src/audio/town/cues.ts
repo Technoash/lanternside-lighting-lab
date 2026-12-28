@@ -8,9 +8,9 @@ import liveUrl from "./live.js?url";
 import { BIRDS, CLOTHS, recipes, SHOES, TAKES, type Floor, type Shoe, type Top } from "./made.js";
 
 /** Something from live.js. `slow`: seconds each control takes to follow, unless it is named in `quick`. */
-const live = (kind: string, parts: number, slow = 0.05, options: Record<string, unknown> = {}): Instrument => (ctx) => {
+const live = (kind: string, parts: number, slow = 0.05, options: Record<string, unknown> = {}, quick: Record<string, number> = {}): Instrument => (ctx) => {
   const n = new AudioWorkletNode(ctx, `town-${kind}`, { numberOfInputs: 0, outputChannelCount: [parts], processorOptions: { parts, ...options } });
-  return { output: n, set: (name, v, now) => { const p = n.parameters.get(name); if (p) glide(p, v, now, slow); }, stop: (at) => n.port.postMessage(at) };
+  return { output: n, set: (name, v, now) => { const p = n.parameters.get(name); if (p) glide(p, v, now, quick[name] ?? slow); }, stop: (at) => n.port.postMessage(at) };
 };
 export const RAIN_ON = ["street", "leaves", "roof", "car", "cloth", "glass"] as const;
 /** On its own thread where there are threads; otherwise the bank makes them itself. */
@@ -19,7 +19,7 @@ const elsewhere: Workshop = (rate) => new Promise<Ready[]>((done, fail) => { if 
 export function townBank(bank = new SoundBank()): SoundBank {
   bank.module(liveUrl).workshop(elsewhere); for (const [name, make] of recipes()) bank.samples(name, make);
   for (const on of RAIN_ON) bank.instrument(`rain.${on}`, live("rain", 4, 0.25, { on })); bank.instrument("rain.own", live("rain", 1, 0.25, { on: "car" }));
-  return bank.instrument("wind.leaves", live("wind", 4, 0.12, { of: "leaves" })).instrument("wind.air", live("wind", 4, 0.12, { of: "air" })).instrument("sea", live("sea", 4, 0.5)).instrument("hum", live("hum", 4, 0.8))
+  return bank.instrument("wind.leaves", live("wind", 4, 0.12, { of: "leaves" })).instrument("wind.air", live("wind", 4, 0.12, { of: "air" })).instrument("sea", live("sea", 4, 0.5, {}, { c0: 0.07, c1: 0.07, c2: 0.07, c3: 0.07 })).instrument("under", live("under", 4, 0.15)).instrument("hum", live("hum", 4, 0.8))
     .instrument("engine", live("engine", 1, 0.03)).instrument("road", live("road", 1, 0.05)).instrument("passing", live("passing", 1, 0.05)).instrument("air", live("air", 4, 0.12));
 }
 
@@ -59,7 +59,8 @@ export const townCues = (): Cue[] => [
   bed("rain-cloth", "Rain on an awning", "shelter", 63, "rain.cloth", [straight("rain"), RAIN, ...quarters]), bed("rain-glass", "Rain on windows", "shelter", 56, "rain.glass", [straight("rain"), RAIN, ...quarters]),
   cue("rain-car", { name: "Rain on a car", channel: "weather", loud: 61, loop: true, fadeIn: 0.5, fadeOut: 0.6, max: 3, full: "refuse", size: 3, near: 1.5, far: 25, layers: [layer({ sounds: ["rain.own"] })], params: [straight("rain"), RAIN] }),
   bed("wind-leaves", "Wind in leaves", "weather", 60, "wind.leaves", [straight("blow", 0, 30), BLOW, ...quarters]), bed("wind-air", "Wind", "weather", 63, "wind.air", [straight("blow", 0, 30), straight("howl"), BLOW, ...quarters]),
-  bed("sea", "Sea", "weather", 64, "sea", [straight("surf"), told("surf", [[0, -15], [1, 0]]), straight("size"), ...quarters, { from: "shore", to: "level", curve: [[8, 0], [20, -4], [50, -10], [120, -18], [240, -30]] }, { from: "shore", to: "lowpass", curve: [[10, 16000], [60, 7000], [240, 2200]] }]),
+  bed("sea", "Sea", "weather", 64, "sea", [straight("surf"), told("surf", [[0, -15], [1, 0]]), straight("size"), straight("seen"), ...[0, 1, 2, 3].map((k) => straight(`c${k}`)), ...quarters, { from: "shore", to: "level", curve: [[8, 0], [20, -4], [50, -10], [120, -18], [240, -30]] }, { from: "shore", to: "lowpass", curve: [[10, 16000], [60, 7000], [240, 2200]] }]),
+  bed("under", "Under water", "water", 60, "under", [straight("deep"), straight("surge"), told("surge", [[0, -6], [1, 0]])], { fadeIn: 0.12, fadeOut: 0.18 }),
   bed("town-far", "Town far off", "town", 57, "hum", [straight("busy"), told("busy", [[0, -18], [1, 0]]), straight("bright"), { from: "indoors", to: "level", curve: [[0, 0], [1, -9]] }, { from: "indoors", to: "lowpass", curve: [[0, 9000], [0.3, 2500], [1, 450]] }], { fadeIn: 2, fadeOut: 2 }),
   cue("bird", { name: "Bird", channel: "town", loud: 58, max: 3, full: "refuse", near: 3, far: 90, pitch: [-0.7, 0.7], level: [-9, 0], fadeOut: 0.1, layers: [layer({ sounds: takes("bird", BIRDS) })] }),
   steps("step-her", "Her steps", 64, 1.6), steps("step-him", "His steps", 66, -1.4),

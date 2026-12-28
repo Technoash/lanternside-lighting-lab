@@ -25,8 +25,10 @@ export const jump = (d) => { let worst = 0; for (let i = 2; i < d.length; i++) w
 export function wav(channels, rate = RATE) { const n = channels[0].length, c = channels.length, b = Buffer.alloc(44 + n * c * 2); b.write("RIFF", 0); b.writeUInt32LE(36 + n * c * 2, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(c, 22); b.writeUInt32LE(rate, 24); b.writeUInt32LE(rate * c * 2, 28); b.writeUInt16LE(c * 2, 32); b.writeUInt16LE(16, 34); b.write("data", 36); b.writeUInt32LE(n * c * 2, 40); for (let i = 0; i < n; i++) for (let k = 0; k < c; k++) b.writeInt16LE(Math.round(Math.max(-1, Math.min(1, channels[k][i])) * 32767), 44 + (i * c + k) * 2); return b; }
 
 // The audio thread, played by hand: live.js as it stands, a block at a time.
-const made = {}; let loaded = null;
-export const live = () => (loaded ??= (async () => { Object.assign(globalThis, { sampleRate: RATE, currentTime: 0, AudioWorkletProcessor: class { constructor() { this.port = { postMessage() {} }; } }, registerProcessor: (n, c) => { made[n] = c; } }); await import("../src/audio/town/live.js"); return made; })());
+const made = {};
+let times = 0;
+/** Loaded afresh each time, so that its random numbers start from the same place: what one sound does never hangs on what was played before it. */
+export const live = async () => { Object.assign(globalThis, { sampleRate: RATE, currentTime: 0, AudioWorkletProcessor: class { constructor() { this.port = { postMessage() {} }; } }, registerProcessor: (n, c) => { made[n] = c; } }); await import(`../src/audio/town/live.js?${times++}`); return made; };
 /** `values`: numbers, or functions of the time. */
 export async function play(name, options, seconds, values, parts = 1) {
   const P = (await live())[`town-${name}`], p = new P({ processorOptions: options }), N = Math.ceil((seconds * RATE) / 128), out = Array.from({ length: parts }, () => new Float32Array(N * 128)), par = Object.fromEntries((P.parameterDescriptors ?? []).map((d) => [d.name, new Float32Array([d.defaultValue])])), t0 = process.hrtime.bigint();
