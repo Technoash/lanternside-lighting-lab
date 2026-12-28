@@ -132,8 +132,8 @@ fn ${any ? "transmitted" : "trace"}(origin: vec3f, dir: vec3f, tmax: f32) -> ${a
   let n = normalize(M * normal); let kind = bestTri.y & 7u;
   return Hit(best, select(n, -n, dot(n, dir) > 0.0), unpack565(select(bestTri.x, u32(instances[bestInst + 3u].y), kind == 4u)), kind, bestTri.z, true);`}
 }`;
-/** Needs \`nodes\`, \`tris\`, \`instances\`. */
-export const traceWgsl = (steps = 384): string => /* wgsl */ `
+/** Needs \`nodes\`, \`tris\`, \`instances\`. Between marks, so that a card which gets this wrong can be given the plain one instead (gpu/device.ts). */
+export const traceWgsl = (steps = 384): string => /* wgsl */ `//<trace ${steps}>
 const LEAF = 0x80000000u;
 struct Hit { t: f32, normal: vec3f, albedo: vec3f, kind: u32, data: u32, found: bool };
 fn safeInverse(d: vec3f) -> vec3f { return select(vec3f(1.0), vec3f(-1.0), d < vec3f(0.0)) / max(abs(d), vec3f(1e-7)); }
@@ -146,7 +146,68 @@ fn boxEntry(n: vec4u, o: vec3f, inv: vec3f, tmax: f32) -> f32 {
 // One stack for every ray, outside the functions: a local one would be cleared for each ray fired.
 var<private> stack: array<u32, 64>;
 ${loop(false, steps)}
-${loop(true, steps)}`;
+${loop(true, steps)}
+//</trace>`;
+/**
+ * The same walk, spelled out for drivers that lose their way in the one above: one branch taken a step, no jumping out of
+ * the middle of a loop, no numbers standing for "missed", and whole numbers taken apart one at a time.
+ */
+export const plainTraceWgsl = (steps: number): string => /* wgsl */ `
+const LEAF = 0x80000000u;
+struct Hit { t: f32, normal: vec3f, albedo: vec3f, kind: u32, data: u32, found: bool };
+fn unpack565(c: u32) -> vec3f { let v = vec3f(f32((c / 2048u) % 32u) / 31.0, f32((c / 32u) % 64u) / 63.0, f32(c % 32u) / 31.0); return v * v; }
+fn corner(v: vec2u) -> vec3f { return vec3f(f32(v.x % 65536u), f32(v.x / 65536u), f32(v.y % 65536u)); }
+fn over(d: f32) -> f32 { if (abs(d) < 1e-7) { if (d < 0.0) { return -1e7; } return 1e7; } return 1.0 / d; }
+fn safeInverse(d: vec3f) -> vec3f { return vec3f(over(d.x), over(d.y), over(d.z)); }
+/** Where a ray goes into a box and where it comes out: missed if out comes before in. */
+fn span(n: vec4u, o: vec3f, inv: vec3f, tmax: f32) -> vec2f {
+  let ax = (f32(n.x % 65536u) - o.x) * inv.x; let bx = (f32(n.x / 65536u) - o.x) * inv.x; let ay = (f32(n.y % 65536u) - o.y) * inv.y; let by = (f32(n.y / 65536u) - o.y) * inv.y; let az = (f32(n.z % 65536u) - o.z) * inv.z; let bz = (f32(n.z / 65536u) - o.z) * inv.z;
+  var into = max(min(ax, bx), 0.0); into = max(into, min(ay, by)); into = max(into, min(az, bz)); var out = min(max(ax, bx), tmax); out = min(out, max(ay, by)); out = min(out, max(az, bz)); return vec2f(into, out);
+}
+/** Where along the ray a triangle is, and where on it; the first is negative if it is missed. */
+fn meets(at: u32, o: vec3f, d: vec3f) -> vec4f {
+  let a = corner(tris[at]); let e1 = corner(tris[at + 1u]) - a; let e2 = corner(tris[at + 2u]) - a; let p = cross(d, e2); let det = dot(e1, p); var r = vec4f(-1.0, 0.0, 0.0, det);
+  if (abs(det) > 0.0) { let f = 1.0 / det; let s = o - a; let u = dot(s, p) * f; let q = cross(s, e1); let v = dot(d, q) * f; if (u >= 0.0 && v >= 0.0 && u + v <= 1.0) { r = vec4f(dot(e2, q) * f, u, v, det); } } return r;
+}
+var<private> stack: array<u32, 64>;
+var<private> wStep: u32; var<private> wInto: u32; var<private> wLeaf: u32; var<private> wTest: u32;
+struct Walk { t: f32, found: bool, tri: u32, inst: u32, through: vec3f };
+fn walk(origin: vec3f, dir: vec3f, tmax: f32, any: bool) -> Walk {
+  let topO = origin * F.topScale.xyz + F.topOffset.xyz; let topI = safeInverse(dir * F.topScale.xyz); var o = topO; var inv = topI; var d = dir; var cur = 0u; var sp = 0; var base = -1; var inst = 0u; var going = true; var w = Walk(tmax, false, 0u, 0u, vec3f(1.0)); wStep = 0u; wInto = 0u; wLeaf = 0u; wTest = 0u;
+  for (var i = 0; i < ${steps} && going; i++) {
+    wStep += 1u; var pop = false; let leaf = cur >= LEAF; let count = (cur / 67108864u) % 32u; let first = cur % 67108864u;
+    if (leaf && base < 0 && count > 0u) {
+      inst = first * 4u; let r0 = instances[inst]; let r1 = instances[inst + 1u]; let r2 = instances[inst + 2u]; let r3 = instances[inst + 3u]; wInto += 1u;
+      o = vec3f(dot(r0.xyz, origin) + r0.w, dot(r1.xyz, origin) + r1.w, dot(r2.xyz, origin) + r2.w); d = vec3f(dot(r0.xyz, dir), dot(r1.xyz, dir), dot(r2.xyz, dir)); inv = safeInverse(d); base = sp; cur = u32(r3.x);
+    } else if (leaf) {
+      wLeaf += 1u; for (var k = 0u; k < count; k++) { if (going) {
+        let at = first + k * 3u; let m = meets(at, o, d); wTest += 1u;
+        if (m.x > 0.0 && m.x < w.t) {
+          let kind = (tris[at + 1u].y / 65536u) % 8u; var solid = true;
+          if (kind == 1u) { solid = fract(sin(dot(floor(m.yz * 7.0), vec2f(12.9898, 78.233)) + f32(at % 1024u)) * 43758.5453) >= 0.42; }
+          if (kind == 7u) { solid = m.w >= 0.0; }
+          if (kind == 5u) { solid = false; if (any) { w.through *= unpack565(tris[at].y / 65536u); } }
+          if (kind == 6u) { solid = false; }
+          if (solid) { w.found = true; w.tri = at; w.inst = inst; if (any) { going = false; } else { w.t = m.x; } }
+        }
+      } }
+      pop = true;
+    } else {
+      let L = nodes[cur * 2u]; let R = nodes[cur * 2u + 1u]; let a = span(L, o, inv, w.t); let b = span(R, o, inv, w.t); let inL = a.x <= a.y; let inR = b.x <= b.y;
+      if (inL && inR) { if (a.x <= b.x) { if (sp < 63) { stack[sp] = R.w; sp += 1; } cur = L.w; } else { if (sp < 63) { stack[sp] = L.w; sp += 1; } cur = R.w; } }
+      else if (inL) { cur = L.w; } else if (inR) { cur = R.w; } else { pop = true; }
+    }
+    if (pop && going) { if (sp == base) { base = -1; o = topO; inv = topI; d = dir; } if (sp == 0) { going = false; } else { sp -= 1; cur = stack[sp]; } }
+  }
+  return w;
+}
+fn transmitted(origin: vec3f, dir: vec3f, tmax: f32) -> vec3f { let w = walk(origin, dir, tmax, true); if (w.found) { return vec3f(0.0); } return w.through; }
+fn trace(origin: vec3f, dir: vec3f, tmax: f32) -> Hit {
+  let w = walk(origin, dir, tmax, false); if (!w.found) { return Hit(tmax, vec3f(0.0), vec3f(0.0), 0u, 0u, false); }
+  let A = tris[w.tri]; let B = tris[w.tri + 1u]; let C = tris[w.tri + 2u]; let a = corner(A); let c = cross(corner(B) - a, corner(C) - a); let r0 = instances[w.inst].xyz; let r1 = instances[w.inst + 1u].xyz; let r2 = instances[w.inst + 2u].xyz; var n = normalize(r0 * c.x + r1 * c.y + r2 * c.z); if (dot(n, dir) > 0.0) { n = -n; }
+  let kind = (B.y / 65536u) % 8u; var colour = A.y / 65536u; if (kind == 4u) { colour = u32(instances[w.inst + 3u].y); } return Hit(w.t, n, unpack565(colour), kind, C.y / 65536u, true);
+}
+`;
 
 const X = DIM[0], Y = DIM[1], Z = DIM[2];
 /** Needs \`probes\` (half floats, five texels a probe) and the sky. */

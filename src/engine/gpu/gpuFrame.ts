@@ -68,7 +68,7 @@ export class GpuFrame {
   }
   async ready(): Promise<void> { const all = await Promise.allSettled([...Object.values(this.k).map((k) => k.ready), ...this.smooth.flat().map((k) => k.ready), this.outputKernel.ready, this.extras.ready, this.people.ready]), bad = all.find((r) => r.status === "rejected"); if (bad) throw (bad as PromiseRejectedResult).reason; }
   /** Rays at the town as it stands, on this card (gpu/check.ts). */
-  checkTown(eye: THREE.Vector3, cast: (o: THREE.Vector3, d: THREE.Vector3, far: number) => number | null): Promise<string> { return checkTown(this.device, this.scene, eye, cast); }
+  checkTown(eye: THREE.Vector3, cast: (o: THREE.Vector3, d: THREE.Vector3, far: number) => number | null): ReturnType<typeof checkTown> { return checkTown(this.device, this.scene, eye, cast); }
   /** The town's light has to be gathered again: this copy of the probes has not been kept while the other frame ran. */
   wake(): void { this.restart = this.snap = true; this.cache.forget(); }
   reset(): void { this.restart = this.snap = true; }

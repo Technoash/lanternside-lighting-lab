@@ -2,7 +2,7 @@
 // binds in one line; its WGSL declarations and its layout both come from that line, so
 // they cannot disagree.
 import { checkRays } from "./check.js";
-import { FRAME_WGSL } from "./light.wgsl.js";
+import { FRAME_WGSL, plainTraceWgsl } from "./light.wgsl.js";
 
 export interface Gpu { device: GPUDevice; format: GPUTextureFormat; name: string; timed: boolean; /** What the start-up check of the rays found, in words. */ rays: string; raysRight: boolean }
 /** What has gone wrong on the card so far, each thing once, for the report under Speed. */
@@ -15,7 +15,7 @@ export async function openGpu(): Promise<Gpu | string> {
     const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" }); if (!adapter) return "This browser has WebGPU, but no graphics card it will use.";
     const timed = adapter.features.has("timestamp-query"), device = await adapter.requestDevice({ requiredFeatures: timed ? ["timestamp-query"] : [], requiredLimits: { maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize, maxBufferSize: adapter.limits.maxBufferSize } });
     device.addEventListener("uncapturederror", (e) => { const m = (e as GPUUncapturedErrorEvent).error.message; went(m); console.error(`[webgpu] ${m.slice(0, 900)}`); });
-    const i = adapter.info, name = [i.vendor, i.architecture, i.description].filter(Boolean).join(" ") || "unnamed", rays = await checkRays(device, /[#&]careful\b/.test(location.hash) || /qualcomm|adreno/i.test(name)); return { device, format: navigator.gpu.getPreferredCanvasFormat(), name, timed, ...rays };
+    const i = adapter.info, name = [i.vendor, i.architecture, i.description].filter(Boolean).join(" ") || "unnamed", rays = await checkRays(device, /[#&](careful|plain)\b/g.test(location.hash) ? { shared: location.hash.includes("careful"), plain: location.hash.includes("plain") } : null); return { device, format: navigator.gpu.getPreferredCanvasFormat(), name, timed, ...rays };
   } catch (e) { return `WebGPU would not start: ${(e as Error).message}`; }
 }
 
@@ -52,7 +52,10 @@ export class Binds {
  * Qualcomm's Adreno 800s have been seen to compile that wrongly (small arrays indexed in a loop read back as zeros), and then no
  * ray hits anything. The same list in the group's shared memory is another road to the same answer; gpu/check.ts says which to take.
  */
-export const stacks = { shared: false };
+export interface Way { shared: boolean; plain: boolean }
+export const stacks: Way = { shared: false, plain: false };
+/** A shader with its walk through the town swapped for the one this card gets right. */
+export const suited = (code: string, how: Way = stacks): string => { const c = how.plain ? code.replace(/\/\/<trace (\d+)>[\s\S]*?\/\/<\/trace>/, (_, n: string) => plainTraceWgsl(Number(n))) : code; return how.shared ? sharedStack(c) : c; };
 export function sharedStack(code: string): string {
   if (!code.includes("var<private> stack")) return code; const size = /@workgroup_size\(([^)]*)\)/.exec(code)![1]!.split(",").reduce((n, x) => n * Number(x), 1), deep = Math.min(64, Math.floor(16384 / 4 / size));
   return code.replace(/var<private> stack: array<u32, 64>;/, `var<workgroup> stack: array<u32, ${size * deep}>; var<private> lane: u32;`).replaceAll("sp < 63", `sp < ${deep}`).replaceAll("stack[sp]", "stack[lane + u32(sp)]")
@@ -65,7 +68,7 @@ async function compiled(device: GPUDevice, name: string, code: string): Promise<
 export class Kernel {
   readonly binds: Binds; private pipeline!: GPUComputePipeline; readonly ready: Promise<void>;
   constructor(device: GPUDevice, readonly name: string, list: string[], code: string, types = "") {
-    this.binds = new Binds(device, list, GPUShaderStage.COMPUTE, types); const source = this.binds.wgsl + (stacks.shared ? sharedStack(code) : code);
+    this.binds = new Binds(device, list, GPUShaderStage.COMPUTE, types); const source = this.binds.wgsl + suited(code);
     this.ready = compiled(device, name, source).then((module) => device.createComputePipelineAsync({ label: name, layout: this.binds.layout, compute: { module } })).then((p) => { this.pipeline = p; }).catch((e: Error) => { const m = `shader "${name}": ${e.message}`; went(m); throw new Error(m); });
   }
   run(pass: GPUComputePassEncoder, set: Record<string, Resource>, x: number | GPUBuffer, y = 1): void { pass.setPipeline(this.pipeline); pass.setBindGroup(0, this.binds.with(set)); if (typeof x === "number") pass.dispatchWorkgroups(x, y); else pass.dispatchWorkgroupsIndirect(x, y === 1 ? 0 : y); }

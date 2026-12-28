@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { openGpu, stacks, wrong, type Gpu } from "../engine/gpu/device.js";
+import { openGpu, wrong, type Gpu } from "../engine/gpu/device.js";
 import { Viewer } from "../engine/viewer.js";
 import { ProbeCache } from "../engine/lighting/probes.js";
 import { leafTexture } from "../town/details.js";
@@ -123,8 +123,8 @@ async function start(): Promise<void> {
 
   // What this device made of it, in words that can be sent to somebody.
   const about = async (): Promise<void> => {
-    await new Promise((r) => setTimeout(r, 1500)); const l = v.gpu ? (gpu as Gpu).device.limits : null, eye = v.camera.position.clone(); let there = "not tried"; if (v.gpu && !v.gpu.lost) try { there = await v.gpu.checkTown(eye, (o, d, far) => town.cast(o, d, far)?.distance ?? null); } catch (e) { there = (e as Error).message; }
-    const m = /quick: (\d+) agree.*careful: (\d+) agree/.exec(there), dbg = gl.getExtension("WEBGL_debug_renderer_info"), bad = Boolean(noGpu) || (typeof gpu !== "string" && !gpu.raysRight) || (m !== null && Number(m[stacks.shared ? 2 : 1]) < 150) || wrong.length > 0;
+    await new Promise((r) => setTimeout(r, 1500)); const l = v.gpu ? (gpu as Gpu).device.limits : null, eye = v.camera.position.clone(); let there = "not tried", good = 256; if (v.gpu && !v.gpu.lost) try { ({ said: there, good } = await v.gpu.checkTown(eye, (o, d, far) => town.cast(o, d, far)?.distance ?? null)); } catch (e) { there = (e as Error).message; }
+    const dbg = gl.getExtension("WEBGL_debug_renderer_info"), bad = Boolean(noGpu) || (typeof gpu !== "string" && !gpu.raysRight) || good < 150 || wrong.length > 0;
     ($("report") as HTMLTextAreaElement).value = [`Drawn with: ${v.onGpu ? "WebGPU" : "WebGL"}${noGpu ? `, because: ${noGpu}` : ""}`, `Card: ${typeof gpu === "string" ? gpu : gpu.name}`, typeof gpu === "string" ? "" : gpu.rays, `Town: ${there}`, l ? `Limits: storage ${Math.round(l.maxStorageBufferBindingSize / 1048576)} MB, buffer ${Math.round(l.maxBufferSize / 1048576)} MB, ${l.maxStorageBuffersPerShaderStage} a shader, group memory ${l.maxComputeWorkgroupStorageSize}` : "", `Errors: ${wrong.length ? wrong.join(" | ") : "none"}`, `WebGL: ${dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : "?"}`, `Screen: ${innerWidth}x${innerHeight} at ${devicePixelRatio}, drawn ${v.renderSize.x}x${v.renderSize.y}`, navigator.userAgent].filter(Boolean).join("\n");
     if (bad) { $("why").textContent = noGpu || wrong[0] || there; $("trouble").hidden = false; }
   };
