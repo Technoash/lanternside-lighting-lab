@@ -2,7 +2,7 @@
 // mean linear albedo of its texture: the rays shade a hit with it (times the
 // vertex tint), and the drawn surface averages to the same.
 export type Detail = "none" | "asphalt" | "paving" | "brick" | "grass" | "rough" | "wood" | "tiles";
-export interface SurfaceSpec { colour: [number, number, number]; roughness: number; metalness: number; detail: Detail; metres: number; class: number; /** Drawn from behind as well. */ both?: boolean; /** 1: rain wets it. 2: skin. 3: cloth. */ more?: number }
+export interface SurfaceSpec { colour: [number, number, number]; roughness: number; metalness: number; detail: Detail; metres: number; class: number; /** Drawn from behind as well. */ both?: boolean; /** 1: rain wets it. 2: skin. 3: cloth. 4: an eye. */ more?: number }
 /** What a ray does on a triangle: the low bits of the packed triangle's class. */
 export const CLASS = { plain: 0, leaf: 1, glow: 2, window: 3, painted: 4 } as const;
 const s = (colour: [number, number, number], roughness: number, detail: Detail = "none", metres = 2, cls: number = CLASS.plain, metalness = 0): SurfaceSpec => ({ colour, roughness, metalness, detail, metres, class: cls });
@@ -18,7 +18,7 @@ const TABLE: Record<string, SurfaceSpec> = {
   "car.paint": s([1, 1, 1], 0.12, "none", 1, CLASS.painted), "car.dark": s([0.03, 0.03, 0.035], 0.5), "car.glass": s([0.02, 0.025, 0.03], 0.04), "car.rim": s([0.5, 0.5, 0.52], 0.3, "none", 1, 0, 0.6), "car.head": s([0.9, 0.9, 0.9], 0.2, "none", 1, CLASS.glow), "car.tail": s([0.5, 0.02, 0.02], 0.3, "none", 1, CLASS.glow),
 };
 for (const wets of ["asphalt", "paving", "setts", "lines", "gravel"]) TABLE[wets]!.more = 1;
-Object.assign(TABLE, { "person.skin": { ...s([1, 1, 1], 0.531), more: 2 }, "person.cloth": { ...s([1, 1, 1], 0.98), more: 3, both: true }, "person.leather": s([1, 1, 1], 0.5), "person.eye": s([1, 1, 1], 0.05) });
+Object.assign(TABLE, { "person.skin": { ...s([1, 1, 1], 0.531), more: 2 }, "person.cloth": { ...s([1, 1, 1], 0.98), more: 3, both: true }, "person.leather": s([1, 1, 1], 0.5), "person.eye": { ...s([1, 1, 1], 0.05), more: 4 }, "person.wet": s([1, 1, 1], 0.2) });
 const PLAIN = s([1, 1, 1], 0.85);
 export function specOf(material: string): SurfaceSpec {
   return TABLE[material] ?? (/timber|wood/.test(material) ? TABLE["furniture.timber"]! : /plaster/.test(material) ? TABLE.plaster! : /gravel|soil/.test(material) ? TABLE.gravel! : /corrugated|cladding/.test(material) ? s([0.55, 0.56, 0.58], 0.6) : PLAIN);

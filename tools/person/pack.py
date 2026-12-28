@@ -10,12 +10,20 @@ def put(a):
 i8=lambda v:np.concatenate([np.clip(np.round(v*127),-127,127).astype(np.int8),np.zeros((len(v),1),np.int8)],1)
 def bind(w): # the four that matter most, in 255ths that add up
     k=np.argsort(-w,1)[:,:4]; x=np.take_along_axis(w,k,1); x/=np.maximum(x.sum(1,keepdims=True),1e-9); q=np.floor(x*255+.5).astype(int); q[:,0]+=255-q.sum(1); return k.astype(np.uint8),q.astype(np.uint8)
-MESH=[];R=[];Nn=[];K=[];Wt=[];LINK=[];FACE=[];ST=[];RING=[];CP=[];CN=[];CK=[];CW=[];CF=[];NB=[];base=0; NBR=16; ROOTS=cKDTree(np.load(f'/tmp/roots-{SEX}.npy'))
+def unseen(p,I): # a stiff copy of the lips would shut an open mouth's light out; the teeth and the wet lids are never in it
+    if p['mat']=='person.wet': return np.ones(len(I),bool)
+    if p['name']!='face': return np.zeros(len(I),bool)
+    lip=np.linalg.norm(p['morph'][9],axis=1); mid=p['P'][lip>lip.max()*.5].mean(0); q=p['P']-mid; q=q/np.stack([np.full(len(q),.040),np.where(q[:,1]>0,.024,.058),np.ones(len(q))],1); return (np.hypot(q[:,0],q[:,1])<1)[I].any(1)&(p['P'][I][:,:,2].mean(1)>mid[2]-.05)
+MESH=[];R=[];Nn=[];K=[];Wt=[];LINK=[];FACE=[];ST=[];RING=[];CP=[];CN=[];CK=[];CW=[];CF=[];NB=[];base=0; NBR=16; SHAPES=16; ROOTS=cKDTree(np.load(f'/tmp/roots-{SEX}.npy'))
 for p in parts:
     P=p['P']+lift; n=len(P); tint=np.concatenate([np.clip(np.round(np.sqrt(np.clip(p['c'],0,1))*255),0,255).astype(np.uint8),np.full((n,1),255,np.uint8)],1); k,w=bind(p['w']); link=np.zeros(n,np.uint32); I=p['I']; box=np.stack([P.min(0),P.max(0)])
     if p['mat']=='person.skin': m=np.clip(1-(ROOTS.query(p['P']*10)[0]-.03)/.05,0,1)[:,None]; tint[:,:3]=(tint[:,:3]*np.sqrt(1-(.62 if SEX=='f' else .82)*m)).round().astype(np.uint8)
-    if p['morph'] is not None: # 1 + where its five rows start; the top bit says cloth, the next that it is an eye
-        link=(1+sum(len(f) for f in FACE)+5*np.arange(n)).astype(np.uint32)|(1<<30 if p['mat']=='person.eye' else 0); FACE.append(np.stack([*p['morph'],p['blinkn']],1).reshape(-1,3))
+    if p['morph'] is not None: # 1 + where its rows of four numbers start; the top bit says cloth, the next that it is an eye (one row: where it is from the ball's middle)
+        eye=p['mat']=='person.eye'; k_=1 if eye else SHAPES//2; link=(1+sum(len(f) for f in FACE)+k_*np.arange(n)).astype(np.uint32)|(1<<30 if eye else 0)
+        if eye: FACE.append(np.concatenate([p['morph'][0].astype(np.float32),np.zeros((n,1),np.float32)],1).view(np.uint32))
+        else: # two shapes a row: a move of 13 bits a side over 8 cm, and how the surface turns, 8 bits a side
+            m=np.stack(p['morph'],1); t=np.stack(p['turns'],1); assert np.abs(m).max()<.0399; a=np.clip(np.round(m/.04*4095),-4095,4095).astype(np.int64)&0x1fff; b=np.clip(np.round(t/2*127),-127,127).astype(np.int64)&0xff
+            w0=a[...,0]|(a[...,1]<<13)|((a[...,2]&63)<<26); w1=(a[...,2]>>6)|(b[...,0]<<7)|(b[...,1]<<15)|(b[...,2]<<23); FACE.append(np.stack([w0,w1],2).astype(np.uint32).reshape(-1,4))
     if p['cloth'] is not None:
         # The seams and turned edges share a place: weld them for the net.
         _,first,weld=np.unique(np.round(P*4000).astype(int),axis=0,return_index=True,return_inverse=True); weld=weld.ravel(); Pw=P[first]; e=np.concatenate([I[:,[0,1]],I[:,[1,2]],I[:,[2,0]]]); e=weld[e]; e=np.unique(np.sort(e[e[:,0]!=e[:,1]],1),axis=0); L=np.linalg.norm(Pw[e[:,0]]-Pw[e[:,1]],axis=1); g=coo_matrix((np.r_[L,L],(np.r_[e[:,0],e[:,1]],np.r_[e[:,1],e[:,0]])),(len(Pw),len(Pw))).tocsr()
@@ -46,11 +54,11 @@ for p in parts:
             if len(o)>8: o=[o[int(i)] for i in np.linspace(0,len(o)-1,8)]
             ring[v,:len(o)]=[base+first[i] for i in o]
         rr=ring[weld]; same=(np.einsum('ij,ij->i',p['N'],p['N'][first[weld]])>0); RING.append(rr); link|=np.where(same,0,1<<29).astype(np.uint32)
-    MESH.append(dict(name=p['name'],mat=p['mat'],first=base,count=n,tint=put(tint),index=put(I.astype(np.uint32)),box=box.round(4).tolist(),bone=put(p['w'][I[:,0]].argmax(1).astype(np.uint8)))); base+=n; R.append(P); Nn.append(p['N']); K.append(k); Wt.append(w); LINK.append(link)
+    MESH.append(dict(name=p['name'],mat=p['mat'],first=base,count=n,tint=put(tint),index=put(I.astype(np.uint32)),box=box.round(4).tolist(),bone=put(np.where(unseen(p,I),255,p['w'][I[:,0]].argmax(1)).astype(np.uint8)))); base+=n; R.append(P); Nn.append(p['N']); K.append(k); Wt.append(w); LINK.append(link)
 c=lambda l,t:np.concatenate(l).astype(t)
-piv=d['piv']*.1+lift; eyes=[(e[0]*.1+lift).tolist() for e in d['eyes']]; sole=[]
+piv=d['piv']*.1+lift; eyes=[[*(e[0]*.1+lift).tolist(),float(e[1]*.0985)] for e in d['eyes']]; sole=[]
 sh=next(p for p in parts if p['name']=='shoes')['P']+lift
 for s in (1,-1): f=sh[sh[:,0]*s>0]; low=f[f[:,1]<.012]; sole.append([[float(low[:,0].mean()),0.,float(np.quantile(low[:,2],.03))],[float(low[:,0].mean()),0.,float(np.quantile(low[:,2],.80))]])
-head=dict(meshes=MESH,verts=base,rest=put(c(R,np.float32)),normal=put(i8(np.concatenate(Nn))),bones=put(c(K,np.uint8)),weights=put(c(Wt,np.uint8)),link=put(np.concatenate(LINK)),face=put(c(FACE,np.float32)),stencil=put(np.concatenate(ST)),ring=put(np.concatenate(RING)),skeleton=[dict(name=b,parent=q,at=piv[i].tolist()) for i,(b,q) in enumerate(d['bones'])],legs=[[*l[:3],*[r*.1 for r in l[3:]]] for l in d['legs']],eyes=eyes,sole=sole,
+head=dict(meshes=MESH,verts=base,rest=put(c(R,np.float32)),normal=put(i8(np.concatenate(Nn))),bones=put(c(K,np.uint8)),weights=put(c(Wt,np.uint8)),link=put(np.concatenate(LINK)),shapes=SHAPES,face=put(c(FACE,np.uint32)),stencil=put(np.concatenate(ST)),ring=put(np.concatenate(RING)),skeleton=[dict(name=b,parent=q,at=piv[i].tolist()) for i,(b,q) in enumerate(d['bones'])],legs=[[*l[:3],*[r*.1 for r in l[3:]]] for l in d['legs']],eyes=eyes,sole=sole,
  net=dict(count=sum(map(len,CP)),at=put(c(CP,np.float32)),out=put(c(CN,np.float32)),bones=put(c(CK,np.uint8)),weights=put(c(CW,np.uint8)),slack=put(c(CF,np.float32)),links=put(c(NB,np.float32)),each=NBR))
 j=json.dumps(head,separators=(',',':')).encode(); j+=b' '*(-len(j)%4); open(f'../../public/town/body-{SEX}-{FIT}.bin','wb').write(struct.pack('<I',len(j))+j+b''.join(blobs)); print(SEX,FIT,'verts',base,'net',head['net']['count'],'MB',round(at/1e6,2),'legs',head['legs'],'sole',sole)

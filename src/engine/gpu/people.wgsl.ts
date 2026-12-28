@@ -43,15 +43,16 @@ fn outOf(p: vec3f, a: vec4f, b: vec4f) -> vec3f { let d = b.xyz - a.xyz; let t =
 const LINK = /* wgsl */ `
 fn packed(n: vec3f) -> f32 { return bitcast<f32>(pack4x8snorm(vec4f(n, 0.0))); }
 fn unpacked(w: f32) -> vec3f { return unpack4x8snorm(bitcast<u32>(w)).xyz; }`;
-/** Every vertex: bones, then a face's four shapes or an eye's turn, or the cloth's own wandering. */
+/** Every vertex: bones, then a face's sixteen shapes (two a row, tools/person/pack.py) or an eye's turn, or the cloth's own wandering. */
 export const POSE = BIND + LINK + /* wgsl */ `
 fn looking(r: vec3f, a: vec2f) -> vec3f { let u = vec3f(r.x, r.y * cos(a.y) + r.z * sin(a.y), r.z * cos(a.y) - r.y * sin(a.y)); return vec3f(u.x * cos(a.x) + u.z * sin(a.x), u.y, u.z * cos(a.x) - u.x * sin(a.x)); }
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) groups: vec3u) {
   let i = id.x + id.y * groups.x * 64u; if (i >= arrayLength(&bind)) { return; } let r = rest[i]; let b = bind[i]; var p = r.xyz; var n = unpacked(r.w); let M = skinned(b.x, b.y);
   if (b.z != 0u && b.z < 0x80000000u) {
-    let k = (b.z & 0x1fffffffu) - 1u; let who = b.w * 4u; let a = F.face[who];
-    if ((b.z & 0x40000000u) != 0u) { let c = bitcast<vec4f>(aux[k]).xyz; let e = F.face[who + 2u].xy; p += looking(c, e) - c; n = looking(n, e); }
-    else { p += bitcast<vec4f>(aux[k]).xyz * a.x + bitcast<vec4f>(aux[k + 1u]).xyz * a.y + bitcast<vec4f>(aux[k + 2u]).xyz * a.z + bitcast<vec4f>(aux[k + 3u]).xyz * a.w; n += bitcast<vec4f>(aux[k + 4u]).xyz * a.x; }
+    let k = (b.z & 0x1fffffffu) - 1u; let who = b.w * 6u;
+    if ((b.z & 0x40000000u) != 0u) { let c = bitcast<vec4f>(aux[k]).xyz; let e = F.face[who + 4u].xy; p += looking(c, e) - c; n = looking(n, e); }
+    else { for (var j = 0u; j < 16u; j++) { let a = F.face[who + j / 4u][j & 3u]; if (abs(a) < 0.002) { continue; } let two = aux[k + j / 2u]; let w = bitcast<vec2i>(select(two.zw, two.xy, (j & 1u) == 0u)); let z = bitcast<i32>((bitcast<u32>(w.x) >> 26u) | (bitcast<u32>(w.y) << 6u));
+      p += vec3f(vec3i(extractBits(w.x, 0u, 13u), extractBits(w.x, 13u, 13u), extractBits(z, 0u, 13u))) * (0.04 / 4095.0 * a); n += vec3f(vec3i(extractBits(w.y, 7u, 8u), extractBits(w.y, 15u, 8u), extractBits(w.y, 23u, 8u))) * (2.0 / 127.0 * a); } }
   }
   var w = (M * vec4f(p, 1.0)).xyz;
   if (b.z >= 0x80000000u) { let s = aux[b.z & 0x1fffffffu]; let q = unpack4x8unorm(s.z); let at = vec4u(s.x & 0xffffu, s.x >> 16u, s.y & 0xffffu, s.y >> 16u); for (var j = 0u; j < 4u; j++) { let m = s.w + at[j]; w += (now[m].xyz - goal[m * 2u].xyz) * q[j]; } }

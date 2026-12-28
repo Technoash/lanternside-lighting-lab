@@ -10,7 +10,7 @@ WebGPU needs a recent Chrome or Edge. Pick a place at the top; drive, walk as ei
 
 - `src/engine/gpu/` the WebGPU frame: rays, denoiser, FSR 3, hair, cloth, haze
 - `src/engine/rays/`, `src/engine/lighting/` what rays hit, the light probes, the WebGL2 passes
-- `src/town/` the town, the people, their faces and how they move
+- `src/town/` the town, the people, their faces, how they move and how they talk
 - `tools/person/` how bodies, clothes, hair and recordings are packed
 - `scripts/film.mjs` pictures without a screen; `scripts/walk.ts` tests walking without a graphics card
 

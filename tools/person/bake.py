@@ -13,8 +13,12 @@ both=lambda a,w:[(f'{s}-{a}',w) for s in 'lr']
 face=[*[(f'eyes/{x}',w) for x,w in both('eye-scale-incr',.25)],*[(f'cheek/{x}',w) for x,w in both('cheek-bones-incr',.25)],('nose/nose-scale-horiz-decr',.3),('nose/nose-point-up',.15),('mouth/mouth-upperlip-volume-incr',.25),('mouth/mouth-lowerlip-volume-incr',.2),('head/head-oval',.35),('forehead/forehead-scale-vert-decr',.35)] if F_ else [*[(f'cheek/{x}',w) for x,w in both('cheek-bones-incr',.3)],('head/head-rectangular',.25),('mouth/mouth-scale-vert-decr',.2),('mouth/mouth-lowerlip-volume-decr',.25),('chin/chin-width-incr',.25),('chin/chin-prominent-incr',.2),('forehead/forehead-scale-vert-decr',.2)]
 for t,w in face: S0+=T_(t)*w
 U='expression/units/caucasian/'; rest=T_(U+'mouth-corner-puller')*(.16 if F_ else .10)+T_(U+'mouth-compression')*.1; S0+=rest
-# What the face can do, each a shape added by how much of it is wanted: blink, smile, brows up, eyes narrowed.
-MOVES=[T_(U+'eye-left-closure')+T_(U+'eye-right-closure'), T_(U+'mouth-corner-puller')*.55+(T_(U+'eye-left-slit')+T_(U+'eye-right-slit'))*.25+(T_('cheek/l-cheek-trans-up')+T_('cheek/r-cheek-trans-up'))*.35, T_(U+'eyebrows-left-up')+T_(U+'eyebrows-right-up')+.5*(T_(U+'eyebrows-left-extern-up')+T_(U+'eyebrows-right-extern-up')), (T_(U+'eye-left-slit')+T_(U+'eye-right-slit'))*.8+.35*(T_(U+'eyebrows-left-down')+T_(U+'eyebrows-right-down'))]
+# What the face can do, each a shape added by how much of it is wanted. The order is town/face.ts's: SHAPES.
+t_=lambda *a:sum(T_(U+x)*w for x,w in a); lr=lambda x,w:[(x.replace('*','left'),w),(x.replace('*','right'),w)]
+MOVES=[t_(*lr('eye-*-closure',1)), t_(('mouth-corner-puller',.55),*lr('eye-*-slit',.25))+(T_('cheek/l-cheek-trans-up')+T_('cheek/r-cheek-trans-up'))*.35, t_(*lr('eyebrows-*-up',1),*lr('eyebrows-*-extern-up',.5)), t_(*lr('eye-*-slit',.8),*lr('eyebrows-*-down',.35)),
+ t_(('mouth-open',.62)), t_(('mouth-retraction',.8),('mouth-corner-puller',.12)), t_(('mouth-pursing',.62),('mouth-eversion',.25)), t_(('mouth-compression',.8)),
+ t_(('mouth-elevation',.9),('mouth-parling',.6)), t_(('mouth-depression',.9)), t_(('mouth-depression-retraction',.6)), t_(('mouth-eversion',.9),('mouth-pursing',.2)),
+ t_(*lr('eyebrows-*-inner-up',1)), t_(*lr('nose-*-elevation',.8),*lr('eyebrows-*-down',.5)), t_(*lr('eyebrows-*-down',1)), t_(*lr('eye-*-opened-up',1))]
 lips=np.linalg.norm(T_(U+'mouth-eversion'),axis=1); lips=np.clip(lips/np.quantile(lips[lips>1e-4],.93),0,1)
 sk=json.load(open(D+'rigs/default.mhskel')); W=json.load(open(D+'rigs/default_weights.mhw'))['weights']; joint=lambda S,j:S[sk['joints'][j]].mean(0); kids={}
 for b,v in sk['bones'].items(): kids.setdefault(v['parent'],[]).append(b)
@@ -159,6 +163,7 @@ tX,tQ,m=hem(tX,tQ,.022); tc=tc[m]; tw=tw[m]; ta=ta[m]; jX,jQ,m=hem(jX,jQ,.03); j
 # ---- skin: the library's own, a little deeper, scalp darkened under the hair later
 col=cornercolour(paint('skins/young_caucasian_female/textures/young_lightskinned_female_diffuse2.png' if F_ else 'skins/young_caucasian_male/textures/young_lightskinned_male_diffuse2.png'),uvq,UV,Q,len(P)); col*=np.array([.62,.60,.60]) if F_ else np.array([.56,.54,.54]); col*=(1+.03*noise(P,9,11)+.03*noise(P,28,12))[:,None]
 isface=(A['head']>.9); Lp=(np.clip(A['lips']*1.25-.15,0,1)*isface)[:,None]*(.45 if F_ else 0); col=col*(1-Lp)+np.array([.30,.09,.085])*Lp
+mp=P[A['lips']>.6].mean(0); inm=(np.abs(P[:,0]-mp[0])<.27)&(np.abs(P[:,1]-mp[1])<.17)&(P[:,2]<mp[2]-.20)&isface; col[inm]*=np.clip(1-(mp[2]-.20-P[inm][:,2])/.35,.06,.6)[:,None]
 ec=[S[np.unique([v for f,g in zip(F,G) if g==h for v in f])] for h in('helper-l-eye','helper-r-eye')]
 if not F_: # a day's stubble
     r=A['rest']; mouthy=r[A['lips']>.6].mean(0); print('mouth',mouthy); b=np.clip((mouthy[1]+.16-r[:,1])/.12,0,1)*np.clip((r[:,1]-(mouthy[1]-.95))/.25,0,1)*np.clip((r[:,2]-.25)/.35,0,1)*isface*(1-np.clip(A['lips']*2,0,1)); b=np.maximum(b,np.clip((r[:,2]-.1)/.2,0,1)*np.clip((.62-r[:,2])/.2,0,1)*(np.abs(r[:,0])>.55)*(r[:,1]<mouthy[1]+.35)*(r[:,1]>mouthy[1]-.55)*isface); A['beard']=b; col*=1-.30*b[:,None]*np.array([1,.9,.8])
@@ -177,8 +182,8 @@ for c,r in eyes:
     m=(np.linalg.norm(P-c,axis=1)<r*1.8)&(np.linalg.norm(A['m0'],axis=1)>1e-4); X=P[m]+A['m0'][m]; d=X-c; l=np.linalg.norm(d,axis=1); need=np.maximum(r*1.035-l,0)*(d[:,2]>0)*np.clip(np.linalg.norm(A['m0'][m],axis=1)/.02,0,1); A['m0'][m]+=d/l[:,None]*need[:,None]; print('lid lifted',need.max().round(4),(need>0).sum())
 parts=[]
 def part(name,mat,P,Q,c,N=None,morph=None,blinkn=None,w=None,cloth=None):
-    u=np.unique(Q); r=-np.ones(len(P),int); r[u]=np.arange(len(u)); N=normals(P,Q) if N is None else N; w=np.zeros((len(P),len(BONES))) if w is None else w; parts.append(dict(w=w[u],cloth=None if cloth is None else {k:v[u] for k,v in cloth.items()},name=name,mat=mat,P=P[u]*.1,N=N[u],c=(c[u] if c.ndim>1 else np.tile(c,(len(u),1))),I=tris(r[Q]),morph=None if morph is None else [m[u]*.1 for m in morph],blinkn=None if blinkn is None else blinkn[u]))
-mv=[A[f'm{i}'] for i in range(4)]; moves=sum(np.linalg.norm(m,axis=1) for m in mv)>2e-4; fm=moves[skinQ].any(1); Nb=normals(P+mv[0],Q)-N
+    u=np.unique(Q); r=-np.ones(len(P),int); r[u]=np.arange(len(u)); N=normals(P,Q) if N is None else N; w=np.zeros((len(P),len(BONES))) if w is None else w; parts.append(dict(w=w[u],cloth=None if cloth is None else {k:v[u] for k,v in cloth.items()},name=name,mat=mat,P=P[u]*.1,N=N[u],c=(c[u] if c.ndim>1 else np.tile(c,(len(u),1))),I=tris(r[Q]),morph=None if morph is None else [m[u]*.1 for m in morph],turns=None if blinkn is None else [b[u] for b in blinkn]))
+mv=[A[f'm{i}'] for i in range(len(MOVES))]; moves=sum(np.linalg.norm(m,axis=1) for m in mv)>2e-4; fm=moves[skinQ].any(1); Nb=[normals(P+m,Q)-N for m in mv]
 on=lambda b,k:np.eye(len(BONES))[np.full(k,anchor[b])]
 sw=on('foot.L',len(shX)); sw[shX[:,0]<0]=on('foot.R',1)[0]; HD='head'
 def slack(X,w,far,sleeve,kind): # decimetres a point may leave the body by: none at the shoulders and waist, most at the hem
@@ -190,9 +195,25 @@ part('face','person.skin',P,skinQ[fm],col,N,mv,Nb,A['w']); part('skin','person.s
 if DRESS: part('skirt','person.cloth',kX,kQ,kc,w=kw,cloth=dict(far=.02+3.6*kd**1.15,gap=np.where(kd<.5,np.maximum(.8*cKDTree(P[A['arm']<.2]).query(kX)[0]-.06,.004),9.),legs=np.ones(len(kX))))
 else: part('jeans','person.cloth',jX,jQ,jc,w=jw,cloth=shins(jX,jw,.05 if F_ else .28))
 part('shoes','person.leather',shX,shQ,shoe,w=sw)
-for (p,q_,nn,k),(c,r) in zip(balls,eyes): part('eye','person.eye',p,q_,k,nn,[p-c]+[p*0]*3,nn*0,on(HD,len(p)))
-a=np.linspace(0,np.pi,9);b=np.linspace(0,2*np.pi,17)[:-1];mp=P[A['lips']>.6].mean(0);sp=np.stack([np.sin(a)[:,None]*np.cos(b)*.28,np.cos(a)[:,None]*np.ones_like(b)*.10,np.sin(a)[:,None]*np.sin(b)*.10],2).reshape(-1,3)+mp-np.array([0,0,.19]);q_=np.array([[i*16+j,i*16+(j+1)%16,(i+1)*16+(j+1)%16,(i+1)*16+j] for i in range(8) for j in range(16)]);part('mouth','person.leather',sp,q_,np.array([.05,.012,.01]),w=on(HD,len(sp)))
+for (p,q_,nn,k),(c,r) in zip(balls,eyes): part('eye','person.eye',p,q_,k,nn,[p-c],[nn*0],on(HD,len(p)))
 def proxy(kind,name):
-    j=json.load(open(LIB+f'proxies/{kind}/{name}/{name}.json')); r=np.array(j['ref_vIdxs']); w=np.array(j['weights'])[...,None]; f=np.array(j['faces']).reshape(-1,10); return dict(P=(S[r]*w).sum(1)+np.array(j['offsets']),M=[(m[r]*w).sum(1) for m in M],Q=f[:,1:5],U=np.array(j['uvs'][0]).reshape(-1,2)[f[:,6:10]])
+    j=json.load(open(LIB+f'proxies/{kind}/{name}/{name}.json')); r=np.array(j['ref_vIdxs']); w=np.array(j['weights'])[...,None]; f=np.array(j['faces']).reshape(-1,10); return dict(P=(S[r]*w).sum(1)+np.array(j['offsets']),M=[(m[r]*w).sum(1) for m in M],Q=f[:,1:5],U=np.array(j['uvs'][0]).reshape(-1,2)[f[:,6:10]],uq=f[:,6:10],uv=np.array(j['uvs'][0]).reshape(-1,2))
+# ---- inside the mouth: the library's own teeth and tongue, driven by the same shapes; the deeper, the darker, for no ray can see a mouth open
+mx_=P[A['lips']>.6][:,0].mean()
+def inside(name,pr,c,levels):
+    X,q,a=pr['P'].copy(),pr['Q'],{f'm{i}':m for i,m in enumerate(pr['M'])}; uq,uv=pr['uq'],pr['uv']; X[:,2]-=.035 if F_ else .065; X[:,0]=(X[:,0]-mx_)*.94+mx_; a['c']=np.zeros((len(X),1))
+    for _ in range(levels): X,q,a=smoothcc(X,q,a); uq,uv=split(uq,uv)
+    front=X[:,2].max(); dark=np.clip(1.02-(front-X[:,2])/.62,.05,1)**1.5; k=(c if c.ndim==2 else cornercolour(c,uq,uv,q,len(X)))*dark[:,None]; nn=normals(X,q); part(name,'person.wet',X,q,k*np.ones((len(X),1)),nn,[a[f'm{i}'] for i in range(len(MOVES))],[normals(X+a[f'm{i}'],q)-nn for i in range(len(MOVES))],on(HD,len(X)))
+inside('teeth',proxy('teeth','Teeth_Base'),paint('proxies/teeth/Teeth_Base/textures/teeth.png')*.78,0)
+inside('tongue',proxy('tongue','tongue01'),np.array([[.21,.065,.060]]),1)
+# ---- the wet edge of each lower lid: a thread from lid to eye, riding every shape the lid does
+for c,rr in eyes:
+    # The lid's own edge: the highest skin under the eye that still touches the ball, column by column, and a smooth curve through it.
+    d=P-c; l=np.linalg.norm(d,axis=1); m=(l<rr*1.16)&(d[:,2]>rr*.15)&(d[:,1]<rr*.25); ax=np.arctan2(d[m][:,0],d[m][:,2]); ay=np.arctan2(d[m][:,1],np.hypot(d[m][:,0],d[m][:,2])); lo_,hi_=ax.min(),ax.max(); cx=np.linspace(lo_*.93,hi_*.93,26); top_=np.array([ay[np.abs(ax-x)<.07].max() if (np.abs(ax-x)<.07).any() else np.nan for x in cx]); ok=np.isfinite(top_); co=np.polyfit(cx[ok],top_[ok],4)
+    for _ in range(3): res=top_-np.polyval(co,cx); k=ok&(np.abs(res)<.09); co=np.polyfit(cx[k],top_[k],4)
+    n_=40; x=np.linspace(lo_*.88,hi_*.88,n_); y_=np.polyval(co,x); ends=np.sqrt(np.clip(np.minimum(np.arange(n_),n_-1-np.arange(n_))/7,0,1)); at_=lambda X,Y,R:c+R*np.stack([np.sin(X)*np.cos(Y),np.sin(Y),np.cos(X)*np.cos(Y)],1); tr=cKDTree(P)
+    X=np.concatenate([at_(x,y_-.05,rr*1.045),at_(x,y_+.01*ends,rr*1.034),at_(x,y_+.035*ends,rr*1.012),at_(x,y_+.055*ends,rr*.985)]); dk,kk=tr.query(at_(x,y_-.04,rr*1.05),k=8); ww=1/(dk+.01); ww/=ww.sum(1,keepdims=True)
+    def ride(m_): o=(m_[kk]*ww[...,None]).sum(1); [o.__setitem__(slice(1,-1),.5*o[1:-1]+.25*(o[2:]+o[:-2])) for _ in range(3)]; return np.tile(o,(4,1))
+    q=np.array([[a_*n_+b,a_*n_+b+1,(a_+1)*n_+b+1,(a_+1)*n_+b] for a_ in range(3) for b in range(n_-1)]); nn=normals(X,q); q=q if (nn*(X-c)).sum()>0 else q[:,::-1]; nn=normals(X,q); part('tear','person.wet',X,q,np.repeat(np.array([[.36,.17,.14],[.40,.23,.20],[.42,.32,.29],[.42,.36,.33]]),n_,0),nn,[ride(m_) for m_ in mv],[nn*0]*len(mv),on(HD,len(X)))
 rad_=lambda b0,b1,f:[float(np.median(np.linalg.norm(np.cross(P[m]-PIV[anchor[b0]],(PIV[anchor[b1]]-PIV[anchor[b0]])/np.linalg.norm(PIV[anchor[b1]]-PIV[anchor[b0]])),axis=1))) for m in [(A['w'][:,anchor[b0]]>.6)&(np.abs(((P-PIV[anchor[b0]])@(PIV[anchor[b1]]-PIV[anchor[b0]]))/((PIV[anchor[b1]]-PIV[anchor[b0]])@(PIV[anchor[b1]]-PIV[anchor[b0]]))-f)<.12)]][0]
 pickle.dump(dict(bones=[(b[0],b[2]) for b in BONES],piv=PIV,legs=[(anchor['upperleg01.'+x],anchor['lowerleg01.'+x],anchor['foot.'+x],rad_('upperleg01.'+x,'lowerleg01.'+x,.3),rad_('upperleg01.'+x,'lowerleg01.'+x,.85),rad_('lowerleg01.'+x,'foot.'+x,.6)) for x in 'LR'],parts=parts,P=P,N=N,Q=Q,A=A,eyes=eyes,brow=proxy('eyebrows','eyebrow001' if F_ else 'eyebrow008'),lash=dict(P=S,M=M,F=[(g,f) for f,g in zip(F,G) if 'eyelashes' in g]),S0=S0,cloth=(tX,normals(tX,tQ))),open(f'/tmp/ppl-{SEX}-{FIT}.pkl','wb')); print('height',y.max()-y.min(),[(p['name'],len(p['P']),len(p['I'])) for p in parts])

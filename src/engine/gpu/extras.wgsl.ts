@@ -17,7 +17,7 @@ ${GUST}
 @compute @workgroup_size(32) fn main(@builtin(global_invocation_id) id: vec3u) {
   let n = arrayLength(&now) / ${2 * POINTS}u; let far = n * ${POINTS}u; if (id.x >= n) { return; } let g = id.x * ${POINTS}u; let who = u32(rest[g].w); let H = F.head[who]; let again = F.flags.y > 0.5 || F.clock.z > 0.5; let stiff = id.x >= u32(F.hair.w); let dt = F.clock.x; let own = f32((id.x * 2654435761u) >> 16u) / 65536.0;
   // Brows and lashes go where the face goes.
-  var shift = vec3f(0.0); if (stiff) { let m = far + (id.x - u32(F.hair.w)) * 4u; let a = F.face[who * 4u]; shift = rest[m].xyz * a.x + rest[m + 1u].xyz * a.y + rest[m + 2u].xyz * a.z + rest[m + 3u].xyz * a.w; }
+  var shift = vec3f(0.0); if (stiff) { let m = far + (id.x - u32(F.hair.w)) * 16u; for (var j = 0u; j < 16u; j++) { shift += rest[m + j].xyz * F.face[who * 6u + j / 4u][j & 3u]; } }
   var prior = (H * vec4f(rest[g].xyz + shift, 1.0)).xyz; now[g] = vec4f(prior, 1.0); was[g] = now[g]; var before = rest[g].xyz;
   for (var i = 0u; i < ${POINTS}u; i++) { let o = away[g + i]; now[far + g + i] = vec4f((H * vec4f(o.xyz, 0.0)).xyz, o.w); }
   for (var i = 1u; i < ${POINTS}u; i++) {
@@ -77,7 +77,7 @@ fn scattered(L: vec3f, V: vec3f, T: vec3f, C: vec3f) -> vec3f { let n = normaliz
 fn packed(c0: vec3f) -> u32 { let c = clamp(c0, vec3f(0.0), vec3f(6.0e4)); let top = max(c.r, max(c.g, c.b)); let e = clamp(i32(floor(log2(max(top, 1e-9)))) + 1, -15, 16); let q = vec3u(min(round(c * exp2(f32(9 - e))), vec3f(511.0))); return q.r | (q.g << 9u) | (q.b << 18u) | (u32(e + 15) << 27u); }
 @compute @workgroup_size(32) fn main(@builtin(global_invocation_id) id: vec3u) {
   let n = id.x; let last = arrayLength(&hairs); let loose = u32(F.wind.w * f32(last)); if (n >= last) { return; } let h = hairs[n]; let brow = (h.ids.x & 0xffffu) >= u32(F.hair.w); if (!brow && n > loose + 64u) { return; }
-  let end = select(0.80 + 0.20 * rand(n + 9u), 1.0, brow); let own = rand(n + 101u); let dye = F.face[u32(h.pad) * 4u + 3u].rgb; var P: array<vec3f, ${STEPS + 1}>; for (var i = 0u; i <= ${STEPS}u; i++) { P[i] = point(h, n, f32(i) / ${STEPS}.0 * end, brow); }
+  let end = select(0.80 + 0.20 * rand(n + 9u), 1.0, brow); let own = rand(n + 101u); let dye = F.face[u32(h.pad) * 6u + 5u].rgb; var P: array<vec3f, ${STEPS + 1}>; for (var i = 0u; i <= ${STEPS}u; i++) { P[i] = point(h, n, f32(i) / ${STEPS}.0 * end, brow); }
   // Cropped hair points every way: its glints would be sparks, not a sheen.
   let shine = select(1.0, 0.30, h.pad > 0.5); let key = F.keyColour.rgb * 3.1416;
   for (var i = 0u; i <= ${STEPS}u; i++) {

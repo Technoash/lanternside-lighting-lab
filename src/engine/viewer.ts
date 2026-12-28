@@ -95,7 +95,7 @@ export class Viewer {
     const [W, H] = this.outSize(); const { scale, cap } = this.settings; this.scaleNow = cap && W * H * scale * scale > cap ? Math.max(0.33, Math.floor(Math.sqrt(cap / (W * H)) * 100) / 100) : scale; if (this.settings.mode === "rays") this.surfaceFrame.setSize(Math.max(8, Math.round(W * this.scaleNow)), Math.max(8, Math.round(H * this.scaleNow))); else this.litFrame.setSize(W, H); this.reset();
   }
   /** Forget the past: a jump cut, a new size, another mode. */
-  /** What the two people are doing: faces, bones and heads (town/person.ts, town/face.ts), the time since the last frame, and whether one was put somewhere else by hand. */ readonly faces = new Float32Array(32); readonly bones = new Float32Array((2 * BONES + 4) * 16); readonly heads = new Float32Array(32); dt = 1 / 60; jump = true;
+  /** What the two people are doing: faces, bones and heads (town/person.ts, town/face.ts), the time since the last frame, and whether one was put somewhere else by hand. */ readonly faces = new Float32Array(64); readonly bones = new Float32Array((2 * BONES + 4) * 16); readonly heads = new Float32Array(32); dt = 1 / 60; jump = true;
   reset(): void { this.denoise.restart = this.upscaler.restart = this.fsr3.restart = true; this.gpu?.reset(); this.exposure.reset(); this.hadPrevious = false; }
   private lastHour = -1; private still = 0;
   setTime(hour: number): void {

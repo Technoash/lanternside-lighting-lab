@@ -30,14 +30,15 @@ struct Frame {
   crop: vec4f,       // the part of the picture the hair is drawn for: corner and size, 0 to 1
   camera: vec4f,     // the picture's finish: evening out of light and dark, contrast, colour, darker corners
   meter: vec4f,      // the eye: the brightness it wants, how far it goes to get it, and the least and most it may multiply by
-  // Two people's faces, four numbers each: blink, smile, brows up, eyes narrowed; the same last frame; where the eyes point, now and last frame; the hair's colour.
-  face: array<vec4f, 8>,
+  // Two people's faces, six rows each: how much of each of sixteen shapes (town/face.ts, SHAPES); where the eyes point and how wide the pupil is; the hair's colour.
+  face: array<vec4f, 12>,
+  eyes: array<vec4f, 4>, // each eyeball's middle on the body at rest, and its radius
   clock: vec4f,      // seconds this frame stands for, and the last one; whether somebody was moved by hand
   head: array<mat4x4f, 2>, // carries what is fixed to a head from the body at rest into the world
   probeOrigin: array<vec4f, 3>,
   dynPos: array<vec4f, ${MAX_DYNAMIC}>, dynDir: array<vec4f, ${MAX_DYNAMIC}>, dynColour: array<vec4f, ${MAX_DYNAMIC}>,
 };`;
-export const FRAME_FLOATS = 64 + 62 * 4 + 3 * 4 + MAX_DYNAMIC * 12;
+export const FRAME_FLOATS = 64 + 70 * 4 + 3 * 4 + MAX_DYNAMIC * 12;
 
 export const SURFACE_WGSL = /* wgsl */ `
 struct Coat { rough: f32, glow: f32 };

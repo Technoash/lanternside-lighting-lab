@@ -92,11 +92,11 @@ b=d['brow']; img=np.asarray(Image.open(f"/tmp/mha/package/public/data/proxies/ey
 want=430 if F_ else 520; got=0; rows=[]
 while got<want:
     i=rng.choice(len(bq),4000,p=ar/ar.sum()); u=rng.random((4000,2)); f=u.sum(1)>1; u[f]=1-u[f]; w=np.stack([1-u.sum(1),u[:,0],u[:,1]],1)[...,None]; uv=(bu[i]*w).sum(1); a=img[np.clip(((1-uv[:,1])*512).astype(int),0,511),np.clip((uv[:,0]*512).astype(int),0,511),3]; k=np.where(rng.random(4000)<a*1.1)[0]; rows.append(((b['P'][bq[i]]*w).sum(1)[k],[(m[bq[i]]*w).sum(1)[k] for m in b['M']])); got+=len(k)
-bp=np.concatenate([r[0] for r in rows])[:want]; bm=[np.concatenate([r[1][j] for r in rows])[:want] for j in range(4)]; print('brow above the eye, dm',(bp[:,1].mean()-eye[1]).round(3))
+bp=np.concatenate([r[0] for r in rows])[:want]; bm=[np.concatenate([r[1][j] for r in rows])[:want] for j in range(len(d['lash']['M']))]; print('brow above the eye, dm',(bp[:,1].mean()-eye[1]).round(3))
 for sx in (1,-1):
     m=np.where(bp[:,0]*sx>0)[0]; x=np.abs(bp[m,0]); lo,hi=np.quantile(x,.01),np.quantile(x,.99)
     for i in m:
-        s=np.clip((abs(bp[i,0])-lo)/(hi-lo),0,1); _,k=face.query(bp[i],k=6); nn=N[k].mean(0); nn/=np.linalg.norm(nn); p=bp[i]+nn*(((P[k].mean(0)-bp[i])@nn)+.003); hi_=rng.normal()*.12; dr=np.array([sx*(.45+1.0*s),.80-1.15*s+hi_,0.]); dr-=nn*(dr@nn); add(p,unit(dr[None])[0]+nn*.10,(.060 if F_ else .068)*(1-.25*s)+.015*rng.random(),[0,-.10,0],[bm[j][i] for j in range(4)])
+        s=np.clip((abs(bp[i,0])-lo)/(hi-lo),0,1); _,k=face.query(bp[i],k=6); nn=N[k].mean(0); nn/=np.linalg.norm(nn); p=bp[i]+nn*(((P[k].mean(0)-bp[i])@nn)+.003); hi_=rng.normal()*.12; dr=np.array([sx*(.45+1.0*s),.80-1.15*s+hi_,0.]); dr-=nn*(dr@nn); add(p,unit(dr[None])[0]+nn*.10,(.060 if F_ else .068)*(1-.25*s)+.015*rng.random(),[0,-.10,0],[bm[j][i] for j in range(len(bm))])
 nb=len(fixed)
 # ---- lashes, from the edge of each lid; they ride the blink
 L=d['lash']; lp=L['P']

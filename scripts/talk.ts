@@ -1,0 +1,6 @@
+// The mouth without a graphics card or a voice: node runs a line and writes the sixteen shapes, frame by frame.
+import fs from "node:fs"; import { Speaker, sound } from "../src/town/speech.js"; import type { Person } from "../src/town/person.js"; import type { Face } from "../src/town/face.js";
+const g = globalThis as unknown as Record<string, unknown>; g.document = { baseURI: "file:///" }; g.fetch = async (u: string) => ({ ok: true, text: async () => fs.readFileSync(`public/${new URL(u).pathname.slice(1)}`, "utf8") }); g.window = {};
+const face = { speech: new Float32Array(16), talk: 0 } as unknown as Face, me = { sex: "f", beat: 0, walker: { talking: 0 } } as unknown as Person, s = new Speaker(me, face), out: number[][] = [], text = process.argv[2]!;
+const line = await sound(text); void s.say(text, false); await new Promise((r) => setTimeout(r, 50)); let t = -0.1; for (let i = 0; i < 60 * (line.end + 0.6); i++) { s.step(1 / 60); t += 1 / 60; out.push([t, me.beat, ...face.speech]); }
+fs.writeFileSync("/tmp/g/talk.json", JSON.stringify({ out, words: line.words, text, end: line.end })); console.log("seconds", line.end.toFixed(2), "words", line.words.length, "left over", Math.max(...face.speech).toFixed(3), "nod", Math.max(...out.map((r) => r[1]!)).toFixed(2));
