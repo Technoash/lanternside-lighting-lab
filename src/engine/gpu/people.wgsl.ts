@@ -2,9 +2,9 @@
 // One lot of vertices for everybody, posed once a frame into the world; the world pass,
 // the hair's depth and the motion vectors all read that one result.
 /** Links each point of the cloth's net has, rows a point takes in `net0`, bones a person has. */
-export const LINKS = 16, NET_ROWS = 11, BONES = 19, STATIONS = 12;
-/** Matrices a frame sends: everybody's bones, then for each of the two people two legs of STATIONS places, four to a matrix. */
-export const BONE_ROWS = 2 * BONES + STATIONS;
+export const LINKS = 16, NET_ROWS = 11, BONES = 19, STATIONS = 12, /** Metres between two of the eight. */ TREAD = 0.16;
+/** Matrices a frame sends: everybody's bones, then for each of the two people two legs of STATIONS places, four to a matrix, then for each the ground under a skirt: heights at eight places from behind to in front, left and right. */
+export const BONE_ROWS = 2 * BONES + STATIONS + 2;
 const BIND = /* wgsl */ `
 struct Row { a: vec4f };
 fn skinned(ids: u32, share: u32) -> mat4x4f { let w = unpack4x8unorm(share); return bones[ids & 255u] * w.x + bones[(ids >> 8u) & 255u] * w.y + bones[(ids >> 16u) & 255u] * w.z + bones[ids >> 24u] * w.w; }`;
@@ -34,33 +34,48 @@ const LEGS = /* wgsl */ `
 /**
  * A skirt goes round both legs, so each point of it has a side to be on: outward of either leg, the way it hangs at rest.
  * A leg swings further in a frame than it is wide, so asking only what is inside it would let the cloth out on the wrong side.
- * Over a leg held out flat the way it hangs runs along the leg, and there cloth lies on top. A bent knee is round, not a gap between two tubes.
+ * Nor does all of it reach every part of a leg: cloth that hangs at the waist (tall is its height at rest) has no business in front of a shin, however high the knee.
+ * Over a leg held out flat the way it hangs runs along the leg, and there cloth lies on top; but the back of a skirt hangs under a thigh lifted in front, and must not be put on top of that. A bent knee is round, not a gap between two tubes.
  */
-fn outsideLegs(p0: vec3f, side: vec3f, who: u32, gap: f32, reach: f32) -> vec3f {
+fn outsideLegs(p0: vec3f, side: vec3f, tall: f32, who: u32, gap: f32, reach: f32) -> vec3f {
   var p = p0; for (var leg = 0u; leg < 2u; leg++) { let m = ${2 * BONES}u + who * ${STATIONS / 2}u + leg * ${STATIONS / 4}u; var a = bones[m][0]; if (a.w <= 0.0) { return p; } var most = 0.0; var way = vec3f(0.0);
     for (var s = 1u; s < ${STATIONS}u; s++) {
       let b = bones[m + s / 4u][s & 3u]; let d = b.xyz - a.xyz; let t = dot(p - a.xyz, d) / max(dot(d, d), 1e-6); let past = max(0.0, select(max(-t, t - 1.0), -t, s == ${STATIONS - 1}u)) * length(d); if ((t < 0.0 && s == 1u) || past > 0.08) { a = b; continue; }
-      let q = p - a.xyz - d * clamp(t, 0.0, 1.0); let u = normalize(d); let lie = dot(side, u); let to = side + vec3f(0.0, 0.8 * lie * lie, 0.0); let o = normalize(to - u * dot(to, u)); let flat = q - u * dot(q, u); let k = dot(flat, o); let r = mix(a.w, b.w, clamp(t, 0.0, 1.0)) + gap; let rr = r * r - past * past; let across = dot(flat, flat) - k * k;
-      if (across < rr) { let by = sqrt(rr - across) - k; if (by > most) { most = by; way = o; } } a = b;
+      let q = p - a.xyz - d * clamp(t, 0.0, 1.0); let u = normalize(d); let lie = dot(side, u); let flat = q - u * dot(q, u); let r = mix(a.w, b.w, clamp(t, 0.0, 1.0)) + gap; let rr = r * r - past * past;
+      let top = max(lie, 0.0); let to = side + vec3f(0.0, 0.8 * top * top, 0.0); let o = normalize(to - u * dot(to, u)); let k = dot(flat, o); let across = dot(flat, flat) - k * k;
+      // Past a leg that only leans, cloth is moved level: square to the leg would be upward, and a hem would climb a calf step by step.
+      let lean = 1.0 - lie * lie; let o1 = normalize(side - u * lie); let k1 = dot(flat, o1); let across1 = dot(flat, flat) - k1 * k1; let level = select(smoothstep(0.2, 0.45, lean), smoothstep(0.08, 0.25, lean), s > 4u);
+      let by = mix(o * max(0.0, sqrt(max(rr - across, 0.0)) - k) * step(across, rr), side * max(0.0, sqrt(max(rr - across1, 0.0)) - k1) * step(across1, rr) / sqrt(max(lean, 0.1)), level); let up = tall - select(0.48 - 0.06 * (f32(s) - 5.0), 0.82 - 0.076 * f32(s), s < 5u); let l = length(by) * (1.0 - smoothstep(0.18, 0.32, up)); if (l > most) { most = l; way = normalize(by); } a = b;
     } p += way * min(most, reach); } return p;
 }
 fn sideOf(rest: vec3f, who: u32) -> vec3f { let o = (bones[who * ${BONES}u] * vec4f(rest.x, 0.0, rest.z, 0.0)).xyz; return normalize(o + vec3f(1e-5, 0.0, 0.0)); }`;
 /** Pull it back into shape: each point asks its neighbours where it should be, all at once, a dozen times over. Then out of the body. */
 export const NET_HOLD = /* wgsl */ `
 ${LEGS}
+/** Steps are what a long hem meets: between two places the higher one counts, or it would sink into every edge. */
+fn groundAt(p: vec3f, who: u32) -> f32 {
+  let B = bones[who * ${BONES}u]; let f = normalize(vec2f(B[2].x, B[2].z) + vec2f(0.0, 1e-5)); let m = bones[${2 * BONES + STATIONS}u + who]; let c = bones[who * ${BONES}u] * vec4f(0.0, 1.0, 0.0, 1.0); let d = p.xz - c.xz; let x = clamp(dot(d, f) / ${TREAD} + 3.5, 0.0, 6.999); let i = u32(x); let j = i + 1u;
+  let i2 = i + 8u; let j2 = j + 8u; let a = vec2f(m[i >> 2u][i & 3u], m[i2 >> 2u][i2 & 3u]); let b = vec2f(m[j >> 2u][j & 3u], m[j2 >> 2u][j2 & 3u]); let h = select(mix(a, b, fract(x)), max(a, b), abs(a - b) > vec2f(0.06)); return mix(h.x, h.y, clamp(dot(d, vec2f(-f.y, f.x)) / 0.3 + 0.5, 0.0, 1.0));
+}
+fn onWay(p: vec3f, a: vec3f, b: vec3f) -> vec3f { let d = b - a; return a + d * clamp(dot(p - a, d) / max(dot(d, d), 1e-6), 0.0, 1.0); }
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
   let n = arrayLength(&goal) / 2u; if (id.x >= n) { return; } let g = goal[id.x * 2u]; let o = goal[id.x * 2u + 1u]; var p = src[id.x].xyz; if (g.w < 0.0035) { dst[id.x] = vec4f(g.xyz, 1.0); return; }
-  let r = id.x * ${NET_ROWS}u; var tug = vec3f(0.0); var total = 0.0;
+  let r = id.x * ${NET_ROWS}u; let flags = bitcast<vec4u>(net0[r + 2u]); var tug = vec3f(0.0); var total = 0.0; let mine = p - g.xyz; var others = vec3f(0.0); var count = 0.0;
   for (var i = 0u; i < ${LINKS}u; i++) {
     let two = net0[r + 3u + i / 2u]; let link = select(two.zw, two.xy, (i & 1u) == 0u); if (link.x < 0.0) { continue; } let d = src[u32(link.x)].xyz - p; let l = length(d); let soft = link.y < 0.0; let L = abs(link.y);
-    let k = select(select(1.4, 0.55, l < L), select(0.45, 0.10, l < L), soft); tug += d * ((l - L) / max(l, 1e-5)) * 0.5 * k; total += select(1.0, 0.5, soft);
+    let k = select(select(1.4, 0.55, l < L), select(0.45, 0.10, l < L), soft); let j = u32(link.x); others += src[j].xyz - goal[j * 2u].xyz - mine; count += 1.0; tug += d * ((l - L) / max(l, 1e-5)) * 0.5 * k; total += select(1.0, 0.5, soft);
   }
-  p += tug / max(total, 1.0) * 1.7;
-  let flags = bitcast<vec4u>(net0[r + 2u]); if (flags.z > 0u) { p = outsideLegs(p, sideOf(net0[r].xyz, flags.w), flags.w, 0.012, 9.0); }
+  // Cloth has some body: a point gives way with its neighbours, or a skirt crumples as finely as its net and is all nicks in low sun.
+  p += tug / max(total, 1.0) * 1.7 + others / max(count, 1.0) * select(0.0, 0.12, flags.z > 0u);
+  if (flags.z > 0u) { p = outsideLegs(p, sideOf(net0[r].xyz, flags.w), net0[r].y, flags.w, 0.012, 9.0); }
   let away = p - g.xyz; let h = dot(away, o.xyz); if (h < -o.w) { p += o.xyz * (-o.w - h); } // Cloth barely stretches, so it may swing but not sink below where it hangs at rest.
-  p.y = max(p.y, g.y - 0.006 - 0.05 * g.w); let e = p - g.xyz; let far = length(e); let most = g.w * select(1.0, 1.3, flags.z > 0u); /* A skirt has to be let ride over a leg at a run. */ if (far > most) { p = g.xyz + e * (most / far); }
+  // A lifted thigh carries its whole side of a skirt with it, back and all. Cloth may stay behind, hanging from the hips; and a shin that swings back may take it further than either. So how far it strays is asked of the ways between them.
+  var near = g.xyz; var low = g.y; if (flags.z > 0u) { let B = flags.w * ${BONES}u; let rest = vec4f(net0[r].xyz, 1.0); let h0 = (bones[B] * rest).xyz; low = min(low, h0.y); near = onWay(p, h0, g.xyz);
+    for (var leg = 0u; leg < 2u; leg++) { let n = onWay(p, h0, (bones[B + 14u + leg * 3u] * rest).xyz); if (distance(p, n) < distance(p, near)) { near = n; } } }
+  p.y = max(p.y, low - 0.006 - 0.05 * g.w); let e = p - near; let far = length(e); let most = g.w * select(1.0, 1.3, flags.z > 0u); /* A skirt has to be let ride over a leg at a run. */ if (far > most) { p = near + e * (most / far); }
   // Out of the shins last of all: whatever else a skirt does, it does not go through a calf.
-  if (flags.z > 0u) { p = outsideLegs(p, sideOf(net0[r].xyz, flags.w), flags.w, 0.012, 9.0); }
+  if (flags.z > 0u) { p = outsideLegs(p, sideOf(net0[r].xyz, flags.w), net0[r].y, flags.w, 0.012, 9.0); }
+  if (flags.z > 0u) { p.y = max(p.y, groundAt(p, flags.w) + 0.005); }
   dst[id.x] = vec4f(p, 1.0);
 }`;
 const LINK = /* wgsl */ `
@@ -78,7 +93,7 @@ fn looking(r: vec3f, a: vec2f) -> vec3f { let u = vec3f(r.x, r.y * cos(a.y) + r.
       p += vec3f(vec3i(extractBits(w.x, 0u, 13u), extractBits(w.x, 13u, 13u), extractBits(z, 0u, 13u))) * (0.04 / 4095.0 * a); n += vec3f(vec3i(extractBits(w.y, 7u, 8u), extractBits(w.y, 15u, 8u), extractBits(w.y, 23u, 8u))) * (2.0 / 127.0 * a); } }
   }
   var w = (M * vec4f(p, 1.0)).xyz;
-  if (b.z >= 0x80000000u) { let s = aux[b.z & 0x1fffffffu]; let q = unpack4x8unorm(s.z); let at = vec4u(s.x & 0xffffu, s.x >> 16u, s.y & 0xffffu, s.y >> 16u); for (var j = 0u; j < 4u; j++) { let m = s.w + at[j]; w += (now[m].xyz - goal[m * 2u].xyz) * q[j]; }  /* Between the net's points too, where they are far apart; a turned-up hem's inner face stays inside its outer one. Only a skirt has legs to clear (person.ts sends none otherwise). */ let side = sideOf(r.xyz, b.w); w = outsideLegs(w, side, b.w, select(0.003, 0.006, dot((M * vec4f(n, 0.0)).xyz, side) > 0.0), 0.1); /* The net is clear already: a corner that would go further is a spike. */ }
+  if (b.z >= 0x80000000u) { let s = aux[b.z & 0x1fffffffu]; let q = unpack4x8unorm(s.z); let at = vec4u(s.x & 0xffffu, s.x >> 16u, s.y & 0xffffu, s.y >> 16u); for (var j = 0u; j < 4u; j++) { let m = s.w + at[j]; w += (now[m].xyz - goal[m * 2u].xyz) * q[j]; }  /* Between the net's points too, where they are far apart; a turned-up hem's inner face stays inside its outer one. Only a skirt has legs to clear (person.ts sends none otherwise). */ let side = sideOf(r.xyz, b.w); w = outsideLegs(w, side, r.y, b.w, select(0.003, 0.006, dot((M * vec4f(n, 0.0)).xyz, side) > 0.0), 0.1); /* The net is clear already: a corner that would go further is a spike. */ }
   posed[i] = vec4f(w, packed(normalize((M * vec4f(n, 0.0)).xyz)));
 }`;
 /** The cloth's surface directions, from where its points have got to: this is what makes folds catch the light. */

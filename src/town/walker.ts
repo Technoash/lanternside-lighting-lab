@@ -5,6 +5,7 @@ import { blend, copyPose, Moves, pose, Seam, type Pose } from "./motion.js";
 export interface Ground { /** Height of what is under a point, or null for nothing near. */ under(p: THREE.Vector3, from: number, reach: number): number | null; /** Distance to a wall this way, or null, and which way it faces. */ ahead(p: THREE.Vector3, dir: THREE.Vector3, reach: number, normal?: THREE.Vector3): number | null; /** Out of whatever is thinner or lower than looking ahead finds. */ apart?(p: THREE.Vector3, v: THREE.Vector3, dt: number): void }
 type Clip = ReturnType<Moves["clip"]>;
 /** The fastest each is recorded running steadily, metres a second. */ const RUN = [3.6, 4.0];
+/** Up steps a walk loses this much of its speed and steps this much quicker, which together make its stride about one step long. */ const SLOW = 0.45, QUICK = 0.3;
 const LN2 = 0.6931, TAU = Math.PI * 2, wrap = (a: number): number => a - TAU * Math.round(a / TAU), clamp = THREE.MathUtils.clamp, smooth = THREE.MathUtils.smoothstep;
 export type Act = "hop" | "leap" | "runjump" | "vault" | "climb" | "fall";
 export class Walker {
@@ -29,7 +30,7 @@ export class Walker {
   }
   private begin(a: Act, speed: number): void { this.act = a; this.idle = false; this.hold = false; this.fallV = 0; this.lift = 0; this.pace = speed; this.rise = 1; this.drop = this.at.y; }
   step(dt: number): void {
-    if (dt <= 0) return; const { goal, vel, acc, want, at } = this;
+    if (dt <= 0) return; const { goal, vel, acc, at } = this, want = this.climbing(dt);
     // The player's own point: it springs toward what is asked, and walls stop it.
     const y = (4 * LN2) / 0.24 / 2, e = Math.exp(-y * dt), asks = want.lengthSq() > 0.02; for (const k of ["x", "z"] as const) { const j0 = vel[k] - want[k], j1 = acc[k] + j0 * y; vel[k] = e * (j0 + j1 * dt) + want[k]; acc[k] = e * (acc[k] - j1 * y * dt); }
     if (asks) { const to = this.face + wrap(Math.atan2(want.x, want.z) - this.face), yy = (4 * LN2) / 0.2 / 2, ee = Math.exp(-yy * dt), j0 = this.face - to, j1 = this.faceV + j0 * yy; this.face = ee * (j0 + j1 * dt) + to; this.faceV = ee * (this.faceV - j1 * yy * dt); } else this.faceV *= Math.exp(-10 * dt);
@@ -37,7 +38,7 @@ export class Walker {
     this.slide(goal, vel, dt); const sharp = this.asked.distanceTo(want) > 0.5; this.asked.lerp(want, 1 - Math.exp(-6 * dt)); this.seek -= dt; this.quiet = asks || Math.hypot(vel.x, vel.z) > 0.12 ? 0 : this.quiet + dt;
     if (this.quiet > 0.35 && !this.idle && Math.hypot(this.shown.vx, this.shown.vz) < 0.3) { const c = this.moves.clip("idle", this.who); this.idle = true; this.cut(c, 4 + this.random() * c.count * 0.5, this.who, 0.28, dt); }
     if (this.idle && asks) { this.idle = false; this.seek = 0; }
-    this.rate += (clamp(Math.hypot(vel.x, vel.z) / RUN[this.who]!, 1, 1.4) - this.rate) * (1 - Math.exp(-8 * dt));
+    this.rate += (clamp(Math.hypot(vel.x, vel.z) / RUN[this.who]!, 1, 1.4) * (1 + QUICK * this.stair) - this.rate) * (1 - Math.exp(-8 * dt));
     const last = this.t > this.clip.count - 3; if (this.idle) { /* Forward, then back again: standing has no seam. */ if (last) this.way = -1; else if (this.t < 3) this.way = 1; } else if (this.seek <= 0 || last || (sharp && this.seek < 0.07)) { this.seek = 0.1; this.match(dt, last, y); }
     this.t += dt * (this.idle ? 21 * this.way : 30 * this.rate); this.moves.sample(this.clip, this.t, this.side, this.raw); copyPose(this.shown, this.was); copyPose(this.raw, this.shown); this.seam.apply(this.shown, dt);
     // Go where the recording goes, leaning toward the player's point; never far from it.
@@ -45,9 +46,16 @@ export class Walker {
     const dx = goal.x - at.x, dz = goal.z - at.z, d = Math.hypot(dx, dz), step = Math.min(d * (1 - Math.exp((-LN2 / 0.15) * dt)), (0.45 * go + 0.12) * dt); if (d > 1e-5) { const over = Math.max(step, d - 0.17); at.x += (dx / d) * over; at.z += (dz / d) * over; } const turn = wrap(this.face - this.yaw), by = clamp(turn * (1 - Math.exp((-LN2 / 0.14) * dt)), -(1.4 + go) * dt, (1.4 + go) * dt); this.yaw += Math.abs(turn) - Math.abs(by) > 0.7 ? turn - Math.sign(turn) * 0.7 : by;
     const g = this.ground.under(at, at.y + 0.75, 4); if (g !== null) { if (at.y - g > 0.5) { const k = this.moves.clip("runjump"); this.cut(k, k.air![0] + 6, 0, 0.18, dt); this.begin("fall", go); this.hold = true; } else at.y += (g - at.y) * (1 - Math.exp(-13 * dt)); } goal.y = at.y; this.loose = false; this.finish(dt);
   }
+  /** What is asked, less what stairs take off a walk: at a walk's own pace the stride is two steps long, and nobody goes up like that. */
+  private readonly pacing = new THREE.Vector3(); private steep = 0; /** Walking up steps, 0 to 1. */ stair = 0;
+  private climbing(dt: number): THREE.Vector3 {
+    const { want, at } = this, go = want.length(); let up = 0; if (go > 0.1 && go < 2.2 && !this.act) { const h = (d: number): number => { const g = this.ground.under(this.ahead.copy(at).addScaledVector(want, d / go), at.y + 0.75, 1.5); return g === null ? 0 : (g - at.y) / d; }; up = Math.max(0, Math.min(h(0.45), h(0.9))); if (up > 0.9) up = 0; }
+    this.steep += (up - this.steep) * (1 - Math.exp(-5 * dt)); this.stair = go < 2.2 ? smooth(this.steep, 0.1, 0.4) : 0; return this.pacing.copy(want).multiplyScalar(1 - SLOW * this.stair);
+  }
+  private readonly ahead = new THREE.Vector3();
   /** Played faster, a recording's next second is over sooner: ask where the player will be by then. */
   private match(dt: number, must: boolean, y: number): void {
-    const { goal, vel, acc, want, at } = this, path: number[] = [], heads: number[] = [], c = Math.cos(this.yaw), s = Math.sin(this.yaw), asks = want.lengthSq() > 0.02, to = asks ? Math.atan2(want.x, want.z) : this.face; for (const u of [1 / 3, 2 / 3, 1]) { const t = u / this.rate, e = Math.exp(-y * t), one = (k: "x" | "z"): number => { const j0 = vel[k] - want[k], j1 = acc[k] + j0 * y; return e * (-j1 / (y * y) + (-j0 - j1 * t) / y) + j1 / (y * y) + j0 / y + want[k] * t + goal[k] - at[k]; }, x = one("x"), z = one("z"), h = wrap(this.face + wrap(to - this.face) * (1 - Math.exp(-6.5 * t)) - this.yaw); path.push(x * c - z * s, x * s + z * c); heads.push(Math.sin(h), Math.cos(h)); }
+    const { goal, vel, acc, at } = this, want = this.pacing, path: number[] = [], heads: number[] = [], c = Math.cos(this.yaw), s = Math.sin(this.yaw), asks = want.lengthSq() > 0.02, to = asks ? Math.atan2(want.x, want.z) : this.face; for (const u of [1 / 3, 2 / 3, 1]) { const t = u / this.rate, e = Math.exp(-y * t), one = (k: "x" | "z"): number => { const j0 = vel[k] - want[k], j1 = acc[k] + j0 * y; return e * (-j1 / (y * y) + (-j0 - j1 * t) / y) + j1 / (y * y) + j0 / y + want[k] * t + goal[k] - at[k]; }, x = one("x"), z = one("z"), h = wrap(this.face + wrap(to - this.face) * (1 - Math.exp(-6.5 * t)) - this.yaw); path.push(x * c - z * s, x * s + z * c); heads.push(Math.sin(h), Math.cos(h)); }
     const now = this.clip.kind === "move" ? (this.clip.first + Math.floor(this.t)) * 2 + this.side : -1, got = this.moves.find(this.moves.ask(this.shown, this.was, dt * this.rate, [...path, ...heads]), must ? -1 : now), f = this.moves.frame(got.id); if (f.clip === this.clip && f.side === this.side && Math.abs(f.at - this.t) < 6 && !must) return; this.cut(f.clip, f.at, f.side, 0.13, dt);
   }
   /** Along walls, whichever way they face, and never nearer than a shoulder: what is taken from the speed is only the part of it that goes into the wall. */

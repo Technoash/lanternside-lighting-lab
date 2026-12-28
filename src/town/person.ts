@@ -3,7 +3,7 @@
 // curves. To the rays each is a set of stiff pieces, one a bone, so a ray never waits for the simulation.
 import * as THREE from "three";
 import type { Bodies } from "../engine/gpu/people.js";
-import { BONES, NET_ROWS, STATIONS } from "../engine/gpu/people.wgsl.js";
+import { BONES, NET_ROWS, STATIONS, TREAD } from "../engine/gpu/people.wgsl.js";
 import { buildStructure, pack565, type Quant, type Structure } from "../engine/rays/format.js";
 import type { Instance, Placed, RayScene } from "../engine/rays/rayScene.js";
 import { Moves, type Library } from "./motion.js";
@@ -47,7 +47,7 @@ export class Person {
       const list = by.map((l, bone) => ({ l, bone })).filter((x) => x.l.index.length), got = this.rays.placeAll(list.map(({ l }) => solid(rest, new Uint32Array(l.index), (t) => l.colour[t / 3]!, 0))), made = got ? got.map((p, i) => ({ placed: p, bone: list[i]!.bone })) : []; if (got) this.placed.set(key, made); return made;
     }; const key = `${this.sex}-${fit}`; this.pieces = [...place(key, worn.filter((m) => !onFeet(m.name))), ...place(`${this.sex}-${this.shoes}`, worn.filter((m) => onFeet(m.name)))];
     { const n = f.head.net, sl = f.at(Float32Array as never, n.slack, 4) as Float32Array, at = f.at(Float32Array as never, n.at, 4) as Float32Array, pts: number[] = []; let top = -9, low = 9; for (let i = 0; i < n.count; i++) if (sl[i * 3 + 2]! > 0.5) { pts.push(at[i * 3]!, at[i * 3 + 1]!, at[i * 3 + 2]!, i); top = Math.max(top, at[i * 3 + 1]!); low = Math.min(low, at[i * 3 + 1]!); } this.skirtNet = pts.length ? [{ first: 0, at: new Float32Array(pts), top, tall: top - low }] : []; }
-    this.shape = legShape(f);
+    this.shape = legShape(f); { const j = (i: number): THREE.Vector3 => new THREE.Vector3(...f.head.skeleton[i]!.at); this.leg = j(13).distanceTo(j(14)) + j(14).distanceTo(j(15)); }
     this.jumped = true; if (!this.walker) this.walker = new Walker(new Moves(this.lib, f.head.skeleton, [f.head.sole[0]![1]!, f.head.sole[1]![1]!], this.sex), this.ground, this.who);
   }
   async groom(style: string): Promise<void> {
@@ -70,12 +70,12 @@ export class Person {
     const k = 1 / s.tall; this.skirt.multiply(this.back.set(sx, -D.x * k, 0, D.x * s.top * k, 0, 1 - D.y * k, 0, D.y * s.top * k, 0, -D.z * k, sz, mz * (1 - sz) + D.z * s.top * k, 0, 0, 0, 1));
   }
   /** Put her down somewhere: no wind of the journey in her hair. */
-  place(at: THREE.Vector3, yaw: number): void { this.at.copy(at); this.yaw = yaw; this.speed.set(0, 0, 0); this.jumped = true; this.sink = 0; for (const f of this.planted) { f.on = false; f.rise = f.step = 0; f.off.set(0, 0, 0); } this.walker.place(at, yaw); }
+  place(at: THREE.Vector3, yaw: number): void { this.at.copy(at); this.yaw = yaw; this.speed.set(0, 0, 0); this.jumped = true; this.sink = 0; for (const f of this.planted) { f.on = false; f.rise = f.step = f.tip = f.back = 0; f.floor = at.y; f.last.copy(at); f.off.set(0, 0, 0); } this.walker.place(at, yaw); }
 
   /** The material last found underfoot. */ private on = "";
   /** A foot has come down: for sound, dust and prints. */ onStep: ((s: { foot: number; at: THREE.Vector3; made: Foot; speed: number }) => void) | null = null;
   walker!: Walker; private readonly Q = Array.from({ length: BONES }, () => new THREE.Quaternion()); private readonly J = Array.from({ length: BONES }, () => new THREE.Vector3()); private readonly L = Array.from({ length: BONES }, () => new THREE.Quaternion());
-  private readonly planted = [0, 1].map(() => ({ on: false, at: new THREE.Vector3(), off: new THREE.Vector3(), rise: 0, /** Left behind while still meant to be down: it is picked up and put where it should be, not dragged there. Runs from 1 to 0. */ step: 0 })); private sink = 0; private readonly nod = new THREE.Quaternion();
+  private readonly planted = [0, 1].map(() => ({ on: false, at: new THREE.Vector3(), off: new THREE.Vector3(), last: new THREE.Vector3(), /** Height of what it is over, and how far up on its toes. */ floor: 0, over: null as number | null, tip: 0, /** Set down this much short of where the recording would. */ back: 0, rise: 0, /** Left behind while still meant to be down: it is picked up and put where it should be, not dragged there. Runs from 1 to 0. */ step: 0 })); private sink = 0; private leg = 1; private readonly nod = new THREE.Quaternion();
   /** Where a point of the body at rest has got to, carried by one bone. */
   private carried(b: number, p: ArrayLike<number>, out: THREE.Vector3): THREE.Vector3 { const a = this.body.head.skeleton[b]!.at; return out.set(p[0]! - a[0], p[1]! - a[1], p[2]! - a[2]).applyQuaternion(this.Q[b]!).add(this.J[b]!); }
   private fk(from = 0, to = BONES): void { const S = this.body.head.skeleton; for (let b = from; b < to; b++) { const p = S[b]!.parent; if (p < 0) continue; this.Q[b]!.copy(this.Q[p]!).multiply(this.L[b]!); this.carried(p, S[b]!.at, this.J[b]!); } }
@@ -121,18 +121,35 @@ export class Person {
     for (const [b, k] of [[3, 0.4], [4, 0.6]] as const) this.L[b]!.premultiply(this.nod.setFromEuler(E1.set(k * (this.look.y + this.beat * 0.09 - sy * level), k * (this.look.x - sx * this.heed), 0, "YXZ")));
     { const c = Math.cos(this.yaw), s = Math.sin(this.yaw); this.J[0]!.set(this.at.x + p.px * c + p.pz * s, this.at.y + S[0]!.at[1] + p.hip - this.sink, this.at.z - p.px * s + p.pz * c); } this.Q[0]!.setFromAxisAngle(UP, this.yaw).multiply(this.L[0]!); this.fk();
     // Feet: one that is down stays where it came down, on whatever is there; the hips give a little so both can reach.
-    let deep = 0; if (dt > 0) for (const k of [0, 1]) { const f = this.planted[k]!, leg = k ? 16 : 13, toe = this.carried(leg + 2, this.body.head.sole[k]![1]!, P1), heel = this.carried(leg + 2, this.body.head.sole[k]![0]!, P2), down = !w.loose && !w.act && (w.idle || ((p.feet >> k) & 1) === 1), g = w.loose ? null : this.ground.under(toe, this.at.y + 0.5, 1.1), up = g === null ? 0 : THREE.MathUtils.clamp(g - this.at.y, -0.32, 0.42), low = Math.min(toe.y, heel.y); f.rise += (up - f.rise) * (1 - Math.exp(-16 * dt)); deep = Math.max(deep, -f.rise);
-      f.step = Math.max(0, f.step - dt / 0.18); if (down && !f.on && !f.step) { f.on = true; f.at.copy(toe).add(f.off); if (g !== null) this.onStep?.({ foot: k, at: f.at, made: footOf(this.on), speed: Math.hypot(this.speed.x, this.speed.z) }); } if (f.on && !down) f.on = false; else if (f.on && Math.hypot(f.at.x - toe.x, f.at.z - toe.z) > 0.24) { f.on = false; f.step = 0.85; } const want = P3.set(0, 0, 0); if (f.on) want.set(f.at.x - toe.x, 0, f.at.z - toe.z); if (f.on) f.off.copy(want); else f.off.multiplyScalar(Math.exp(-13 * dt));
-      // Never through the ground, and not hanging over it either while it is meant to be down.
-      const floor = this.at.y + f.rise + 0.004, y = f.rise + Math.max(0, floor - (low + f.rise)) - (down ? Math.max(0, low + f.rise - floor - 0.05) * 0 : 0), to = P4.copy(this.J[leg + 2]!).add(f.off); to.y += y + 0.07 * Math.sin(Math.PI * f.step); this.reach(leg, to, 1); }
+    let deep = 0; if (dt > 0) for (const k of [0, 1]) { const f = this.planted[k]!, leg = k ? 16 : 13, toe = this.carried(leg + 2, this.body.head.sole[k]![1]!, P1), heel = this.carried(leg + 2, this.body.head.sole[k]![0]!, P2), down = !w.loose && !w.act && (w.idle || ((p.feet >> k) & 1) === 1), low = Math.min(toe.y, heel.y), lift = low + this.sink - this.at.y;
+      // What it is over: the higher of its ball and its middle, for toes can hang over an edge but not go into it; and, swinging, whatever it is about to be over.
+      const under = (p: THREE.Vector3, on: number): number | null => (w.loose ? null : this.ground.under(P3.copy(p).addScaledVector(P4.set(Math.sin(this.yaw), 0, Math.cos(this.yaw)), on), this.at.y + 0.5, 1.1)), swing = down || !dt ? 0 : THREE.MathUtils.clamp((Math.hypot(toe.x - f.last.x, toe.z - f.last.z) / dt) * 0.06, 0, 0.16), other = this.planted[1 - k]!; let back = 0;
+      // At a walk, one step at a time: never set down more than a step above the other foot, but short of the edge instead.
+      if (w.stair > 0.3 && !down) { while (back < 0.36 && (under(toe, 0.03 - back) ?? -9) > other.floor + 0.24) back += 0.03; if (back >= 0.36) back = 0; } if (!f.on) f.back += (back - f.back) * (1 - Math.exp(-16 * dt)); for (const p of [toe, heel]) p.addScaledVector(P4.set(Math.sin(this.yaw), 0, Math.cos(this.yaw)), -f.back);
+      const next = under(toe, Math.max(0.02, swing)), /* Once down it stands on what it came down on. */ g = f.on ? f.over : [under(toe, 0), under(V8.copy(heel).lerp(toe, 0.4), 0), next !== null && w.stair > 0.3 && next > other.floor + 0.24 ? null : next].reduce((a, b) => (b === null ? a : a === null ? b : Math.max(a, b)), null); f.last.copy(toe);
+      const to0 = this.at.y + (g === null ? 0 : THREE.MathUtils.clamp(g - this.at.y, -0.32, 0.42)); f.floor += (to0 - f.floor) * (1 - Math.exp(-(down ? 30 : 18) * dt)); f.rise = f.floor - this.at.y;
+      f.step = Math.max(0, f.step - dt / 0.18); if (down && !f.on && !f.step) { f.on = true; f.over = g; f.at.copy(toe).add(f.off); if (g !== null) this.onStep?.({ foot: k, at: f.at, made: footOf(this.on), speed: Math.hypot(this.speed.x, this.speed.z) }); } if (f.on && !down) f.on = false; else if (f.on && Math.hypot(f.at.x - toe.x, f.at.z - toe.z) > 0.24) { f.on = false; f.step = 0.85; } const want = P3.set(0, 0, 0); if (f.on) want.set(f.at.x - toe.x, 0, f.at.z - toe.z); if (f.on) f.off.copy(want); else f.off.multiplyScalar(Math.exp(-13 * dt));
+      // Never through the ground. Going up, a foot already lifted needs only what is missing to clear the step, not the step on top of its own swing.
+      const own = Math.max(lift, 0.004), y = this.at.y + f.rise + own - 0.8 * Math.min(own - 0.004, Math.max(0, f.rise)) - low, ankle = this.J[leg + 2]!, hip = this.J[leg]!, to = P4.set(-Math.sin(this.yaw) * f.back, 0, -Math.cos(this.yaw) * f.back).add(ankle).add(f.off), long = Math.max(this.leg * 0.985, hip.distanceTo(ankle)); to.y += y + 0.07 * Math.sin(Math.PI * f.step);
+      // A step down behind: first up on the toes, as anybody climbing does, and only then the hips come down for what is still out of reach.
+      const short = (): number => { const flat = Math.hypot(to.x - hip.x, to.z - hip.z); return Math.max(0, hip.y + this.sink - to.y - Math.sqrt(Math.max(0, long * long - flat * flat))); }, most = down && !w.idle ? THREE.MathUtils.clamp(short() / 0.13, 0, 0.6) : 0; f.tip += (most - f.tip) * (1 - Math.exp(-14 * dt));
+      if (f.tip > 0.005) { const ball = P3.copy(toe).sub(ankle).add(V2.set(Math.sin(this.yaw) * f.back, 0, Math.cos(this.yaw) * f.back)), turn = Q1.setFromAxisAngle(V1.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw)), f.tip); to.add(ball).sub(ball.applyQuaternion(turn)); this.Q[leg + 2]!.premultiply(turn); }
+      deep = Math.max(deep, short()); this.reach(leg, to, 1); }
     this.sink += ((w.loose ? 0 : Math.min(0.3, deep)) - this.sink) * (1 - Math.exp(-10 * dt)); this.still += ((w.idle && !w.act ? 1 - w.speaking : 0) - this.still) * (1 - Math.exp(-5 * dt)); if (w.act !== "climb") for (const k of [0, 1] as const) this.arm(k); if (w.grip > 0.01) for (const k of [0, 1]) this.reach(k ? 10 : 6, w.hands[k]!, w.grip);
     for (let b = 0; b < BONES; b++) { const a = S[b]!.at, m = this.bones[b]!; m.compose(this.J[b]!, this.Q[b]!, ONE); m.multiply(OFF.makeTranslation(-a[0], -a[1], -a[2])); }
     this.root.matrix.makeRotationY(this.yaw).setPosition(this.at); for (const m of this.root.children) { m.matrix.copy(this.root.matrix); m.matrixWorld.copy(this.root.matrix); } const e = this.body.head.eyes; this.eyes.set((e[0]![0] + e[1]![0]) / 2, (e[0]![1] + e[1]![1]) / 2, (e[0]![2] + e[1]![2]) / 2).applyMatrix4(this.bones[4]!);
   }
   /** A nod on a stressed word, -1 to 1 (town/speech.ts). */ beat = 0;
+  /** The ground a skirt may come down on, in two rows along the way she faces (people.wgsl.ts, groundAt). */ private readonly under = new Float32Array(16).fill(-1e4);
+  private feel(): void {
+    const e = this.bones[0]!.elements, l = Math.hypot(e[8]!, e[10]!) || 1, fx = e[8]! / l, fz = e[10]! / l, c = V.set(0, 1, 0).applyMatrix4(this.bones[0]!), x = c.x, z = c.z;
+    for (let i = 0; i < 16; i++) { const a = ((i & 7) - 3.5) * TREAD, s = i < 8 ? -0.15 : 0.15, h = this.inSkirt && !this.walker.loose ? this.ground.under(P1.set(x + fx * a - fz * s, 0, z + fz * a + fx * s), this.at.y + 0.6, 1.4) : null; this.under[i] = h ?? -1e4; }
+  }
   /** The bones for the card, then the shape of each leg, for a skirt to fall round. */
   write(out: Float32Array): void {
+    this.feel();
     this.bones.forEach((m, i) => out.set(m.elements, (this.who * BONES + i) * 16)); const on = this.inSkirt; this.shape.forEach((leg, i) => leg.forEach((s, k) => { const o = (2 * BONES + this.who * STATIONS / 2) * 16 + (i * STATIONS + k) * 4; V.set(s.at[0], s.at[1], s.at[2]).applyMatrix4(this.bones[s.bone]!); out.set([V.x, V.y, V.z, on ? s.wide : 0], o); }));
+    out.set(this.under, (2 * BONES + STATIONS + this.who) * 16);
   }
 }
 interface Station { at: V3; wide: number; bone: number }
