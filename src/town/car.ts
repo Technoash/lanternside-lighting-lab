@@ -49,7 +49,9 @@ function body(): CarPart[] {
   for (const x of [-1, 1]) {
     const lamp = (mat: string, z: number, y: number, w: number, h: number, x0: number, sign: number): void => { const a: V = [x * x0, y, z], b: V = [x * (x0 + w), y, z - sign * 0.06], c: V = [x * (x0 + w), y + h, z - sign * 0.06], d: V = [x * x0, y + h, z]; if (x * sign > 0) s.quad(mat, a, b, c, d); else s.quad(mat, b, a, d, c); };
     lamp("car.head", -2.2, 0.5, 0.26, 0.1, 0.36, -1); lamp("car.tail", 2.215, 0.62, 0.28, 0.09, 0.36, 1);
-    const m = (a: V, b: V, c: V, d: V): void => { if (x > 0) s.quad("car.paint", a, b, c, d); else s.quad("car.paint", d, c, b, a); }; const X = x * 0.94, Y = 0.92, Z = -0.62; m([X, Y, Z], [X, Y + 0.12, Z], [X + x * 0.17, Y + 0.12, Z + 0.02], [X + x * 0.17, Y, Z + 0.02]); m([X, Y, Z + 0.1], [X + x * 0.17, Y, Z + 0.09], [X + x * 0.17, Y + 0.12, Z + 0.09], [X, Y + 0.12, Z + 0.1]);
+// Mirrors: a solid housing, on an arm that reaches into the door.
+    const box = (mat: string, x0: number, x1: number, y0: number, y1: number, z0: number, z1: number): void => { const [l, r] = x0 < x1 ? [x0, x1] : [x1, x0], p = (i: number, j: number, k: number): V => [i ? r : l, j ? y1 : y0, k ? z1 : z0]; s.quad(mat, p(0, 0, 0), p(0, 1, 0), p(1, 1, 0), p(1, 0, 0)); s.quad(mat, p(0, 0, 1), p(1, 0, 1), p(1, 1, 1), p(0, 1, 1)); s.quad(mat, p(0, 1, 0), p(0, 1, 1), p(1, 1, 1), p(1, 1, 0)); s.quad(mat, p(0, 0, 0), p(1, 0, 0), p(1, 0, 1), p(0, 0, 1)); s.quad(mat, p(0, 0, 0), p(0, 0, 1), p(0, 1, 1), p(0, 1, 0)); s.quad(mat, p(1, 0, 0), p(1, 1, 0), p(1, 1, 1), p(1, 0, 1)); };
+    box("car.paint", x * 0.92, x * 1.09, 0.92, 1.04, -0.64, -0.55); box("car.glass", x * 0.935, x * 1.075, 0.935, 1.025, -0.56, -0.545); box("car.dark", x * 0.74, x * 0.96, 0.86, 0.94, -0.62, -0.57);
   }
   return s.parts(0.72);
 }

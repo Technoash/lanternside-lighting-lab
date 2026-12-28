@@ -6,7 +6,7 @@ import { DIM, PROBE_RAYS as RAYS } from "../lighting/probes.js";
 import { RAYS_WGSL, SKY_VIEW_WGSL, SKY_WGSL, SURFACE_WGSL } from "./light.wgsl.js";
 
 const PIXEL = /* wgsl */ `
-struct Pixel { P: vec3f, N: vec3f, O: vec3f, view: vec3f, coat: Coat, u: vec2f, sky: bool, skin: bool, worn: bool };
+struct Pixel { P: vec3f, N: vec3f, O: vec3f, view: vec3f, coat: Coat, u: vec2f, pick: f32, sky: bool, skin: bool, worn: bool };
 // Skin's roughness is a number nothing else in the town has: that is how a pass knows it.
 const SKIN = 0.531;
 // Sun through what is thin (an ear, the edge of a nose): how thick it is along the way to the light is a ray's answer too.
@@ -14,6 +14,11 @@ fn through(p: Pixel) -> vec3f {
   let c = dot(p.N, F.keyDir.xyz); if (!p.skin || c > 0.3 || F.keyDir.y < 0.0) { return vec3f(0.0); } let h = trace(p.P - p.N * 0.0012, F.keyDir.xyz, 0.03); if (!h.found) { return vec3f(0.0); }
   return F.keyColour.rgb * 0.55 * (1.0 - smoothstep(0.0, 0.3, c)) * exp(-h.t / vec3f(0.0048, 0.0016, 0.0009)) * transmitted(p.P + F.keyDir.xyz * (h.t + 0.004), F.keyDir.xyz, 3000.0);
 }
+/**
+ * How far round its circle each pixel's rays have gone by this frame. These two steps cover it evenly whether a pixel is
+ * asked every frame, every second or every fourth; the pattern this replaces stood still at every fourth, as a hatching in soft shadows.
+ */
+fn onward(f: u32) -> vec2f { return vec2f(f32(f * 3242174889u), f32(f * 2447445414u)) / 4294967296.0; }
 fn pixelAt(at: vec2i) -> Pixel {
   var p: Pixel; let depth = textureLoad(gDepth, at, 0); p.sky = depth >= 1.0; if (p.sky) { return p; }
   let c = vec2f(at) + 0.5; p.P = worldAt(c / F.size.xy, depth); var view = p.P - F.eye.xyz; let dist = length(view); view /= dist; p.view = view;
@@ -22,16 +27,17 @@ fn pixelAt(at: vec2i) -> Pixel {
   // Skin is drawn and traced as one shape, so a ray may start close to it: a nose shades a cheek.
   p.skin = abs(p.coat.rough - SKIN) < 0.003; // Cloth on somebody has moved away from the stiff copy the rays know: start well clear of it.
   let worn = abs(p.coat.rough - 0.98) < 0.003; p.worn = worn; p.O = p.P + p.N * (select(select(0.02, 0.045, worn), 0.003, p.skin) + dist * 0.0011) - view * (select(0.004, 0.001, p.skin) + dist * 0.0006);
-  p.u = vec2f(spread(c, F.eye.w), spread(c.yx + 31.7, F.eye.w + 17.0)); return p;
+  p.u = fract(vec2f(spread(c, 0.0), spread(c.yx + 31.7, 17.0)) + onward(u32(F.eye.w))); p.pick = fract(spread(c + vec2f(19.4, 71.2), 0.0) + f32(u32(F.eye.w) * 2654435769u) / 4294967296.0); return p;
 }
 fn lightHit(P: vec3f, n: vec3f) -> vec3f {
   // One shadow ray for what a ray has landed on: the sun or a lamp, by turns.
   let near = probeLight(P + n * 0.25, n, 0.667);
-  if (rnd() < 0.5) { let a = rnd(); return near + keyLight(P, n, vec2f(a, rnd()), 260.0) * 2.0; }
-  let a = rnd(); let b = rnd(); return near + lampLight(P, n, vec3f(a, b, rnd())) * 2.0;
+  // Mostly the lamps after dark, when the moon has little to say.
+  let q = clamp(dot(F.keyColour.rgb, vec3f(0.33)), 0.12, 0.5); if (rnd() < q) { let a = rnd(); return near + keyLight(P, n, vec2f(a, rnd()), 260.0) / q; }
+  let a = rnd(); let b = rnd(); return near + lampLight(P, n, vec3f(a, b, rnd())) / (1.0 - q);
 }
 fn turned(u: vec2f, i: i32) -> vec2f { return fract(u + vec2f(f32(i) / F.topOffset.w, f32(i) * 0.61803399)); }
-fn direct(p: Pixel, i: i32) -> vec3f { let v = turned(p.u, i); let k = keyLight(p.O + F.keyDir.xyz * select(0.0, 0.06, p.worn), select(p.N, normalize(p.N + F.keyDir.xyz * 0.24), p.worn) /* light wanders through threads: cloth has no hard edge where it turns away */, v, 3000.0); /* Past the stiff copy of what it hangs from. */ let l = lampLight(p.O, p.N, vec3f(rnd(), fract(v + 0.37))); return k + l + through(p); }
+fn direct(p: Pixel, i: i32) -> vec3f { let v = turned(p.u, i); let k = keyLight(p.O + F.keyDir.xyz * select(0.0, 0.06, p.worn), select(p.N, normalize(p.N + F.keyDir.xyz * 0.24), p.worn) /* light wanders through threads: cloth has no hard edge where it turns away */, v, 3000.0); /* Past the stiff copy of what it hangs from. */ let l = lampLight(p.O, p.N, vec3f(fract(p.pick + f32(i) * 0.61803399), fract(v + 0.37))); return k + l + through(p); }
 fn bounced(p: Pixel, i: i32) -> vec4f {
   let v = turned(p.u, i); let reach = F.topScale.w; let d = cosineDir(p.N, fract(v.yx + vec2f(0.61, 0.17))); let h = trace(p.O, d, reach); var B: vec3f;
   if (h.found) { B = min(h.albedo * lightHit(p.O + d * h.t + h.normal * 0.02, h.normal) + emissionOf(h), vec3f(6.0)); }
@@ -174,7 +180,7 @@ ${shared ? block(2, [{ name: "nearD", type: "vec4f", read: "textureLoad(tDirect,
     let wt = select(1.0 - f.x, f.x, o.x == 1) * select(1.0 - f.y, f.y, o.y == 1) * step(abs(pb.a - was), select(0.0, 1.2, moves) + 0.04 * was + 0.08 + 3.0 * length(m.zw) * 0.1 * was);
     if (wt < 0.001) { continue; } hd += textureLoad(pDirect, c, 0) * wt; hb += pb * wt; hr += textureLoad(pMirror, c, 0) * wt; total += wt;
   } }
-  var n = 1.0; var nb = select(0.0, 1.0, got);
+  let still = length(m.zw * size) < 0.6; var n = 1.0; var nb = select(0.0, 1.0, got);
   // What the neighbourhood's direct light is this frame, and how much it varies there.
   var a = vec3f(0.0); var a2 = vec3f(0.0); var k = vec3f(0.0); var k2 = vec3f(0.0); var count = 0.0; var kn = 0.0; var away = 0.0;
   for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) { ${shared ? "let e = cell(vec2i(x, y)); let s = nearD[e];" : "let c = inFrame(at + vec2i(x, y)); let s = textureLoad(tDirect, c, 0);"} a += s.rgb * s.a; a2 += s.rgb * s.rgb * s.a; count += s.a; if (abs(x) < 2 && abs(y) < 2) { let t = ${shared ? "nearR[e]" : "textureLoad(tMirror, c, 0)"}; let g = min(t.a, 1.0); k += t.rgb * g; k2 += t.rgb * t.rgb * g; kn += g; away += max(t.a - 1.0, 0.0) * g; } } }
@@ -190,7 +196,7 @@ ${shared ? block(2, [{ name: "nearD", type: "vec4f", read: "textureLoad(tDirect,
     // Direct light may really have changed (a shadow went by): keep memory within what the neighbourhood shows.
     let kept = select(hd.rgb, clamp(hd.rgb, a - sd * 1.1 - 0.004, a + sd * 1.1 + 0.004), count > 0.5);
     let kd = sqrt(max(k2 / max(kn, 1.0) - k * k, vec3f(0.0))); let mirror = select(hr.rgb, clamp(hr.rgb, k - kd * 1.5 - 0.01, k + kd * 1.5 + 0.01), kn > 1.5);
-    if (fired) { d = mix(kept, d, 1.0 / clamp(n, 1.0, 14.0)); } else { d = kept; } if (!rated) { b = mix(hb.rgb, b, 1.0 / min(n, 40.0)); } else if (got) { b = mix(hb.rgb, b, 1.0 / clamp(nb, 1.0, select(40.0 / F.low.z, 14.0, smart))); } else { b = hb.rgb; } if (shone) { r = mix(mirror, r, 1.0 / clamp(n, 1.0, 10.0)); } else { r = mirror; }
+    if (fired) { d = mix(kept, d, 1.0 / clamp(n, 1.0, select(14.0, 28.0, still))); } else { d = kept; } if (!rated) { b = mix(hb.rgb, b, 1.0 / min(n, 40.0)); } else if (got) { b = mix(hb.rgb, b, 1.0 / clamp(nb, 1.0, select(40.0 / F.low.z, 14.0, smart))); } else { b = hb.rgb; } if (shone) { r = mix(mirror, r, 1.0 / clamp(n, 1.0, select(10.0, 28.0, still))); } else { r = mirror; }
   }
   if (nb < 0.5) {
     // No bounce ray here and none remembered (just uncovered): borrow from the nearest pixels that had one, on a like surface.
