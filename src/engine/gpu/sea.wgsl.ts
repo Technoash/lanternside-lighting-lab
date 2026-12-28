@@ -66,7 +66,7 @@ fn wasPlace(q: vec2f, k: i32) -> vec2f { return ((q - F.seaWas[k].xy) / F.seaWas
   if (k1 >= 0) {
     before = textureSampleLevel(seaWas, linear, wasPlace(q, k1), 0.0).x; let rise = (s.x - before) / max(dt, 0.004); let way = vec2f(cos(s.z), sin(s.z)); let go = way * clamp(s.x * 1.3, -0.7, 1.7) * covered; let q1 = q - go * dt; let k2 = max(wasAt(q1, k), 0); let old = textureSampleLevel(seaWas, linear, wasPlace(q1, k2), 0.0).w; let oldWet = textureSampleLevel(shoreWas, linear, wasPlace(q, k1), 0.0).y;
     // White is made on the front of a wave that is falling over, and by wind where the sea is steep. It thins out behind.
-    let made = s.y * smoothstep(0.12, 0.75, rise) * smoothstep(-0.12, 0.10, s.x) + smoothstep(0.30, 0.55, length(lean)) * 0.5; let thin = 1.0 - smoothstep(0.0, 0.5, s.x - s.w); foam = max(old * exp(-dt / mix(4.6, 2.4, thin)), saturate(made)) * mix(exp(-dt / 0.5), 1.0, covered); wet = max(covered, oldWet * exp(-dt / 16.0));
+    let made = s.y * smoothstep(0.12, 0.75, rise) * smoothstep(-0.12, 0.10, s.x) + smoothstep(0.30, 0.55, length(lean)) * 0.5 + /* and all along the edge of what runs up the sand */ s.y * smoothstep(0.005, 0.05, rise) * (1.0 - smoothstep(0.02, 0.09, s.x - s.w)) * 0.8; let thin = 1.0 - smoothstep(0.0, 0.5, s.x - s.w); foam = max(old * exp(-dt / mix(4.6, 2.4, thin)), saturate(made)) * mix(exp(-dt / 0.5), 1.0, covered); wet = max(covered, oldWet * exp(-dt / 45.0));
   }
   if (s.w > 3.0) { lean = vec2f(0.0); foam = 0.0; wet = 0.0; }
   textureStore(oSea, at, vec4f(s.x, lean, foam)); textureStore(oShore, at, vec4f(s.w, wet, before, s.y));
@@ -81,26 +81,30 @@ ${seaLook("linear")}
 struct Out { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) now: vec4f, @location(2) was: vec4f };
 @vertex fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) slice: u32) -> Out {
   let ring = v / ${IN_SLICE + 1}u; let col = v % ${IN_SLICE + 1}u + slice * ${IN_SLICE}u; let a = f32(col) * ${(Math.PI * 2 / (SLICES * IN_SLICE)).toFixed(8)}; let near = max(1.2, abs(F.eye.y)) * 0.5; let r = near * (exp(f32(ring) * log(1.0 + F.seaAt[0].w / near) / ${RINGS}.0) - 1.0);
-  let q = F.eye.xz + vec2f(cos(a), sin(a)) * r; let w = waterAt(q, 0.0); let P = vec3f(q.x, w.now.x, q.y); let B = vec3f(q.x, w.shore.z, q.y);
+  let q = F.eye.xz + vec2f(cos(a), sin(a)) * r; let w = waterAt(q, 0.0); let P = vec3f(q.x, w.now.x + smoothstep(0.55, 0.95, w.now.w) * w.shore.w * max(0.0, heaped(q, F.air.w)) * saturate((w.now.x - w.shore.x) * 2.5) * (1.0 - smoothstep(20.0, 60.0, r)), q.y); let B = vec3f(q.x, w.shore.z + P.y - w.now.x, q.y);
   // Far off, the depth buffer cannot tell the sea from the sand just under it: the sea comes a little nearer there, and where it ends is asked of the bed itself.
   let gap = distance(P, F.eye.xyz); let D = P + (F.eye.xyz - P) * min(2e-6 * gap * gap, 4.0) / max(gap, 1.0);
   let c = F.drawVP * vec4f(D, 1.0); return Out(vec4f(c.x, -c.y, (c.z + c.w) * 0.5, c.w), P, F.stillVP * vec4f(P, 1.0), F.prevVP * vec4f(B, 1.0));
 }
 struct Surface { @location(0) colour: vec4f, @location(1) motion: vec4f };
-/** Lace: foam that is thinning tears into strings and holes. */
+/** How far from the wall between two bubbles, 0 on it: foam that is thinning opens from the middle of each cell. */
+fn cells(p: vec2f) -> f32 { let i = floor(p); let f = p - i; var a = 9.0; var b = 9.0; for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { let o = vec2f(f32(x), f32(y)); let d = o + 0.15 + 0.7 * spot2(i + o) - f; let l = dot(d, d); if (l < a) { b = a; a = l; } else if (l < b) { b = l; } } } return sqrt(b) - sqrt(a); }
+/** Foam: a thick mat, then a net of ever thinner strings. Each size of hole goes before it is as small as a pixel, or foam seen from the air would sparkle. */
 fn lace(q: vec2f, thick: f32, px: f32, t: f32) -> f32 {
-  if (thick < 0.02) { return 0.0; } let bent = q + (vec2f(smooth2(q * 0.7 + t * 0.05), smooth2(q.yx * 0.7 + 40.0 - t * 0.04)) - 0.5) * 1.6;
-  // Each size of hole goes before it is as small as a pixel, or foam seen from the air would sparkle.
-  let a = mix(1.0 - abs(smooth2(bent * 0.9) * 2.0 - 1.0), 0.6, saturate(px * 1.6 - 0.2)); let b = mix(1.0 - abs(smooth2(bent * 2.9 + 17.0) * 2.0 - 1.0), 0.6, saturate(px * 4.5 - 0.2)); let e = mix(1.0 - abs(smooth2(bent * 9.0 + 5.0) * 2.0 - 1.0), 0.6, saturate(px * 14.0 - 0.2)); let n = a * 0.36 + b * 0.36 + e * 0.28; let edge = 0.12 + 0.5 * saturate(px * 1.5);
-  let need = 1.0 - thick * 0.92; return smoothstep(need - edge, need + edge, n) * smoothstep(0.02, 0.25, thick) * mix(1.0, 0.85, saturate(px));
+  if (thick < 0.02) { return 0.0; } let bent = q + (vec2f(smooth2(q * 1.1 + t * 0.06), smooth2(q.yx * 1.1 + 40.0 - t * 0.05)) - 0.5) * 0.55 + (vec2f(smooth2(q * 4.3), smooth2(q.yx * 4.3 + 11.0)) - 0.5) * 0.14;
+  let big = saturate(1.2 - px * 3.6); let mid = saturate(1.2 - px * 9.0); let fine = saturate(1.2 - px * 17.0); let patch_ = mix(0.5, smooth2(q * 0.55 + 7.0) * 0.6 + smooth2(q * 1.9) * 0.4, saturate(1.2 - px * 0.5));
+  var n = 0.55; if (big > 0.0) { n = mix(n, 1.0 - smoothstep(0.0, 0.55, cells(bent * 1.25)), 0.55 * big); } if (mid > 0.0) { n = mix(n, 1.0 - smoothstep(0.0, 0.6, cells(bent * 4.1 + 3.0)), 0.42 * mid); } if (fine > 0.0) { n = mix(n, smooth2(bent * 21.0), 0.26 * fine); }
+  let need = 1.0 - thick * (0.45 + 1.0 * patch_); let edge = mix(0.40, 0.09, mid); return smoothstep(need - edge, need + edge, n + 0.12) * smoothstep(0.02, 0.2, thick) * mix(1.0, 0.85, saturate(px));
 }
+/** The heap a falling wave makes, in metres: only drawn, for no swimmer would know it from the water. */
+fn heaped(q: vec2f, t: f32) -> f32 { return (smooth2(q * 1.7 - t * 0.5) - 0.35) * 0.16 + (smooth2(q * 4.9 + t * 0.4) - 0.5) * 0.07; }
 @fragment fn fs(v: Out) -> Surface {
   let q = v.at.xz; let ax = dpdx(q); let ay = dpdy(q); let px = max(length(ax), length(ay)); let small = min(length(ax), length(ay)); let size = sqrt(px * small); let gap = distance(v.at, F.eye.xyz); let w = waterAt(q, log2(max(size, 1e-4) / 0.12) / 2.32);
   if (w.shore.x > w.now.x + mix(3.0, 0.0, smoothstep(50.0, 110.0, gap))) { discard; }
   // The waves themselves, and on them the ripples that are too small to be shape.
-  var lean = w.now.yz * saturate(24.0 / max(px, 0.01)); let t = F.air.w; let blow = 0.35 + 0.35 * min(length(F.wind.xz), 4.0); var len = 2.3; var steep = 0.045 * blow; let calm = 0.35 + 0.65 * smoothstep(0.1, 1.5, w.now.x - w.shore.x);
+  var lean = w.now.yz * saturate(24.0 / max(px, 0.01)); /* a film on the sand lies as the sand does, and no wave leans past what it can hold */ lean *= mix(0.12, 1.0, smoothstep(0.0, 0.22, w.now.x - w.shore.x)); lean *= min(1.0, 0.85 / max(length(lean), 1e-4)); let t = F.air.w; let blow = 0.35 + 0.35 * min(length(F.wind.xz), 4.0); var len = 2.3; var steep = 0.045 * blow; let calm = 0.35 + 0.65 * smoothstep(0.1, 1.5, w.now.x - w.shore.x);
   for (var i = 0; i < 8; i++) { let n = f32(i); let a = 0.62 + (fract(n * 0.61803 + 0.35) - 0.5) * 2.6; let d = vec2f(cos(a), sin(a)); let k = 6.2832 / len; let push = smooth2(q / (len * 1.9) + n * 7.3) * 6.0; let group = 0.35 + 1.3 * smooth2(q / (len * 3.3) - t * 0.07 + n * 3.1); let p = dot(d, q) * k - sqrt(9.81 * k + 0.00007 * k * k * k) * t + push; lean += d * steep * group * calm * cos(p) * (0.6 + 0.4 * sin(p)) * saturate(len / (size * 5.0) - 0.4); len *= 0.62; steep *= 1.0; }
   if (F.sea.z > 0.0) { lean *= exp(-gap * 0.055); } // From below, little of it is seen past a room's length, and there it would only sparkle.
-  let o = rings(q, t, size) * 0.30; let foam = saturate(lace(q, w.now.w, px, t)); lean = lean * (1.0 - 0.3 * foam) + vec2f(smooth2(q * 9.0) - 0.5, smooth2(q * 9.0 + 31.0) - 0.5) * foam * 0.7 * saturate(0.2 / max(px, 1e-3)); let n = normalize(vec3f(-lean.x - o.x, 1.0, -lean.y - o.y));
-  /* Thick foam is heaped, not a sheet of paper. */ let heap = mix(0.55 * smooth2(q * 2.3 - t * 0.12) + 0.45 * smooth2(q * 6.7 + 9.0), 0.5, saturate(px * 2.0)); return Surface(vec4f(sqrt(foam), 1.0, sqrt(0.62 + 0.38 * heap), encodeSurface(${WATER_ROUGH}, 0.0)), vec4f(octEncode(n), (v.now.xy / v.now.w - v.was.xy / v.was.w) * 0.5));
+  let o = rings(q, t, size) * 0.30; let foam = saturate(lace(q, w.now.w, px, t)); if (foam > 0.01) { let near = saturate(1.4 - px * 6.0); let e = 0.05; let h0 = heaped(q, t); let bump = vec2f(heaped(q + vec2f(e, 0.0), t) - h0, heaped(q + vec2f(0.0, e), t) - h0) / e * smoothstep(0.55, 0.95, w.now.w); let froth = vec2f(smooth2(q * 17.0) - 0.5, smooth2(q * 17.0 + 31.0) - 0.5) + (vec2f(smooth2(q * 55.0), smooth2(q * 55.0 + 31.0)) - 0.5) * saturate(1.4 - px * 60.0); lean = lean * (1.0 - 0.3 * foam) + (bump + froth * 0.6) * foam * near; } let n = normalize(vec3f(-lean.x - o.x, 1.0, -lean.y - o.y));
+  /* Thick foam is heaped, not a sheet of paper. */ let heap = mix(0.40 * smooth2(q * 2.3 - t * 0.12) + 0.32 * smooth2(q * 9.0 + 9.0) + 0.28 * mix(0.5, smooth2(q * 38.0), saturate(1.4 - px * 40.0)), 0.5, saturate(px * 2.0)); return Surface(vec4f(sqrt(foam), select(1.0, 0.78, w.now.x - w.shore.x < 0.07), sqrt(0.50 + 0.50 * smoothstep(0.15, 0.8, heap)), encodeSurface(${WATER_ROUGH}, 0.0)), vec4f(octEncode(n), (v.now.xy / v.now.w - v.was.xy / v.was.w) * 0.5));
 }`;
