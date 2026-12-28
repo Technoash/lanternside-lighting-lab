@@ -1,0 +1,13 @@
+// Does settled light notice a change? The view rests, then the car (or the sun) jumps; how far is the light from where firing every ray ends up, frame by frame?
+import { chromium } from "playwright";
+const b = await chromium.launch({ executablePath: "/opt/pw-browsers/chromium-1243/chrome-linux64/chrome", args: ["--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader", "--enable-features=Vulkan", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
+const p = await b.newPage({ viewport: { width: 320, height: 180 } }); p.setDefaultTimeout(0); p.on("pageerror", (e) => console.log("PAGE", e.message));
+await p.goto("http://localhost:4804/"); await p.waitForFunction(() => document.getElementById("load").parentElement.hidden);
+for (const what of ["car", "sun"]) { const all = {}; for (const mode of ["every", "smart"]) all[mode] = await p.evaluate(async ([what, mode]) => {
+  const q = proto, v = q.v, half = (x) => { const e = (x >> 10) & 31, m = x & 1023, s = x >> 15 ? -1 : 1; return s * (e ? 2 ** (e - 15) * (1 + m / 1024) : m / 2 ** 24); };
+  const lit = async () => { const g = v.gpu, d = g.device, t = g.s.lit, row = Math.ceil((t.w * 8) / 256) * 256, buf = d.createBuffer({ size: row * t.h, usage: 9 }), e = d.createCommandEncoder(); e.copyTextureToBuffer({ texture: t.texture }, { buffer: buf, bytesPerRow: row }, [t.w, t.h]); d.queue.submit([e.finish()]); await buf.mapAsync(1); const a = buf.getMappedRange(), o = []; for (let y = 0; y < t.h; y++) { const r = new Uint16Array(a, y * row, t.w * 4); for (let i = 0; i < r.length; i += 4) o.push(Math.sqrt(Math.min(1, half(r[i + 1])))); } return o.map((x) => +x.toFixed(4)); };
+  q.pause(true); v.settings.pixelRatio = 1; q.setBackend("webgpu"); q.setScale(0.5); q.setHour(what === "sun" ? 15.5 : 16.4); window.at ??= q.car.root.position.clone(); window.eye ??= v.camera.position.clone(); q.controls.mode = "fly"; q.car.root.position.copy(at); v.camera.position.copy(eye); q.setRate(mode === "smart" ? "smart" : 1); v.settings.view = 3; v.probes.frozen = true; v.frame = 0; v.reset();
+  for (let i = 0; i < 40; i++) { q.tick(0); v.render(); if (i % 3 === 0) await v.finish(); }
+  if (what === "car") { q.car.root.position.z -= 3; q.car.pose?.(0); q.car.commit?.(true); } else q.setHour(16.6); const out = {}; for (let i = 1; i <= 24; i++) { q.tick(0); v.render(); await v.finish(); if ([1, 2, 3, 5, 8, 16, 24].includes(i)) out[i] = await lit(); } return out;
+}, [what, mode]); const end = all.every[24], err = (a) => (100 * a.reduce((s, x, i) => s + Math.abs(x - end[i]), 0) / a.length).toFixed(2); for (const m of ["every", "smart"]) console.log(what, m, Object.entries(all[m]).map(([k, a]) => `f${k} ${err(a)}%`).join("  ")); }
+await b.close();

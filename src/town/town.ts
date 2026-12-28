@@ -1,0 +1,127 @@
+// The streamed town: tiles arrive nearest first, are drawn, traced and collided
+// with, and are given back when they fall out of range.
+import * as THREE from "three";
+import { MeshBVH } from "three-mesh-bvh";
+import type { Placed, RayScene } from "../engine/rays/rayScene.js";
+import { patchGbuffer, patchSurface, type SurfaceUniforms } from "../engine/render/surface.js";
+import { detailTexture } from "./details.js";
+import { isClearGlass, isDecal, specOf } from "./materials.js";
+import type { Built, ExtraBox, Manifest, Part, Request, TileSpec } from "./types.js";
+
+export type Mode = "rays" | "maps";
+interface Loaded { spec: TileSpec; group: THREE.Group; placed: Placed | null; collision: { bvh: MeshBVH; box: THREE.Box3 } | null; interiors: THREE.Mesh[]; triangles: number }
+interface Proto { near: Part[]; quant: Built["quant"]; placed: Placed | null; radius: number; sets: { meshes: THREE.InstancedMesh[]; from: number; to: number }[]; at: { m: THREE.Matrix4; p: THREE.Vector3; tile: string }[] }
+const base = (p: string): string => new URL(`town/${p}`, document.baseURI).href;
+
+export class Town {
+  readonly root = new THREE.Group(); readonly glass = new THREE.Group();
+  readonly tiles = new Map<string, Loaded>();
+  private readonly pending = new Set<string>(); private readonly workers: Worker[]; private next = 0; private readonly waiting = new Map<number, { done: (b: Built[]) => void; fail: (e: Error) => void }>(); private busy = 0;
+  private readonly materials = new Map<string, { rays: THREE.Material; maps: THREE.Material }>(); readonly drawn = new Set<THREE.Mesh>();
+  private protos: Proto[] = []; private readonly extras = new Map<string, ExtraBox[]>();
+  mode: Mode = "rays"; rayRadius = 420; drawnTriangles = 0;
+  readonly built = { ms: 0, tiles: 0, cached: 0 };
+  onChange: (min: number[], max: number[]) => void = () => {};
+  constructor(readonly manifest: Manifest, private readonly rays: RayScene, private readonly u: SurfaceUniforms, private readonly glassMaterial: THREE.Material, private readonly anisotropy: number, makeWorker: () => Worker) {
+    this.workers = Array.from({ length: Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 2)) }, () => { const w = makeWorker(); w.onmessage = (e) => { const j = this.waiting.get(e.data.id)!; this.waiting.delete(e.data.id); this.busy--; if (e.data.error) j.fail(new Error(e.data.error)); else j.done(e.data.built); }; w.onerror = (e) => { for (const j of this.waiting.values()) j.fail(new Error(e.message || "a loader script could not start")); this.waiting.clear(); }; return w; });
+    this.root.matrixAutoUpdate = false;
+  }
+  private ask(r: Omit<Request, "id">): Promise<Built[]> { const id = this.next++; this.busy++; return new Promise((done, fail) => { this.waiting.set(id, { done, fail }); this.workers[id % this.workers.length]!.postMessage({ ...r, id }); }); }
+
+  material(mat: string): { rays: THREE.Material; maps: THREE.Material } {
+    let m = this.materials.get(mat); if (m) return m; const s = specOf(mat), detail = detailTexture(s.detail, this.anisotropy);
+    const make = (): THREE.MeshStandardMaterial => { const x = new THREE.MeshStandardMaterial({ color: new THREE.Color().setRGB(...s.colour), roughness: s.roughness, metalness: s.metalness, side: s.class === 1 || s.both ? THREE.DoubleSide : THREE.FrontSide }); if (s.class === 2 || s.class === 3) x.emissive.set(0xffffff); patchSurface(x, s, detail, this.u); return x; };
+    m = { rays: make(), maps: make() }; patchGbuffer(m.rays as THREE.MeshStandardMaterial, this.u); this.materials.set(mat, m); return m;
+  }
+  decal(): { rays: THREE.Material; maps: THREE.Material } {
+    let m = this.materials.get("~decal"); if (m) return m; m = { ...this.material("lines") }; const c = [m.rays, m.maps].map((x) => { const y = x.clone() as THREE.MeshStandardMaterial; const s = specOf("lines"); patchSurface(y, s, null, this.u); if (x === m!.rays) patchGbuffer(y, this.u); y.polygonOffset = true; y.polygonOffsetFactor = -1; y.polygonOffsetUnits = -4; return y; });
+    m = { rays: c[0]!, maps: c[1]! }; this.materials.set("~decal", m); return m;
+  }
+  private geometry(p: Part, q: Built["quant"]): THREE.BufferGeometry {
+    const g = new THREE.BufferGeometry(), u16 = new THREE.InterleavedBuffer(new Uint16Array(p.vertices.buffer), 8), i8 = new THREE.InterleavedBuffer(new Int8Array(p.vertices.buffer), 16);
+    void i8; g.setAttribute("position", new THREE.InterleavedBufferAttribute(u16, 3, 0, true));
+    const n = p.vertices.length / 16, nrm = new Int8Array(n * 4), tint = new Uint8Array(n * 4), s = new Int8Array(p.vertices.buffer), i16 = new Int16Array(p.vertices.buffer);
+    for (let v = 0; v < n; v++) { let x = s[v * 16 + 6]! / 127, y = s[v * 16 + 7]! / 127; const z = 1 - Math.abs(x) - Math.abs(y); if (z < 0) [x, y] = [(1 - Math.abs(y)) * (x >= 0 ? 1 : -1), (1 - Math.abs(x)) * (y >= 0 ? 1 : -1)]; const l = Math.hypot(x, y, z) || 1; nrm[v * 4] = (x / l) * 127; nrm[v * 4 + 1] = (y / l) * 127; nrm[v * 4 + 2] = (z / l) * 127; for (let k = 0; k < 3; k++) tint[v * 4 + k] = p.vertices[v * 16 + 8 + k]!; }
+    g.setAttribute("normal", new THREE.BufferAttribute(nrm, 4, true)); g.setAttribute("tint", new THREE.BufferAttribute(tint, 4, true));
+    if (specOf(p.mat).class === 1) { const uv = new Float32Array(n * 2); for (let v = 0; v < n; v++) { uv[v * 2] = i16[v * 8 + 6]! / 1024; uv[v * 2 + 1] = i16[v * 8 + 7]! / 1024; } g.setAttribute("leafUv", new THREE.BufferAttribute(uv, 2)); }
+    g.setIndex(new THREE.BufferAttribute(n < 65536 ? new Uint16Array(p.index) : p.index, 1));
+    g.boundingBox = new THREE.Box3().setFromBufferAttribute(g.getAttribute("position") as THREE.BufferAttribute); g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere()); void q; return g;
+  }
+  /** Quantised positions reach world space through the mesh's own matrix; normals must not be stretched by it, so they are pre-scaled there. */
+  private mesh(p: Part, q: Built["quant"], pair: { rays: THREE.Material; maps: THREE.Material }): THREE.Mesh {
+    const g = this.geometry(p, q); const m = new THREE.Mesh(g, pair[this.mode]); m.userData.pair = pair; m.matrixAutoUpdate = false; m.matrix.makeScale(q.size[0]!, q.size[1]!, q.size[2]!).setPosition(q.min[0]!, q.min[1]!, q.min[2]!); m.matrixWorld.copy(m.matrix); m.castShadow = m.receiveShadow = true; const dm = this.depthFor(p.mat); if (dm) m.customDepthMaterial = dm; this.drawn.add(m); return m;
+  }
+  private leafDepth: THREE.MeshDepthMaterial | undefined;
+  /** Shadow maps need the leaves' holes too. */
+  private depthFor(mat: string): THREE.Material | undefined {
+    if (specOf(mat).class !== 1) return undefined; if (this.leafDepth) return this.leafDepth;
+    const d = (this.leafDepth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide })), u = this.u;
+    d.onBeforeCompile = (s) => { s.uniforms.leafMap = u.leafMap; s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nattribute vec2 leafUv; varying vec2 vLeafUv;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvLeafUv = leafUv;"); s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nuniform sampler2D leafMap; varying vec2 vLeafUv;").replace("#include <map_fragment>", "if (texture2D(leafMap, vLeafUv).a < 0.45) discard;"); }; return d;
+  }
+  setMode(mode: Mode): void { this.mode = mode; for (const m of this.drawn) m.material = (m.userData.pair as Record<Mode, THREE.Material>)[mode]; }
+
+  async loadProps(): Promise<void> {
+    const list = this.manifest.protos, near = list.map((p) => ({ spec: p.near, rays: true })), far = list.flatMap((p) => (p.far ? [{ spec: p.far, rays: false }] : []));
+    const built = await this.ask({ url: base(this.manifest.props.file), key: this.manifest.props.hash, packs: [...near, ...far], collide: false }); let f = near.length;
+    const traced = built.slice(0, near.length).filter((b) => b.structure), slots = this.rays.placeAll(traced.map((b) => ({ structure: b.structure!, quant: b.quant })));
+    list.forEach((spec, i) => {
+      const b = built[i]!, back = spec.far ? built[f++]! : null, at = spec.at.map(([x, y, z, yaw, s]) => ({ m: new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw!), new THREE.Vector3(s, s, s)), p: new THREE.Vector3(x, y, z), tile: `${String.fromCharCode(65 + Math.min(7, Math.max(0, Math.floor((x! + 400) / 100))))}${Math.min(7, Math.max(0, Math.floor((z! + 400) / 100))) + 1}` }));
+      const radius = Math.hypot(...b.quant.size) * 0.5 * (spec.at[0]?.[4] ?? 1), swap = back ? 55 : 1e9, reach = Math.min(900, 60 + radius * 170);
+      const instanced = (q: Built): THREE.InstancedMesh[] => q.parts.map((p) => { const pair = this.material(p.mat), g = this.geometry(p, q.quant), m = new THREE.InstancedMesh(g, pair[this.mode], at.length); m.userData.pair = pair; m.userData.fit = new THREE.Matrix4().makeScale(q.quant.size[0]!, q.quant.size[1]!, q.quant.size[2]!).setPosition(q.quant.min[0]!, q.quant.min[1]!, q.quant.min[2]!); m.frustumCulled = false; m.castShadow = m.receiveShadow = true; const dm = this.depthFor(p.mat); if (dm) m.customDepthMaterial = dm; m.matrixAutoUpdate = false; m.count = 0; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); this.drawn.add(m); this.root.add(m); return m; });
+      this.protos.push({ near: b.parts, quant: b.quant, placed: b.structure ? (slots?.[traced.indexOf(b)] ?? null) : null, radius, at, sets: [{ meshes: instanced(b), from: 0, to: Math.min(swap, reach) }, ...(back ? [{ meshes: instanced(back), from: swap, to: reach }] : [])] });
+    });
+  }
+  async loadFar(): Promise<void> { const s = this.manifest.far, [b] = await this.ask({ url: base(s.file), key: s.hash, packs: [{ spec: s, rays: false }], collide: false }); for (const p of b!.parts) this.root.add(this.mesh(p, b!.quant, this.material(p.mat))); }
+
+  private async load(spec: TileSpec): Promise<void> {
+    this.pending.add(spec.name); const extra = this.extras.get(spec.name);
+    try {
+      const [b] = await this.ask({ url: base(spec.file), key: spec.hash, packs: [{ spec, rays: true }], collide: true, ...(extra && { extra }) });
+      const group = new THREE.Group(); group.matrixAutoUpdate = false; const interiors: THREE.Mesh[] = []; let triangles = 0;
+      for (const p of b!.parts) { triangles += p.index.length / 3; if (isClearGlass(p.mat)) { const m = this.mesh(p, b!.quant, { rays: this.glassMaterial, maps: this.glassMaterial }); this.drawn.delete(m); this.glass.add(m); m.userData.tile = spec.name; continue; } const m = this.mesh(p, b!.quant, isDecal(p.layer) ? this.decal() : this.material(p.mat)); if (isDecal(p.layer)) { m.castShadow = false; m.renderOrder = 1; } if (p.layer === "interior") interiors.push(m); group.add(m); }
+      const old = this.tiles.get(spec.name); if (old) this.drop(spec.name);
+      const placed = b!.structure ? this.rays.place(b!.structure, b!.quant) : null; this.built.ms += b!.ms; this.built.tiles++; if (b!.cached) this.built.cached++;
+      let collision: Loaded["collision"] = null;
+      if (b!.collision) { const c = b!.collision, g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(c.positions, 3)); g.setIndex(new THREE.BufferAttribute(c.index, 1)); const bvh = MeshBVH.deserialize({ roots: c.roots, index: c.index, indirectBuffer: c.order } as never, g, { setIndex: false } as never); collision = { bvh, box: new THREE.Box3(new THREE.Vector3(...b!.quant.min), new THREE.Vector3(...b!.quant.min.map((v, k) => v + b!.quant.size[k]!))) }; }
+      this.tiles.set(spec.name, { spec, group, placed, collision, interiors, triangles }); this.root.add(group);
+      this.rays.setStatic(spec.name, [...(placed ? [{ structure: placed, matrix: new THREE.Matrix4() }] : []), ...this.protos.flatMap((p) => (p.placed ? p.at.filter((a) => a.tile === spec.name).map((a) => ({ structure: p.placed!, matrix: a.m })) : []))]);
+      this.onChange(b!.quant.min, b!.quant.min.map((v, k) => v + b!.quant.size[k]!));
+    } finally { this.pending.delete(spec.name); }
+  }
+  private drop(name: string): void {
+    const t = this.tiles.get(name); if (!t) return; this.root.remove(t.group); t.group.traverse((o) => { if (o instanceof THREE.Mesh) { this.drawn.delete(o); o.geometry.dispose(); } });
+    for (const g of [...this.glass.children]) if (g.userData.tile === name) { this.glass.remove(g); (g as THREE.Mesh).geometry.dispose(); }
+    if (t.placed) this.rays.release(t.placed); this.rays.setStatic(name, null); this.tiles.delete(name);
+  }
+  private distance(s: TileSpec, p: THREE.Vector3): number { const dx = Math.max(s.min[0]! - p.x, 0, p.x - s.min[0]! - s.size[0]!), dz = Math.max(s.min[2]! - p.z, 0, p.z - s.min[2]! - s.size[2]!); return Math.hypot(dx, dz); }
+  /** Ask for what is near, let go of what is far. */
+  stream(eye: THREE.Vector3): void {
+    for (const [name, t] of this.tiles) if (this.distance(t.spec, eye) > this.rayRadius + 80 && !this.pending.has(name)) this.drop(name);
+    if (this.busy >= this.workers.length + 1) return;
+    const want = this.manifest.tiles.filter((t) => !this.tiles.has(t.name) && !this.pending.has(t.name) && this.distance(t, eye) < this.rayRadius).sort((a, b) => this.distance(a, eye) - this.distance(b, eye))[0];
+    if (want) void this.load(want).catch((e: Error) => console.error(e));
+  }
+  get progress(): [number, number] { return [this.tiles.size, this.manifest.tiles.length]; }
+  get idle(): boolean { return this.busy === 0; }
+  /** Put a block down in a tile: its content changed, so its structure is rebuilt once and the light round it re-gathered. */
+  async addBlock(box: ExtraBox): Promise<string | null> {
+    const x = (box.min[0]! + box.max[0]!) / 2, z = (box.min[2]! + box.max[2]!) / 2, name = `${String.fromCharCode(65 + Math.floor((x + 400) / 100))}${Math.floor((z + 400) / 100) + 1}`, t = this.tiles.get(name); if (!t || this.pending.has(name)) return null;
+    this.extras.set(name, [...(this.extras.get(name) ?? []), box]); await this.load(t.spec); return name;
+  }
+  async clearBlocks(): Promise<void> { const names = [...this.extras.keys()]; this.extras.clear(); await Promise.all(names.map((n) => this.tiles.get(n) && this.load(this.tiles.get(n)!.spec))); }
+
+  private readonly at = new THREE.Vector3(1e9); private readonly m = new THREE.Matrix4();
+  /** Which props to draw, and at which detail, for where the eye is. */
+  cullProps(eye: THREE.Vector3): void {
+    for (const t of this.tiles.values()) { const near = this.distance(t.spec, eye) < 70; for (const m of t.interiors) m.visible = near; }
+    if (eye.distanceTo(this.at) < 4) return; this.at.copy(eye);
+    for (const p of this.protos) for (const s of p.sets) { let n = 0; const from2 = s.from * s.from, to2 = s.to * s.to; for (const a of p.at) { const d = a.p.distanceToSquared(eye); if (d < from2 || d >= to2) continue; for (const mesh of s.meshes) mesh.setMatrixAt(n, this.m.multiplyMatrices(a.m, mesh.userData.fit as THREE.Matrix4)); n++; } for (const mesh of s.meshes) { mesh.count = n; mesh.visible = n > 0; mesh.instanceMatrix.needsUpdate = true; } }
+  }
+  private readonly ray = new THREE.Ray();
+  /** The nearest thing along a ray, through three-mesh-bvh on the CPU. */
+  cast(o: THREE.Vector3, d: THREE.Vector3, far: number): { distance: number; normal: THREE.Vector3 } | null {
+    let best: { distance: number; normal: THREE.Vector3 } | null = null; const hit = new THREE.Vector3();
+    for (const t of this.tiles.values()) { if (!t.collision) continue; this.ray.set(o, d); if (!t.collision.box.containsPoint(o) && (!this.ray.intersectBox(t.collision.box, hit) || hit.distanceTo(o) > far)) continue; const h = t.collision.bvh.raycastFirst(this.ray, THREE.DoubleSide); if (h && h.distance < far && (!best || h.distance < best.distance)) best = { distance: h.distance, normal: h.face!.normal.clone() }; }
+    return best;
+  }
+}

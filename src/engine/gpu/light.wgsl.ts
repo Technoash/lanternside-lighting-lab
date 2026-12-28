@@ -1,0 +1,221 @@
+// The rays, in WGSL: the same traversal, lights, sky and probes as rays/trace.glsl.ts,
+// lighting/shade.glsl.ts, lights.ts, sky.glsl.ts and probes.ts. The structure is read
+// from storage buffers holding the very bytes the WebGL textures hold, in the layout the
+// game uses (engine/rays/format.ts), with its glass, water and land kinds.
+import { CELL, CELL_Y, GRID, GRID_MIN, MAX_DYNAMIC } from "../lighting/lights.js";
+import { DIM, SPACING } from "../lighting/probes.js";
+
+/** Everything a frame's passes share. Only vec4s, so its layout is plain; gpuFrame.ts fills it in this order. */
+export const FRAME_WGSL = /* wgsl */ `
+struct Frame {
+  drawVP: mat4x4f, stillVP: mat4x4f, prevVP: mat4x4f, invVP: mat4x4f,
+  prevDepthRow: vec4f,
+  eye: vec4f,        // xyz, frame number
+  size: vec4f,       // drawn width and height, shown width and height
+  jitter: vec4f,     // now, last frame
+  lens: vec4f,       // near, far, the upscaler's exposure, mip bias
+  zenith: vec4f,     // rgb, stars
+  horizon: vec4f,    // rgb, the sun's radius
+  ground: vec4f,     // rgb, the output's exposure
+  keyColour: vec4f,  // rgb, sharpening
+  keyDir: vec4f,     // xyz, how far the eye adapts this frame
+  topScale: vec4f,   // xyz, how far a bounce ray looks
+  topOffset: vec4f,  // xyz, rays a pixel
+  flags: vec4f,      // forget the light, forget the picture, mirrors, which buffer to show
+  more: vec4f,       // jitter phases, moving lights, tight smoothing, the probes' seed
+  low: vec4f,        // bounce rays at a lower rate: this frame's pixel in the block, and the rate (1, 2 or 4)
+  air: vec4f,        // wet ground 0 to 1, haze a metre, glow, seconds
+  wind: vec4f,       // metres a second, the share of the person's hairs that is drawn
+  hair: vec4f,       // the hair's colour
+  crop: vec4f,       // the part of the picture the hair is drawn for: corner and size, 0 to 1
+  camera: vec4f,     // the picture's finish: evening out of light and dark, contrast, colour, darker corners
+  meter: vec4f,      // the eye: the brightness it wants, how far it goes to get it, and the least and most it may multiply by
+  // Two people's faces, four numbers each: blink, smile, brows up, eyes narrowed; the same last frame; where the eyes point, now and last frame; the hair's colour.
+  face: array<vec4f, 8>,
+  clock: vec4f,      // seconds this frame stands for, and the last one; whether somebody was moved by hand
+  head: array<mat4x4f, 2>, // carries what is fixed to a head from the body at rest into the world
+  probeOrigin: array<vec4f, 3>,
+  dynPos: array<vec4f, ${MAX_DYNAMIC}>, dynDir: array<vec4f, ${MAX_DYNAMIC}>, dynColour: array<vec4f, ${MAX_DYNAMIC}>,
+};`;
+export const FRAME_FLOATS = 64 + 62 * 4 + 3 * 4 + MAX_DYNAMIC * 12;
+
+export const SURFACE_WGSL = /* wgsl */ `
+struct Coat { rough: f32, glow: f32 };
+fn encodeSurface(rough: f32, glow: f32) -> f32 { if (glow > 0.004) { return 0.52 + 0.48 * clamp(log2(1.0 + glow * 8.0) / 7.0, 0.0, 1.0); } return clamp(rough, 0.0, 1.0) * 0.48; }
+fn decodeSurface(a: f32) -> Coat { if (a > 0.5) { return Coat(1.0, (exp2((a - 0.52) / 0.48 * 7.0) - 1.0) / 8.0); } return Coat(a / 0.48, 0.0); }
+fn octFold(v: vec2f) -> vec2f { return (1.0 - abs(v.yx)) * select(vec2f(-1.0), vec2f(1.0), v >= vec2f(0.0)); }
+fn octEncode(v: vec3f) -> vec2f { let n = v / (abs(v.x) + abs(v.y) + abs(v.z)); if (n.z >= 0.0) { return n.xy; } return octFold(n.xy); }
+fn octDecode(e: vec2f) -> vec3f { var n = vec3f(e, 1.0 - abs(e.x) - abs(e.y)); if (n.z < 0.0) { n = vec3f(octFold(n.xy), n.z); } return normalize(n); }
+fn viewDepthOf(stored: f32) -> f32 { let d = stored * 2.0 - 1.0; return 2.0 * F.lens.x * F.lens.y / (F.lens.y + F.lens.x - d * (F.lens.y - F.lens.x)); }
+fn worldAt(uv: vec2f, stored: f32) -> vec3f { let w = F.invVP * vec4f(uv * 2.0 - 1.0, stored * 2.0 - 1.0, 1.0); return w.xyz / w.w; }
+`;
+/** What a lit pane or lamp gives off. Needs \`schedule\`. */
+export const EMISSION_WGSL = /* wgsl */ `
+fn glowRadiance(random: f32, kind: f32) -> vec3f {
+  var row = 5; if (kind < 0.2) { row = 0; } else if (kind < 0.4) { row = 1; } else if (kind < 0.6) { row = 2; } else if (kind < 0.8) { row = 3; } else if (kind <= 0.925) { row = 4; }
+  let on = textureLoad(schedule, vec2i(i32(random * 255.0 + 0.5), row), 0).r;
+  if (row == 4) { if (random < 0.2) { return vec3f(1.5, 0.12, 0.06); } if (random < 0.4) { return vec3f(0.75, 0.375, 0.03); } if (random < 0.6) { return vec3f(0.03, 0.45, 0.18); } return vec3f(0.3, 0.075, 0.03); }
+  var c = vec3f(1.0, 0.84, 0.6); var power = 2.5;
+  if (row == 0) { c = select(vec3f(1.0, 0.8, 0.56), vec3f(1.0, 0.55, 0.22), fract(random * 13.7) < 0.35); power = 9.0; } else if (row == 3) { power = 5.0; }
+  return c * on * power;
+}
+fn paneRadiance(random: f32, occupancy: f32) -> vec3f {
+  let share = textureLoad(schedule, vec2i(i32(occupancy * 255.0 + 0.5), 6), 0).r; if (random >= share) { return vec3f(0.0); }
+  return mix(vec3f(1.0, 0.62, 0.32), vec3f(0.85, 0.9, 1.0), step(0.8, fract(random * 57.3))) * (0.22 + 0.3 * fract(random * 91.7));
+}`;
+export const SKY_WGSL = /* wgsl */ `
+fn skyRadiance(d: vec3f) -> vec3f {
+  let up = max(d.y, 0.0); var c = mix(F.horizon.rgb, F.zenith.rgb, pow(up, 0.45)); let s = max(dot(d, F.keyDir.xyz), 0.0);
+  c += F.keyColour.rgb * (0.05 * pow(s, 8.0) + 0.12 * pow(s, 64.0)) * (1.0 - 0.6 * up);
+  if (d.y < 0.0) { return mix(c, F.ground.rgb, min(1.0, -d.y * 6.0)); } return c;
+}`;
+export const SKY_VIEW_WGSL = /* wgsl */ `
+fn starHash(p: vec3f) -> f32 { return fract(sin(dot(p, vec3f(127.1, 311.7, 74.7))) * 43758.5453); }
+fn skyView(d: vec3f) -> vec3f {
+  var c = skyRadiance(d); let s = dot(d, F.keyDir.xyz);
+  c += min(F.keyColour.rgb * 40.0, vec3f(30.0)) * smoothstep(0.99996, 0.99999, s) * (0.05 + step(0.05, F.keyColour.r));
+  if (F.zenith.w > 0.0 && d.y > 0.0) { c += vec3f(0.5) * F.zenith.w * step(0.9985, starHash(floor(d * 260.0))) * smoothstep(0.0, 0.2, d.y); }
+  return c;
+}
+fn haze(c: vec3f, d: vec3f, dist: f32) -> vec3f { return mix(F.horizon.rgb * 0.92 + F.keyColour.rgb * 0.03 * pow(max(dot(d, F.keyDir.xyz), 0.0), 8.0), c, exp(-max(0.0, dist - 40.0) * 0.00042)); }`;
+
+export const RANDOM_WGSL = /* wgsl */ `
+var<private> rng: u32;
+fn seed(p: vec2u, f: u32) { rng = p.x * 1973u + p.y * 9277u + f * 26699u + 1u; }
+fn rnd() -> f32 { rng = rng * 747796405u + 2891336453u; let w = ((rng >> ((rng >> 28u) + 4u)) ^ rng) * 277803737u; return f32((w >> 22u) ^ w) / 4294967296.0; }
+fn spread(p: vec2f, f: f32) -> f32 { return fract(52.9829189 * fract(dot(p + 5.588238 * (f % 64.0), vec2f(0.06711056, 0.00583715)))); }
+fn basisOf(n: vec3f) -> mat3x3f { let s = select(-1.0, 1.0, n.z >= 0.0); let a = -1.0 / (s + n.z); let b = n.x * n.y * a; return mat3x3f(vec3f(1.0 + s * n.x * n.x * a, s * b, -s * n.x), vec3f(b, s + n.y * n.y * a, -n.y), n); }
+fn cosineDir(n: vec3f, u: vec2f) -> vec3f { let r = sqrt(u.x); let p = 6.2831853 * u.y; return basisOf(n) * vec3f(r * cos(p), r * sin(p), sqrt(max(0.0, 1.0 - u.x))); }
+fn coneDir(d: vec3f, u: vec2f, radius: f32) -> vec3f { let r = sqrt(u.x) * radius; let p = 6.2831853 * u.y; return normalize(d + basisOf(d) * vec3f(r * cos(p), r * sin(p), 0.0)); }`;
+
+/** Two copies of one loop: a shadow ray stops at the first thing it meets and so carries nothing about what it met. */
+const loop = (any: boolean, steps: number): string => /* wgsl */ `
+fn ${any ? "transmitted" : "trace"}(origin: vec3f, dir: vec3f, tmax: f32) -> ${any ? "vec3f" : "Hit"} {
+  var sp = 0; var base = -1;
+  let topO = origin * F.topScale.xyz + F.topOffset.xyz; let topI = safeInverse(dir * F.topScale.xyz);
+  var o = topO; var inv = topI; var d = dir; var cur = 0u; var best = tmax;
+  ${any ? "var through = vec3f(1.0);" : "var found = false; var bestTri = vec3u(0u); var bestInst = 0u; var inst = 0u; var normal = vec3f(0.0);"}
+  for (var i = 0; i < ${steps}; i++) {
+    var pop = true;
+    if ((cur & LEAF) != 0u) {
+      let first = cur & 0x03ffffffu; let count = (cur >> 26u) & 31u;
+      if (base < 0 && count > 0u) {
+        // Into an instance: move the ray, not the geometry.
+        let at = first * 4u; let r0 = instances[at]; let r1 = instances[at + 1u]; let r2 = instances[at + 2u]; let w = vec4f(origin, 1.0);
+        o = vec3f(dot(r0, w), dot(r1, w), dot(r2, w)); d = vec3f(dot(r0.xyz, dir), dot(r1.xyz, dir), dot(r2.xyz, dir)); inv = safeInverse(d);
+        ${any ? "" : "inst = at;"} base = sp; cur = u32(instances[at + 3u].x); continue;
+      }
+      for (var k = 0u; k < count; k++) {
+        let at = first + k * 3u; let A = tris[at]; let B = tris[at + 1u]; let C = tris[at + 2u];
+        let a = corner(A); let e1 = corner(B) - a; let e2 = corner(C) - a; let p = cross(d, e2); let det = dot(e1, p); if (det == 0.0) { continue; }
+        let f = 1.0 / det; let s = o - a; let u = dot(s, p) * f; if (u < 0.0 || u > 1.0) { continue; }
+        let q = cross(s, e1); let v = dot(d, q) * f; if (v < 0.0 || u + v > 1.0) { continue; }
+        let t = dot(e2, q) * f; if (t <= 0.0 || t >= best) { continue; }
+        // Leaf cards: holes in a fixed pattern on each card, so light comes through in flecks.
+        let kind = (B.y >> 16u) & 7u;
+        if (kind == 1u && fract(sin(dot(floor(vec2f(u, v) * 7.0), vec2f(12.9898, 78.233)) + f32(at & 1023u)) * 43758.5453) < 0.42) { continue; }
+        // The game's other kinds: land is met from above only; light crosses glass (dimmed) and water.
+        if (kind >= 5u) { if (kind == 7u) { if (det < 0.0) { continue; } } else { ${any ? "if (kind == 5u) { through *= unpack565(A.y >> 16u); }" : ""} continue; } }
+        ${any ? "return vec3f(0.0);" : "best = t; found = true; bestTri = vec3u(A.y >> 16u, B.y >> 16u, C.y >> 16u); bestInst = inst; normal = cross(e1, e2);"}
+      }
+    } else {
+      let L = nodes[cur * 2u]; let R = nodes[cur * 2u + 1u]; let tl = boxEntry(L, o, inv, best); let tr = boxEntry(R, o, inv, best);
+      if (tl < 1e30 && tr < 1e30) { let nearLeft = tl <= tr; if (sp < 63) { stack[sp] = select(L.w, R.w, nearLeft); sp++; } cur = select(R.w, L.w, nearLeft); pop = false; }
+      else if (tl < 1e30) { cur = L.w; pop = false; } else if (tr < 1e30) { cur = R.w; pop = false; }
+    }
+    if (pop) { if (sp == base) { base = -1; o = topO; inv = topI; d = dir; } if (sp == 0) { break; } sp--; cur = stack[sp]; }
+  }
+  ${any ? "return through;" : `
+  if (!found) { return Hit(tmax, vec3f(0.0), vec3f(0.0), 0u, 0u, false); }
+  let M = mat3x3f(instances[bestInst].xyz, instances[bestInst + 1u].xyz, instances[bestInst + 2u].xyz); // rows as columns: the transpose, which is what carries a normal back
+  let n = normalize(M * normal); let kind = bestTri.y & 7u;
+  return Hit(best, select(n, -n, dot(n, dir) > 0.0), unpack565(select(bestTri.x, u32(instances[bestInst + 3u].y), kind == 4u)), kind, bestTri.z, true);`}
+}`;
+/** Needs \`nodes\`, \`tris\`, \`instances\`. */
+export const traceWgsl = (steps = 384): string => /* wgsl */ `
+const LEAF = 0x80000000u;
+struct Hit { t: f32, normal: vec3f, albedo: vec3f, kind: u32, data: u32, found: bool };
+fn safeInverse(d: vec3f) -> vec3f { return select(vec3f(1.0), vec3f(-1.0), d < vec3f(0.0)) / max(abs(d), vec3f(1e-7)); }
+fn unpack565(c: u32) -> vec3f { let v = vec3f(f32((c >> 11u) & 31u) / 31.0, f32((c >> 5u) & 63u) / 63.0, f32(c & 31u) / 31.0); return v * v; }
+fn corner(v: vec2u) -> vec3f { return vec3f(f32(v.x & 0xffffu), f32(v.x >> 16u), f32(v.y & 0xffffu)); }
+fn boxEntry(n: vec4u, o: vec3f, inv: vec3f, tmax: f32) -> f32 {
+  let lo = (vec3f(n.xyz & vec3u(0xffffu)) - o) * inv; let hi = (vec3f(n.xyz >> vec3u(16u)) - o) * inv; let a = min(lo, hi); let b = max(lo, hi);
+  let t0 = max(max(a.x, a.y), max(a.z, 0.0)); let t1 = min(min(b.x, b.y), min(b.z, tmax)); return select(1e30, t0, t0 <= t1);
+}
+// One stack for every ray, outside the functions: a local one would be cleared for each ray fired.
+var<private> stack: array<u32, 64>;
+${loop(false, steps)}
+${loop(true, steps)}`;
+
+const X = DIM[0], Y = DIM[1], Z = DIM[2];
+/** Needs \`probes\` (half floats, five texels a probe) and the sky. */
+export const PROBES_WGSL = /* wgsl */ `
+const PDIM = vec3i(${X}, ${Y}, ${Z});
+fn probeSlot(g: vec3i, ring: i32) -> u32 { let m = ((g % PDIM) + PDIM) % PDIM; return u32(((ring * PDIM.z + m.z) * PDIM.y + m.y) * PDIM.x + m.x) * 5u; }
+fn probeSpacing(r: i32) -> f32 { if (r == 0) { return ${SPACING[0]}.0; } if (r == 1) { return ${SPACING[1]}.0; } return ${SPACING[2]}.0; }
+fn halves(v: vec2u) -> vec4f { return vec4f(unpack2x16float(v.x), unpack2x16float(v.y)); }
+fn probeRing(P: vec3f) -> i32 {
+  for (var r = 0; r < ${SPACING.length}; r++) { let g = P / probeSpacing(r) - F.probeOrigin[r].xyz; if (all(g > vec3f(0.6)) && all(g < vec3f(PDIM) - 1.6)) { return r; } }
+  return -1;
+}
+fn probeLight(P: vec3f, n: vec3f, lobe: f32) -> vec3f {
+  let ring = probeRing(P); if (ring < 0) { return skyRadiance(normalize(n + vec3f(0.0, 0.6, 0.0))) * 0.6; }
+  let s = probeSpacing(ring); let g = P / s; let b = vec3i(floor(g)); let f = g - vec3f(b); var sum = vec3f(0.0); var total = 0.0;
+  for (var i = 0; i < 8; i++) {
+    let o = vec3i(i & 1, (i >> 1u) & 1, i >> 2u); let c = b + o; let at = probeSlot(c, ring); let c0 = halves(probes[at]); if (c0.a < 0.02) { continue; }
+    let w3 = mix(1.0 - f, f, vec3f(o)); var w = w3.x * w3.y * w3.z * c0.a;
+    // What the probe can see: past the distance it usually sees that way, P is behind a wall from it.
+    let to = P - vec3f(c) * s; let d = length(to); let r = halves(probes[at + 4u]); let sees = max(0.15 * s, r.x + dot(r.yzw, to / max(d, 1e-3)));
+    w *= max(0.002, 1.0 - smoothstep(0.8, 1.6, d / sees)); w *= 0.2 + max(0.0, -dot(to, n) / max(d, 1e-3) + 0.4);
+    let L = c0.rgb + lobe * vec3f(dot(halves(probes[at + 1u]).xyz, n), dot(halves(probes[at + 2u]).xyz, n), dot(halves(probes[at + 3u]).xyz, n));
+    sum += max(L, vec3f(0.0)) * w; total += w;
+  }
+  if (total > 1e-5) { return sum / total; } return vec3f(0.0);
+}`;
+/** Needs \`lightTable\` and \`lightGrid\`. */
+export const LIGHTS_WGSL = /* wgsl */ `
+struct Lamp { e: vec3f, at: vec3f };
+// Air and hair face no one way: asked for with no normal, they are lit from anywhere.
+fn facing(N: vec3f, l: vec3f) -> f32 { return select(max(0.0, dot(N, l)), 1.0, dot(N, N) == 0.0); }
+struct Pick { ok: bool, e: vec3f, at: vec3f };
+fn lampAt(i: u32, P: vec3f, N: vec3f) -> Lamp {
+  let b = i * 3u; let c = lightTable[b + 1u]; if (c.r <= 0.0) { return Lamp(vec3f(0.0), vec3f(0.0)); }
+  let p = lightTable[b]; let n = lightTable[b + 2u]; let d = p.xyz - P; let r2 = dot(d, d); let l = d / sqrt(r2); let q = r2 / (p.w * p.w);
+  let w = clamp(1.0 - q * q, 0.0, 1.0); let down = max(0.0, -dot(l, n.xyz)); let shape = select(0.35 + 0.65 * down, 0.06 + 0.94 * down, n.w > 0.5);
+  return Lamp(c.rgb * shape * facing(N, l) * w * w / (r2 + 0.25), p.xyz);
+}
+fn beamAt(i: i32, P: vec3f, N: vec3f) -> Lamp {
+  let p = F.dynPos[i]; let a = F.dynDir[i]; let d = p.xyz - P; let r2 = dot(d, d); let l = d / sqrt(r2); let q = r2 / (p.w * p.w); let w = clamp(1.0 - q * q, 0.0, 1.0);
+  return Lamp(F.dynColour[i].rgb * smoothstep(a.w, a.w + 0.12, -dot(l, a.xyz)) * facing(N, l) * w * w / (r2 + 1.0), p.xyz);
+}
+// Choose one of the lights that reach P, in proportion to what each would give. The answer already carries 1/probability.
+fn pickLamp(P: vec3f, N: vec3f, u: f32) -> Pick {
+  let c = vec3i(floor((P - vec3f(${GRID_MIN.map((v) => v.toFixed(1)).join(", ")})) / vec3f(${CELL}.0, ${CELL_Y}.0, ${CELL}.0)));
+  var xi = u; var total = 0.0; var pick = vec3f(0.0); var L = vec3f(0.0);
+  if (all(c >= vec3i(0)) && all(c < vec3i(${GRID.join(", ")}))) {
+    let b = u32((c.z * ${GRID[1]} + c.y) * ${GRID[0]} + c.x) * 3u;
+    for (var k = 0u; k < 12u; k++) {
+      let pair = lightGrid[b + (k >> 2u)]; let id = (select(pair.y, pair.x, (k & 2u) == 0u) >> ((k & 1u) * 16u)) & 0xffffu; if (id == 65535u) { break; }
+      let l = lampAt(id, P, N); let w = dot(l.e, vec3f(0.33)); if (w <= 0.0) { continue; }
+      total += w; let r = w / total; if (xi < r) { pick = l.e / w; L = l.at; xi /= r; } else { xi = (xi - r) / (1.0 - r); }
+    }
+  }
+  for (var i = 0; i < i32(F.more.y); i++) {
+    let l = beamAt(i, P, N); let w = dot(l.e, vec3f(0.33)); if (w <= 0.0) { continue; }
+    total += w; let r = w / total; if (xi < r) { pick = l.e / w; L = l.at; xi /= r; } else { xi = (xi - r) / (1.0 - r); }
+  }
+  return Pick(total > 2e-4, pick * total, L);
+}`;
+export const SHADE_WGSL = /* wgsl */ `
+fn emissionOf(h: Hit) -> vec3f { let a = f32(h.data >> 8u) / 255.0; let b = f32(h.data & 255u) / 255.0; if (h.kind == 2u) { return glowRadiance(a, b); } if (h.kind == 3u) { return paneRadiance(a, b); } return vec3f(0.0); }
+fn keyLight(P: vec3f, N: vec3f, u: vec2f, reach: f32) -> vec3f {
+  if (dot(N, F.keyDir.xyz) <= 0.0 || F.keyDir.y < -0.02 || F.keyColour.r + F.keyColour.b < 1e-4) { return vec3f(0.0); }
+  let d = coneDir(F.keyDir.xyz, u, F.horizon.w); return F.keyColour.rgb * max(0.0, dot(N, d)) * transmitted(P, d, reach);
+}
+fn lampLight(P: vec3f, N: vec3f, u: vec3f) -> vec3f {
+  let l = pickLamp(P, N, u.x); if (!l.ok) { return vec3f(0.0); }
+  let to = l.at - P + (vec3f(u.y, u.z, fract(u.y * 7.0 + u.z)) - 0.5) * vec3f(0.3, 0.05, 0.3); let r = length(to);
+  if (r < 0.35) { return l.e; } return l.e * transmitted(P, to / r, r - 0.3);
+}`;
+/** All of it, for any pass that fires rays. */
+export const RAYS_WGSL = (steps?: number): string => [RANDOM_WGSL, traceWgsl(steps), EMISSION_WGSL, LIGHTS_WGSL, SKY_WGSL, SHADE_WGSL, PROBES_WGSL].join("\n");

@@ -1,0 +1,37 @@
+import * as THREE from "three";
+import type { Town } from "../town/town.js";
+import type { Car } from "./vehicles.js";
+import type { Person } from "../town/person.js";
+export type Move = "drive" | "walk" | "fly" | "her" | "him";
+const DOWN = new THREE.Vector3(0, -1, 0);
+export class Controls {
+  readonly keys = new Set<string>(); mode: Move = "drive"; yaw = 0; pitch = -0.08; private orbit = 0; private lift = 0; private idle = 9; private vy = 0; private readonly chase = new THREE.Vector3(); private snap = true;
+  constructor(el: HTMLElement) {
+    addEventListener("keydown", (e) => { if ((e.target as HTMLElement).matches("input,select,button") && !e.code.startsWith("Key") && !e.code.startsWith("Arrow")) return; this.keys.add(e.code); if (/^(Arrow|Space)/.test(e.code)) e.preventDefault(); }); addEventListener("keyup", (e) => this.keys.delete(e.code)); addEventListener("blur", () => this.keys.clear());
+    let last: PointerEvent | null = null; el.addEventListener("pointerdown", (e) => { last = e; el.setPointerCapture(e.pointerId); (document.activeElement as HTMLElement | null)?.blur(); });
+    el.addEventListener("pointermove", (e) => { if (!last) return; const dx = (e.clientX - last.clientX) * 0.0042, dy = (e.clientY - last.clientY) * 0.0036; last = e; if (this.mode === "drive") { this.orbit -= dx; this.lift = Math.max(-0.25, Math.min(1.1, this.lift + dy)); this.idle = 0; } else { this.yaw -= dx; this.pitch = Math.max(-1.45, Math.min(1.45, this.pitch - dy)); } }); for (const t of ["pointerup", "pointercancel"]) el.addEventListener(t, () => { last = null; });
+  }
+  axis(a: string[], b: string[]): number { return (a.some((k) => this.keys.has(k)) ? 1 : 0) - (b.some((k) => this.keys.has(k)) ? 1 : 0); }
+  cut(): void { this.snap = true; this.vy = 0; }
+  update(dt: number, cam: THREE.PerspectiveCamera, car: Car, town: Town): void {
+    const go = this.axis(["KeyW", "ArrowUp"], ["KeyS", "ArrowDown"]), side = this.axis(["KeyD", "ArrowRight"], ["KeyA", "ArrowLeft"]);
+    if (this.mode === "drive") {
+      car.drive(dt, go, -side, this.keys.has("Space"), town); this.idle += dt; if (this.idle > 1.6 && Math.abs(car.speed) > 2) { this.orbit *= Math.exp(-dt * 2.2); this.lift *= Math.exp(-dt * 2.2); }
+      const a = car.heading + this.orbit, r = 5.6 + Math.min(1.6, Math.abs(car.speed) * 0.05), want = car.root.position.clone().add(new THREE.Vector3(Math.sin(a) * r * Math.cos(this.lift), 1.75 + Math.sin(this.lift) * r, Math.cos(a) * r * Math.cos(this.lift))), eye = car.root.position.clone().setY(car.root.position.y + 1.15), to = want.clone().sub(eye), d = to.length(), h = town.cast(eye, to.normalize(), d + 0.3); if (h) want.copy(eye).addScaledVector(to, Math.max(1, h.distance - 0.3));
+      if (this.snap) this.chase.copy(want); else this.chase.lerp(want, 1 - Math.exp(-dt * 11)); this.snap = false; cam.position.copy(this.chase); cam.lookAt(eye); return;
+    }
+    if (this.mode === "her" || this.mode === "him") return;
+    cam.rotation.set(this.pitch, this.yaw, 0, "YXZ"); const f = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)), s = new THREE.Vector3(-f.z, 0, f.x), fast = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
+    if (this.mode === "fly") { const look = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion); cam.position.addScaledVector(look, go * (fast ? 60 : 18) * dt).addScaledVector(s, side * (fast ? 60 : 18) * dt); cam.position.y += this.axis(["KeyE", "Space"], ["KeyQ"]) * 14 * dt; return; }
+    const step = f.multiplyScalar(go).addScaledVector(s, side); if (step.lengthSq() > 0) { step.normalize(); for (const axis of [new THREE.Vector3(step.x, 0, 0), new THREE.Vector3(0, 0, step.z)]) { const l = axis.length() * (fast ? 5.5 : 2.4) * dt; if (l < 1e-6) continue; const d = axis.normalize(); if (![-0.25, -1.1].some((y) => { const h = town.cast(cam.position.clone().setY(cam.position.y + y), d, l + 0.3); return h && Math.abs(h.normal.y) < 0.6; })) cam.position.addScaledVector(d, l); } }
+    const g = town.cast(cam.position, DOWN, 40); if (g) { const gap = g.distance - 1.66; if (gap > 0.25) { this.vy -= 12 * dt; cam.position.y += Math.max(this.vy * dt, -gap); } else { this.vy = 0; cam.position.y -= gap * Math.min(1, dt * 14); } }
+  }
+  private readonly want = new THREE.Vector3(); private held = false;
+  /** Walk one of the people about, seen from behind; whoever is not being walked stands. */
+  act(dt: number, cam: THREE.PerspectiveCamera, people: Person[], town: Town): void {
+    const k = this.mode === "her" ? 0 : this.mode === "him" ? 1 : -1; for (const p of people) if (p.who !== k) p.walker.want.set(0, 0, 0);
+    const p = people[k]; if (!p) return; const go = this.axis(["KeyW", "ArrowUp"], ["KeyS", "ArrowDown"]), side = this.axis(["KeyD", "ArrowRight"], ["KeyA", "ArrowLeft"]), fast = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight"), f = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)), s = new THREE.Vector3(-f.z, 0, f.x);
+    this.want.copy(f).multiplyScalar(go).addScaledVector(s, side); if (this.want.lengthSq() > 0) this.want.normalize().multiplyScalar(fast ? 3.4 : 1.25); p.walker.want.copy(this.want); const space = this.keys.has("Space"); if (space && !this.held) p.walker.jump(dt || 1 / 60); this.held = space;
+    const eye = p.at.clone().setY(p.at.y + 1.42), to = new THREE.Vector3(Math.sin(this.yaw) * Math.cos(this.pitch), -Math.sin(this.pitch), Math.cos(this.yaw) * Math.cos(this.pitch)), hit = town.cast(eye, to, 2.6), away = hit ? Math.max(0.5, hit.distance - 0.25) : 2.4; this.want.copy(eye).addScaledVector(to, away); if (this.snap) this.chase.copy(this.want); else this.chase.lerp(this.want, 1 - Math.exp(-dt * 14)); this.snap = false; cam.position.copy(this.chase); cam.lookAt(eye);
+  }
+}

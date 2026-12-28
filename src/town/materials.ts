@@ -1,0 +1,29 @@
+// What each kit material is to the renderer and to the rays. The colour is the
+// mean linear albedo of its texture: the rays shade a hit with it (times the
+// vertex tint), and the drawn surface averages to the same.
+export type Detail = "none" | "asphalt" | "paving" | "brick" | "grass" | "rough" | "wood" | "tiles";
+export interface SurfaceSpec { colour: [number, number, number]; roughness: number; metalness: number; detail: Detail; metres: number; class: number; /** Drawn from behind as well. */ both?: boolean; /** 1: rain wets it. 2: skin. 3: cloth. */ more?: number }
+/** What a ray does on a triangle: the low bits of the packed triangle's class. */
+export const CLASS = { plain: 0, leaf: 1, glow: 2, window: 3, painted: 4 } as const;
+const s = (colour: [number, number, number], roughness: number, detail: Detail = "none", metres = 2, cls: number = CLASS.plain, metalness = 0): SurfaceSpec => ({ colour, roughness, metalness, detail, metres, class: cls });
+const TABLE: Record<string, SurfaceSpec> = {
+  asphalt: s([0.13, 0.13, 0.135], 0.95, "asphalt", 4), paving: s([0.42, 0.4, 0.37], 0.9, "paving", 2.4), concrete: s([0.5, 0.48, 0.45], 0.9, "rough", 3),
+  grass: s([0.13, 0.19, 0.06], 1, "grass", 3), brick: s([0.42, 0.24, 0.17], 0.95, "brick", 2.1), plaster: s([0.72, 0.7, 0.66], 0.95, "rough", 3),
+  slab: s([0.5, 0.49, 0.47], 0.9, "rough", 4), roof: s([0.12, 0.12, 0.13], 0.95, "asphalt", 4), gravel: s([0.38, 0.35, 0.3], 1, "asphalt", 2.5), setts: s([0.36, 0.33, 0.3], 0.95, "tiles", 1.4),
+  sand: s([1, 1, 1], 1, "rough", 2), paint: s([1, 1, 1], 0.6), metal: s([1, 1, 1], 0.45, "none", 1, CLASS.plain, 0.3), glass: s([0.06, 0.08, 0.09], 0.08), water: s([0.02, 0.05, 0.06], 0.04),
+  window: s([0.05, 0.06, 0.07], 0.05, "none", 1, CLASS.window), glow: s([0.8, 0.8, 0.8], 0.6, "none", 1, CLASS.glow), lines: s([0.85, 0.85, 0.82], 0.7),
+  "furniture.leaves": s([1, 1, 1], 0.9, "none", 1, CLASS.leaf), "furniture.foliage": s([0.2, 0.27, 0.1], 1, "grass", 1.1), "furniture.timber": s([1, 1, 1], 0.8, "wood", 1.2), "furniture.beacon": s([1, 0.6, 0.15], 0.4),
+  "homes.ctiles": s([0.4, 0.17, 0.1], 0.9, "tiles", 1.2), "homes.tiles": s([0.3, 0.15, 0.1], 0.9, "tiles", 1.2), "homes.slate": s([0.14, 0.15, 0.17], 0.8, "tiles", 1.2), "homes.timber": s([0.75, 0.73, 0.7], 0.8, "wood", 1.4),
+  "interiors.wood": s([0.42, 0.27, 0.16], 0.55, "wood", 1.2), "interiors.tile": s([0.62, 0.6, 0.57], 0.35, "tiles", 1.2), "mall.tile": s([0.66, 0.64, 0.6], 0.3, "tiles", 1.6), "mall.wood": s([0.42, 0.27, 0.16], 0.6, "wood", 1.2),
+  "car.paint": s([1, 1, 1], 0.12, "none", 1, CLASS.painted), "car.dark": s([0.03, 0.03, 0.035], 0.5), "car.glass": s([0.02, 0.025, 0.03], 0.04), "car.rim": s([0.5, 0.5, 0.52], 0.3, "none", 1, 0, 0.6), "car.head": s([0.9, 0.9, 0.9], 0.2, "none", 1, CLASS.glow), "car.tail": s([0.5, 0.02, 0.02], 0.3, "none", 1, CLASS.glow),
+};
+for (const wets of ["asphalt", "paving", "setts", "lines", "gravel"]) TABLE[wets]!.more = 1;
+Object.assign(TABLE, { "person.skin": { ...s([1, 1, 1], 0.531), more: 2 }, "person.cloth": { ...s([1, 1, 1], 0.98), more: 3, both: true }, "person.leather": s([1, 1, 1], 0.5), "person.eye": s([1, 1, 1], 0.05) });
+const PLAIN = s([1, 1, 1], 0.85);
+export function specOf(material: string): SurfaceSpec {
+  return TABLE[material] ?? (/timber|wood/.test(material) ? TABLE["furniture.timber"]! : /plaster/.test(material) ? TABLE.plaster! : /gravel|soil/.test(material) ? TABLE.gravel! : /corrugated|cladding/.test(material) ? s([0.55, 0.56, 0.58], 0.6) : PLAIN);
+}
+/** See-through glass: drawn blended over the lit frame, and never in the rays. */
+export const isClearGlass = (m: string): boolean => m === "interiors.glass" || m === "mall.glass";
+/** Paint on the road: drawn, but too thin to be worth a ray. */
+export const isDecal = (layer: string): boolean => layer === "marking";

@@ -1,0 +1,138 @@
+// What a film would have and a game usually leaves out: strand hair, light under skin,
+// air that shows the light in it, and the glow round what is bright. All of it is lit
+// by the same rays, lamps and probes as the town (light.wgsl.ts); nothing here has a
+// light or a shadow of its own.
+import { GUST } from "./people.wgsl.js";
+import { RAYS_WGSL, SURFACE_WGSL } from "./light.wgsl.js";
+/** Points along a guide hair, and steps along a drawn one. */
+export const POINTS = 20, STEPS = 26;
+
+/**
+ * Guide hairs, a step a frame: each point falls, is carried by the wind, is drawn back toward how the hair was combed
+ * (hard at the root, hardly at all at the tip), keeps its distance from the one before it, and may not go into the body.
+ * \`now\` holds every point, then for each the way out of the body and how far off it stands: one buffer, because a pass may count on only eight.
+ */
+export const HAIR_MOVE = /* wgsl */ `
+${GUST}
+@compute @workgroup_size(32) fn main(@builtin(global_invocation_id) id: vec3u) {
+  let n = arrayLength(&now) / ${2 * POINTS}u; let far = n * ${POINTS}u; if (id.x >= n) { return; } let g = id.x * ${POINTS}u; let who = u32(rest[g].w); let H = F.head[who]; let again = F.flags.y > 0.5 || F.clock.z > 0.5; let stiff = id.x >= u32(F.hair.w); let dt = F.clock.x; let own = f32((id.x * 2654435761u) >> 16u) / 65536.0;
+  // Brows and lashes go where the face goes.
+  var shift = vec3f(0.0); if (stiff) { let m = far + (id.x - u32(F.hair.w)) * 4u; let a = F.face[who * 4u]; shift = rest[m].xyz * a.x + rest[m + 1u].xyz * a.y + rest[m + 2u].xyz * a.z + rest[m + 3u].xyz * a.w; }
+  var prior = (H * vec4f(rest[g].xyz + shift, 1.0)).xyz; now[g] = vec4f(prior, 1.0); was[g] = now[g]; var before = rest[g].xyz;
+  for (var i = 0u; i < ${POINTS}u; i++) { let o = away[g + i]; now[far + g + i] = vec4f((H * vec4f(o.xyz, 0.0)).xyz, o.w); }
+  for (var i = 1u; i < ${POINTS}u; i++) {
+    let k = g + i; let own0 = rest[k].xyz; let r = (H * vec4f(own0 + shift, 1.0)).xyz; if (again || stiff) { now[k] = vec4f(r, 1.0); was[k] = now[k]; continue; } let s = f32(i) / ${POINTS - 1}.0; let x = now[k].xyz; var v = (x - was[k].xyz) / F.clock.y; let fast = length(v); if (fast > 8.0) { v *= 8.0 / fast; }
+    let o = now[far + k]; let lee = 0.35 + 0.65 * saturate(0.5 + 0.7 * dot(o.xyz, normalize(-F.wind.xyz + vec3f(1e-4)))); let firm = rest[k].w;
+    // Drag toward the wind's own speed; the outer hairs, and those facing it, feel it most. The head's own speed is wind too.
+    let air = F.wind.xyz * gust(x, F.air.w + own * 0.8) * lee; let pull = (air - v) * (2.2 + 1.2 * own); let hold = min(mix(420.0, 26.0 * firm, pow(s, 0.45)), 0.55 / (dt * dt)); let a = pull + (r - x) * hold - v * 1.4 * sqrt(max(firm, 1.0));
+    var p = x + (v + a * dt) * dt; let long = length(own0 - before); before = own0; p = prior + normalize(p - prior) * long;
+    let sink = -(o.w - 0.003) - dot(p - r, o.xyz); if (sink > 0.0) { p += o.xyz * sink; p = prior + normalize(p - prior) * long; }
+    was[k] = vec4f(x, 1.0); now[k] = vec4f(p, 1.0); prior = p;
+  }
+}`;
+/** The light at each guide point: one ray at the sun, one at a lamp, and the probes, eased over a dozen frames. Hair shades hair because ribbons of it are in the ray structure. */
+export const HAIR_LIGHT = SURFACE_WGSL + RAYS_WGSL(256) + /* wgsl */ `
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
+  let k = id.x; let far = arrayLength(&now) / 2u; if (k >= far) { return; } seed(vec2u(k, 77u), u32(F.eye.w)); let o = now[far + k]; let a = rnd(); let b = rnd(); let c = rnd(); let P = now[k].xyz + (vec3f(a, b, c) - 0.5) * 0.012 + o.xyz * 0.004;
+  var key = vec3f(0.0); if (F.keyDir.y > -0.02) { let u = vec2f(rnd(), rnd()); key = transmitted(P, coneDir(F.keyDir.xyz, u, 0.02), 3000.0); }
+  var lamp = vec3f(0.0); var way = vec3f(0.0); let l = pickLamp(P, vec3f(0.0), rnd()); if (l.ok) { let d = l.at - P; let r = length(d); way = d / r; lamp = l.e * transmitted(P, way, max(0.05, r - 0.3)); }
+  // Deeper in, less of the sky: how far out this point stands says how deep it is.
+  let sky = probeLight(P + o.xyz * 0.12, o.xyz, 0.667) * mix(0.5, 1.0, saturate(o.w / 0.03)); let e = select(0.08, 1.0, F.flags.x > 0.5); let y = dot(lamp, vec3f(0.33));
+  lit[k * 3u] = mix(lit[k * 3u], vec4f(sky, dot(key, vec3f(0.33))), e); lit[k * 3u + 1u] = mix(lit[k * 3u + 1u], vec4f(lamp, y), e); lit[k * 3u + 2u] = mix(lit[k * 3u + 2u], vec4f(way * y, 0.0), e);
+}`;
+const PLACE = /* wgsl */ `
+fn cropped(p: vec3f) -> vec4f { let c = F.stillVP * vec4f(p, 1.0); let uv = (c.xy * 0.5 + 0.5 * c.w - F.crop.xy * c.w) / F.crop.zw; let q = uv * 2.0 - c.w; return vec4f(q.x, -q.y, (c.z + c.w) * 0.5, c.w); }`;
+/** The body again, as depth alone and at full size, so hair is hidden by a sharp edge. */
+export const HAIR_BODY = PLACE + /* wgsl */ `
+@vertex fn vs(@location(0) p: vec3f) -> @builtin(position) vec4f { return cropped(p); }
+@fragment fn fs() -> @location(0) vec4f { return vec4f(0.0); }`;
+/** Every drawn hair is a ribbon that follows three guides, with a little of its own mind. */
+export const HAIR_DRAW = SURFACE_WGSL + PLACE + /* wgsl */ `
+struct Hair { root: vec4f, ids: vec2u, w: f32, pad: f32 };
+struct Out { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) along: vec3f, @location(2) sky: vec4f, @location(3) lamp: vec3f, @location(4) way: vec3f, @location(5) s: f32, @location(6) @interpolate(flat) own: vec4f, @location(7) cover: f32 };
+fn rand(i: u32) -> f32 { var x = i * 747796405u + 2891336453u; x = ((x >> ((x >> 28u) + 4u)) ^ x) * 277803737u; return f32((x >> 22u) ^ x) / 4294967296.0; }
+fn guide(g: u32, t: f32) -> vec3f { let i = min(u32(t), ${POINTS - 2}u); let f = t - f32(i); let k = g * ${POINTS}u + i; let b = now[k].xyz; let c = now[k + 1u].xyz; let a = select(2.0 * b - c, now[k - 1u].xyz, i > 0u); let d = select(2.0 * c - b, now[min(k + 2u, g * ${POINTS}u + ${POINTS - 1}u)].xyz, i < ${POINTS - 2}u); return 0.5 * (2.0 * b + (c - a) * f + (2.0 * a - 5.0 * b + 4.0 * c - d) * f * f + (3.0 * b - a - 3.0 * c + d) * f * f * f); }
+fn point(h: Hair, n: u32, s: f32, fixedHair: bool) -> vec3f {
+  let t = s * ${POINTS - 1}.0; let a = h.ids.x & 0xffffu; let b = h.ids.x >> 16u; let c = h.ids.y; if (fixedHair) { return guide(a, t); }
+  let w = vec3f(h.root.w, h.w, 1.0 - h.root.w - h.w); let p = guide(a, t) * w.x + guide(b, t) * w.y + guide(c, t) * w.z; let r = guide(a, 0.0) * w.x + guide(b, 0.0) * w.y + guide(c, 0.0) * w.z;
+  // Drawn together in locks toward the tip, waving a little, with the odd one that goes its own way.
+  let lock = floor(rand(n * 7u) * 3.0); let stray = select(1.0, 5.0, rand(n * 3u + 1u) > 0.965); let turn = rand(n * 5u + 2u) * 6.283; let wave = 0.0022 * s * stray + 0.0035 * s * s; let phase = s * (9.0 + 4.0 * rand(a * 11u)) + rand(a * 13u) * 6.283 + turn * 0.25;
+  return p + ((F.head[u32(h.pad)] * vec4f(h.root.xyz, 1.0)).xyz - r) * mix(1.0, 0.42 + 0.1 * lock, s) + vec3f(sin(phase), 0.35 * sin(phase * 1.7 + turn), cos(phase)) * wave + vec3f(cos(turn), 0.0, sin(turn)) * 0.004 * s * (stray - 1.0) * 0.6;
+}
+@vertex fn vs(@builtin(instance_index) n: u32, @builtin(vertex_index) i: u32) -> Out {
+  var v: Out; let h = hairs[n]; let fixedHair = (h.ids.x & 0xffffu) >= u32(F.hair.w); let s0 = f32(i / 2u) / ${STEPS}.0; let end = select(0.80 + 0.20 * rand(n + 9u), 1.0, fixedHair); let s = s0 * end; let p = point(h, n, s, fixedHair); let q = point(h, n, min(1.0, s + 0.02), fixedHair) - point(h, n, max(0.0, s - 0.02), fixedHair);
+  v.along = normalize(q + vec3f(1e-7)); let view = F.eye.xyz - p; let dist = length(view); let side = normalize(cross(v.along, view)); let wide = select(0.00021 / F.wind.w, 0.00018, fixedHair) * (1.0 - 0.75 * s0 * s0); let px = dist * 2.0 / (F.stillVP[1].y * F.size.w) * 1.15 / max(length(vec2f(1.0)), 1.0);
+  let drawn = max(wide, px * 0.9); v.cover = wide / drawn; let e = f32(i & 1u) - 0.5; v.at = p + side * drawn * e; v.clip = cropped(v.at);
+  let k = ((h.ids.x & 0xffffu) * ${POINTS}u + min(u32(s * ${POINTS - 1}.0), ${POINTS - 1}u)) * 3u; let k2 = ((h.ids.x >> 16u) * ${POINTS}u + min(u32(s * ${POINTS - 1}.0), ${POINTS - 1}u)) * 3u; v.sky = (lit[k] + lit[k2]) * 0.5; v.lamp = (lit[k + 1u].rgb + lit[k2 + 1u].rgb) * 0.5; v.way = lit[k + 2u].xyz + lit[k2 + 2u].xyz; v.s = s0; v.own = vec4f(rand(n + 101u), rand(n + 203u), f32(n), h.pad); return v;
+}
+fn bell(b: f32, x: f32) -> f32 { return exp(-0.5 * x * x / (b * b)) / (2.5066 * b); }
+fn fresnel(c: f32) -> f32 { return 0.0466 + 0.9534 * pow(1.0 - saturate(c), 5.0); }
+// A hair is a tinted glass rod: light glances off its scales, passes through it, or goes in, turns round and comes out coloured.
+// Karis's fit of Marschner's three paths.
+fn strand(L: vec3f, V: vec3f, T: vec3f, C: vec3f) -> vec3f {
+  let sl = clamp(dot(T, L), -1.0, 1.0); let sv = clamp(dot(T, V), -1.0, 1.0); let vl = dot(V, L); let cd = cos(0.5 * abs(asin(sv) - asin(sl))); let lp = L - sl * T; let vp = V - sv * T; let cp = dot(lp, vp) / sqrt(dot(lp, lp) * dot(vp, vp) + 1e-4); let ch = sqrt(saturate(0.5 + 0.5 * cp)); let m = sl + sv; let rough = 0.30; let b = rough * rough;
+  var S = vec3f(bell(b, m + 0.07) * 0.25 * ch * fresnel(sqrt(saturate(0.5 + 0.5 * vl))));
+  let a = 1.0 / (1.19 / cd + 0.36 * cd); let h = ch * (1.0 + a * (0.6 - 0.8 * cp)); let f = 1.0 - fresnel(cd * sqrt(saturate(1.0 - h * h))); S += bell(b * 0.7, m - 0.035) * exp(-3.65 * cp - 3.98) * f * f * pow(C, vec3f(0.5 * sqrt(max(0.0, 1.0 - h * h * a * a)) / cd));
+  let g = fresnel(cd * 0.5); S += bell(b * 2.2, m - 0.14) * exp(17.0 * cp - 16.78) * (1.0 - g) * (1.0 - g) * g * pow(C, vec3f(0.8 / cd)); return S;
+}
+// Light that has been through many hairs has no direction left but keeps their colour.
+fn scattered(L: vec3f, V: vec3f, T: vec3f, C: vec3f) -> vec3f { let n = normalize(V - T * dot(V, T)); let wrap = saturate((dot(n, L) + 1.0) * 0.25); let kay = sqrt(saturate(1.0 - dot(T, L) * dot(T, L))); return pow(C, vec3f(0.62)) * (wrap * 0.33 + kay * 0.12) * 0.62; }
+struct Seen { @location(0) colour: vec4f, @builtin(sample_mask) mask: u32 };
+@fragment fn fs(v: Out) -> Seen {
+  let uv = F.crop.xy + vec2f(v.clip.x, v.clip.y) / vec2f(textureDimensions(size)) * F.crop.zw; let there = textureLoad(gDepth, clamp(vec2i(uv * F.size.xy), vec2i(0), vec2i(F.size.xy) - 1), 0);
+  // Something well in front of her hides the hair: the drawn frame knows.
+  let toEye = F.eye.xyz - v.at; let dist = length(toEye); if (there < 1.0 && viewDepthOf(there) < viewDepthOf(v.clip.z) - 0.4) { discard; }
+  let V = toEye / dist; let T = normalize(v.along); let brow = v.own.z >= ${"${count}"}.0; let dye = F.face[u32(v.own.w) * 4u + 3u].rgb; var C = dye * (0.72 + 0.56 * v.own.x) * mix(0.72, 1.25, v.s * v.s); if (brow) { C = min(dye * 0.30, vec3f(0.02)); }
+  // Cropped hair points every way: its glints would be sparks, not a sheen.
+  let shine = select(1.0, 0.30, v.own.w > 0.5); var c = v.sky.rgb * pow(C, vec3f(0.6)) * 0.95; let key = F.keyColour.rgb * 3.1416 * v.sky.w; c += key * (strand(F.keyDir.xyz, V, T, C) * shine + scattered(F.keyDir.xyz, V, T, C)); let w = length(v.way); if (w > 1e-6) { let L = v.way / w; c += v.lamp * 3.1416 * (strand(L, V, T, C) * shine + scattered(L, V, T, C)); }
+  // Thinner than a pixel: cover some of its samples, and always the same ones, so it does not twinkle.
+  if (brow) { c *= 0.35; } let on = v.cover * smoothstep(1.02, 0.86, 0.0) * 4.0 + v.own.y; let n = u32(clamp(floor(on), 0.0, 4.0)); let first = u32(v.own.x * 4.0); var mask = 0u; for (var i = 0u; i < n; i++) { mask |= 1u << ((first + i) & 3u); } return Seen(vec4f(c, 1.0), mask);
+}`;
+
+/** Light spreads under skin, red furthest: each skin pixel takes the light of the skin round it. The colour goes on after, so freckles stay sharp. */
+export const SKIN = SURFACE_WGSL + /* wgsl */ `
+fn isSkin(p: vec2i) -> bool { return abs(decodeSurface(textureLoad(gColour, p, 0).a).rough - 0.531) < 0.003; }
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
+  if (any(id.xy >= vec2u(F.size.xy))) { return; } let at = vec2i(id.xy); let d = textureLoad(tDirect, at, 0); if (!isSkin(at)) { textureStore(oDirect, at, d); return; }
+  let b = textureLoad(tBounce, at, 0); let z = b.a; let px = 0.0060 * F.stillVP[1].y * 0.5 * F.size.y / z * 1.1; var sum = vec3f(0.0); var total = vec3f(0.0); let turn = fract(52.9829 * fract(dot(vec2f(at), vec2f(0.0671, 0.00584)))) * 6.283;
+  for (var i = 0; i < 20; i++) {
+    let r = sqrt((f32(i) + 0.5) / 20.0); let a = f32(i) * 2.39996 + turn; let q = clamp(at + vec2i(round(vec2f(cos(a), sin(a)) * r * px)), vec2i(0), vec2i(F.size.xy) - 1); if (!isSkin(q)) { continue; } let e = textureLoad(tBounce, q, 0);
+    let w = exp(-r * r / vec3f(0.42, 0.085, 0.035)) * exp(-abs(e.a - z) / 0.012); sum += (textureLoad(tDirect, q, 0).rgb + e.rgb) * w; total += w;
+  }
+  let own = d.rgb + b.rgb; let k = vec3f(0.10); textureStore(oDirect, at, vec4f(max((sum + own * k) / (total + k) - b.rgb, -b.rgb), d.a));
+}`;
+/** What the skin's own thin oil adds, once light has met colour. */
+export const HAZE = SURFACE_WGSL + RAYS_WGSL(256) + /* wgsl */ `
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
+  let half = textureDimensions(oHaze); if (any(id.xy >= half)) { return; } let at = min(vec2i(id.xy) * 2 + vec2i(i32(F.eye.w) & 1, (i32(F.eye.w) >> 1u) & 1), vec2i(F.size.xy) - 1); let uv = (vec2f(at) + 0.5) / F.size.xy; let depth = textureLoad(gDepth, at, 0); let W = worldAt(uv, min(depth, 0.99999)); var d = W - F.eye.xyz; let whole = length(d); d /= whole; let far = min(whole, 70.0);
+  seed(vec2u(at) + vec2u(131u, 71u), u32(F.eye.w)); let thick = F.air.y; let g = dot(d, F.keyDir.xyz); let ahead = 0.75 * (0.35 + 0.65 * 0.51 / pow(1.49 - 1.4 * g, 1.5)); var S = vec3f(0.0); let u = spread(vec2f(at) + 0.5, F.eye.w);
+  // Three places along the way, a different three each frame, closer together near the eye. At each: does the sun reach it, does a lamp?
+  for (var i = 0; i < 3; i++) {
+    let a = (f32(i) + u) / 3.0; let t = far * a * a; let dt = far * 2.0 * a / 3.0; let P = F.eye.xyz + d * t; let low = exp(-max(0.0, P.y - F.eye.y) * 0.05); var L = probeLight(P, vec3f(0.0, 1.0, 0.0), 0.0) * 0.8;
+    if (F.keyDir.y > -0.02) { L += F.keyColour.rgb * ahead * transmitted(P, coneDir(F.keyDir.xyz, vec2f(rnd(), rnd()), F.horizon.w), 3000.0); }
+    let l = pickLamp(P, vec3f(0.0), rnd()); if (l.ok) { let e = l.at - P; let r = length(e); if (r > 0.3) { L += min(l.e, vec3f(14.0)) * 0.32 * transmitted(P, e / r, r - 0.3); } }
+    S += L * thick * low * exp(-thick * t) * dt;
+  }
+  var now = vec4f(min(S, vec3f(8.0)), exp(-thick * far)); let near = F.prevVP * vec4f(F.eye.xyz + d * min(whole, 18.0), 1.0); let was = near.xy / near.w * 0.5 + 0.5; if (F.flags.x < 0.5 && near.w > 0.0 && all(was > vec2f(0.0)) && all(was < vec2f(1.0))) { now = mix(textureSampleLevel(hazeWas, linear, was, 0.0), now, 0.07); } textureStore(oHaze, id.xy, now);
+}`;
+/** The air laid over the picture, from half size: neighbours at a like distance only, or a lamp's halo would leak round a wall. Then the shine on skin and eyes. */
+export const AIR = SURFACE_WGSL + /* wgsl */ `
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
+  if (any(id.xy >= vec2u(F.size.xy))) { return; } let at = vec2i(id.xy); var c = textureLoad(lit, at, 0).rgb; let stored = textureLoad(gDepth, at, 0); let z = viewDepthOf(stored); let coat = decodeSurface(textureLoad(gColour, at, 0).a);
+  if (stored < 1.0 && abs(coat.rough - 0.531) < 0.003) {
+    let P = worldAt((vec2f(at) + 0.5) / F.size.xy, stored); let V = normalize(F.eye.xyz - P); let N = octDecode(textureLoad(gMotion, at, 0).xy); let L = F.keyDir.xyz; let nl = dot(N, L); let H = normalize(L + V); let nh = saturate(dot(N, H)); let k = pow(1.0 - saturate(dot(V, H)), 5.0); let D4 = textureLoad(tDirect, at, 0).rgb; let nv = saturate(dot(N, V)) + 0.02;
+    if (nl > 0.0) { let open = saturate(dot(D4, vec3f(0.33)) / max(1e-4, dot(F.keyColour.rgb, vec3f(0.33)) * nl)); for (var i = 0; i < 2; i++) { let a = select(0.24, 0.11, i == 1); let q = nh * nh * (a * a - 1.0) + 1.0; c += F.keyColour.rgb * open * nl * min(a * a / (q * q), 60.0) * (0.028 + 0.972 * k) * 0.25 / max(0.15, nl + nv - nl * nv) * select(0.45, 0.12, i == 1); } }
+    c += textureLoad(tBounce, at, 0).rgb * (0.028 + 0.5 * pow(1.0 - nv, 5.0)) * 0.9;
+  }
+  if (F.air.y > 0.0) {
+    let size = vec2i(textureDimensions(haze)); let p = (vec2f(at) + 0.5) * 0.5 - 0.5; let b = vec2i(floor(p)); let f = fract(p); var sum = vec4f(0.0); var total = 0.0;
+    for (var y = -1; y <= 2; y++) { for (var x = -1; x <= 2; x++) { let q = clamp(b + vec2i(x, y), vec2i(0), size - 1); let zq = viewDepthOf(textureLoad(gDepth, min(q * 2, vec2i(F.size.xy) - 1), 0)); let e = vec2f(f32(x), f32(y)) - f; let w = exp(-dot(e, e) * 0.55) * (exp(-abs(min(zq, 70.0) - min(z, 70.0)) / (0.06 * z + 0.3)) + 1e-3); sum += textureLoad(haze, q, 0) * w; total += w; } } sum /= total; c = c * sum.a + sum.rgb;
+  }
+  textureStore(oLit, at, vec4f(c, 1.0));
+}`;
+/** Glow: the picture made smaller and smaller, then added back up, each size a wider halo. */
+export const GLOW_UP = /* wgsl */ `
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
+  let size = textureDimensions(oHalf); if (any(id.xy >= size)) { return; } let uv = (vec2f(id.xy) + 0.5) / vec2f(size); let t = 1.0 / vec2f(textureDimensions(below)); var c = vec3f(0.0);
+  for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { c += textureSampleLevel(below, linear, uv + vec2f(f32(x), f32(y)) * t, 0.0).rgb * f32((2 - abs(x)) * (2 - abs(y))); } } textureStore(oHalf, id.xy, vec4f(mix(textureLoad(here, vec2i(id.xy), 0).rgb, c / 16.0, 0.62), 1.0));
+}`;

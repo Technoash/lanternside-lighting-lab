@@ -1,0 +1,119 @@
+// Draws three's scene into the surface buffer with WebGPU. three is only the list of
+// what there is and where: its meshes, matrices and vertex data are read as they stand,
+// and nothing about the scene is kept twice on the CPU.
+import * as THREE from "three";
+import { detailLayers } from "../../town/details.js";
+import { surfaceOf } from "../render/surface.js";
+import { Binds, type Gpu } from "./device.js";
+import { GLASS, MATERIAL_FLOATS, worldWgsl } from "./world.wgsl.js";
+/** Matrices rewritten every frame, for whatever is not instanced; the instanced sets follow and stay. */
+const LOOSE = 8192, MATERIALS = 1024;
+interface Shape { buffers: { buffer: GPUBuffer; offset: number }[]; layouts: GPUVertexBufferLayout[]; key: string; index: GPUBuffer | null; wide: boolean; count: number }
+interface Draw { mesh: THREE.Mesh; shape: Shape; pipeline: GPURenderPipeline; first: number; copies: number; late: boolean; order: number }
+type Attribute = THREE.BufferAttribute | THREE.InterleavedBufferAttribute;
+
+export class WorldPass {
+  readonly drawn = { triangles: 0, calls: 0 };
+  private readonly device: GPUDevice; private readonly world: Binds; private readonly glassBinds: Binds; private readonly pipelines = new Map<string, GPURenderPipeline>(); private readonly order = new Map<GPURenderPipeline, number>(); private readonly shapes = new WeakMap<THREE.BufferGeometry, Shape>();
+  private matrices: GPUBuffer; private capacity = 65536; private next = LOOSE; private readonly loose = new Float32Array(LOOSE * 16); private used = 0; private readonly sets = new Map<THREE.InstancedMesh, { first: number; version: number }>();
+  private readonly materials: GPUBuffer; private readonly table = new Float32Array(MATERIALS * MATERIAL_FLOATS); private readonly slots = new Map<THREE.Material, number>();
+  private readonly details: GPUTextureView; private readonly leaf: GPUTextureView; private readonly rich: GPUSampler; private readonly repeated: GPUSampler; private readonly layerOf: Map<THREE.Texture, number>;
+  private readonly frustum = new THREE.Frustum(); private readonly vp = new THREE.Matrix4(); private readonly schedule: GPUTexture; private readonly scheduleView: GPUTextureView; private scheduleVersion = -1;
+  constructor(gpu: Gpu, private readonly frame: GPUBuffer, private readonly scheduleTexture: THREE.DataTexture, leafMap: THREE.Texture) {
+    const d = (this.device = gpu.device), both = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
+    this.world = new Binds(d, ["F", "matrices<array<mat4x4f>", "materials<array<Material>", "tex:schedule", "array:details", "samp:rich", "tex:leafMap", "samp:repeated"], both); this.glassBinds = new Binds(d, ["F", "matrices<array<mat4x4f>", "depth:gDepth"], both);
+    this.matrices = this.table_(this.capacity * 64); this.materials = this.table_(this.table.byteLength);
+    const s = scheduleTexture.image; this.schedule = d.createTexture({ size: [s.width, s.height], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }); this.scheduleView = this.schedule.createView();
+    const list = detailLayers(); this.layerOf = new Map(list.map((t, i) => [t, i])); this.details = this.upload(list.map((t) => t.image as HTMLCanvasElement), "rgba8unorm-srgb").createView({ dimension: "2d-array" }); this.leaf = this.upload([leafMap.image as HTMLCanvasElement], "rgba8unorm").createView();
+    const linear = { magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", addressModeU: "repeat", addressModeV: "repeat" } as const; this.rich = d.createSampler({ ...linear, maxAnisotropy: 16 }); this.repeated = d.createSampler(linear);
+  }
+  private table_(size: number): GPUBuffer { return this.device.createBuffer({ size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST }); }
+  get scheduleTable(): GPUTextureView { return this.scheduleView; }
+  /** Pictures as the layers of one texture, bottom row first as three uploads them, each with its smaller copies averaged as light. */
+  private upload(list: HTMLCanvasElement[], format: "rgba8unorm" | "rgba8unorm-srgb"): GPUTexture {
+    const size = list[0]!.width, levels = Math.log2(size) + 1, t = this.device.createTexture({ size: [size, size, list.length], format, mipLevelCount: levels, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }), srgb = format.endsWith("srgb");
+    const to = Float32Array.from({ length: 256 }, (_, i) => (srgb ? (i / 255 <= 0.04045 ? i / 255 / 12.92 : ((i / 255 + 0.055) / 1.055) ** 2.4) : i / 255)), from = (v: number): number => Math.round(255 * (srgb ? (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055) : v));
+    list.forEach((c, layer) => {
+      const px = c.getContext("2d")!.getImageData(0, 0, size, size).data; let w = size, now = new Float32Array(size * size * 4);
+      for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) for (let k = 0; k < 4; k++) { const v = px[((size - 1 - y) * size + x) * 4 + k]!; now[(y * size + x) * 4 + k] = k < 3 ? to[v]! : v / 255; }
+      for (let level = 0; level < levels; level++) {
+        const out = new Uint8Array(w * w * 4); for (let i = 0; i < out.length; i++) out[i] = i % 4 < 3 ? from(now[i]!) : Math.round(now[i]! * 255); this.device.queue.writeTexture({ texture: t, mipLevel: level, origin: [0, 0, layer] }, out, { bytesPerRow: w * 4 }, [w, w]);
+        const h = w >> 1; if (!h) break; const half = new Float32Array(h * h * 4); for (let y = 0; y < h; y++) for (let x = 0; x < h; x++) for (let k = 0; k < 4; k++) { const a = (y * 2 * w + x * 2) * 4 + k; half[(y * h + x) * 4 + k] = (now[a]! + now[a + 4]! + now[a + w * 4]! + now[a + w * 4 + 4]!) / 4; } now = half; w = h;
+      }
+    }); return t;
+  }
+  private buffer(data: ArrayBufferView, usage: number): GPUBuffer { const b = this.device.createBuffer({ size: (data.byteLength + 3) & ~3, usage: usage | GPUBufferUsage.COPY_DST, mappedAtCreation: true }); new Uint8Array(b.getMappedRange()).set(new Uint8Array(data.buffer, data.byteOffset, data.byteLength)); b.unmap(); return b; }
+  private shape(g: THREE.BufferGeometry): Shape {
+    let s = this.shapes.get(g); if (s) return s; const names = ["position", "normal", "tint", "leafUv"].filter((n) => g.hasAttribute(n)), made = new Map<ArrayBufferLike, GPUBuffer>();
+    s = { buffers: [], layouts: [], key: "", index: null, wide: false, count: 0 };
+    for (const n of names) {
+      const a = g.getAttribute(n) as Attribute, inter = a instanceof THREE.InterleavedBufferAttribute, array = (inter ? a.data.array : a.array) as Uint16Array, bytes = array.BYTES_PER_ELEMENT, stride = (inter ? a.data.stride : a.itemSize) * bytes;
+      const format: GPUVertexFormat = array instanceof Uint16Array ? "unorm16x4" : (array as unknown) instanceof Int8Array ? "snorm8x4" : (array as unknown) instanceof Uint8Array ? "unorm8x4" : a.itemSize === 2 ? "float32x2" : "float32x3";
+      let b = made.get(array.buffer); if (!b) made.set(array.buffer, (b = this.buffer(array, GPUBufferUsage.VERTEX))); s.buffers.push({ buffer: b, offset: 0 }); s.layouts.push({ arrayStride: stride, attributes: [{ shaderLocation: ["position", "normal", "tint", "leafUv"].indexOf(n), offset: (inter ? a.offset : 0) * bytes, format }] }); s.key += `${n[0]}${format}${stride}`;
+    }
+    if (g.index) { s.index = this.buffer(g.index.array, GPUBufferUsage.INDEX); s.wide = g.index.array instanceof Uint32Array; s.count = g.index.count; } else s.count = g.getAttribute("position").count;
+    const kept = s; g.addEventListener("dispose", () => { for (const b of kept.buffers) b.buffer.destroy(); kept.index?.destroy(); this.shapes.delete(g); }); this.shapes.set(g, s); return s;
+  }
+  /** The people's vertices, already in the world: this frame's, last frame's, and at rest. */
+  people: { now: GPUBuffer; before: GPUBuffer; rest: GPUBuffer } | null = null;
+  private posed(mesh: THREE.Mesh): Shape {
+    const g = mesh.geometry; let s = this.shapes.get(g); const p = this.people!, at = (mesh.userData.posed as number) * 16;
+    if (!s) { const t = g.getAttribute("tint") as THREE.BufferAttribute, V = "float32x3" as const; s = { key: "posed", index: this.buffer(g.index!.array, GPUBufferUsage.INDEX), wide: true, count: g.index!.count, buffers: [{ buffer: p.now, offset: at }, { buffer: this.buffer(t.array as Uint8Array, GPUBufferUsage.VERTEX), offset: 0 }, { buffer: p.before, offset: at }, { buffer: p.rest, offset: at }], layouts: [{ arrayStride: 16, attributes: [{ shaderLocation: 0, offset: 0, format: V }, { shaderLocation: 1, offset: 12, format: "snorm8x4" }] }, { arrayStride: 4, attributes: [{ shaderLocation: 2, offset: 0, format: "unorm8x4" }] }, { arrayStride: 16, attributes: [{ shaderLocation: 3, offset: 0, format: V }] }, { arrayStride: 16, attributes: [{ shaderLocation: 4, offset: 0, format: V }] }] };
+      const kept = s; g.addEventListener("dispose", () => { kept.buffers[1]!.buffer.destroy(); kept.index?.destroy(); this.shapes.delete(g); }); this.shapes.set(g, s); }
+    s.buffers[0] = { buffer: p.now, offset: at }; s.buffers[2] = { buffer: p.before, offset: at }; s.buffers[3] = { buffer: p.rest, offset: at }; return s;
+  }
+  private pipeline(shape: Shape, m: THREE.MeshStandardMaterial, moves: boolean): GPURenderPipeline {
+    const f = surfaceOf(m), o = { leaf: f.leaf, detail: f.detail !== null, moves, posed: shape.key === "posed", both: m.side === THREE.DoubleSide }, key = `${shape.key}|${o.leaf}${o.detail}${moves}${m.side}${m.polygonOffset}`; let p = this.pipelines.get(key); if (p) return p;
+    const module = this.device.createShaderModule({ label: "world", code: `${this.world.wgsl}${worldWgsl(o)}` });
+    p = this.device.createRenderPipeline({ label: "world", layout: this.world.layout, vertex: { module, buffers: o.leaf || o.posed ? shape.layouts : shape.layouts.slice(0, 3) }, fragment: { module, targets: [{ format: "rgba8unorm" }, { format: "rgba16float" }] },
+      // The picture is drawn bottom row first, so what winds one way in the world winds the other way here.
+      primitive: { topology: "triangle-list", frontFace: "cw", cullMode: m.side === THREE.DoubleSide ? "none" : "back" }, depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "less-equal", ...(m.polygonOffset && { depthBias: m.polygonOffsetUnits, depthBiasSlopeScale: m.polygonOffsetFactor }) } });
+    this.pipelines.set(key, p); this.order.set(p, this.order.size); return p;
+  }
+  private slot(m: THREE.Material): number { let i = this.slots.get(m); if (i === undefined) { i = this.slots.size; if (i >= MATERIALS) throw new Error("more materials than the table holds: raise MATERIALS"); this.slots.set(m, i); } return i; }
+  /** A matrix's place in the table, with its material's number tucked into it. */
+  private put(m: THREE.Matrix4, material: number): number { const i = this.used++; if (i >= LOOSE) throw new Error("more meshes than the table holds: raise LOOSE"); this.loose.set(m.elements, i * 16); this.loose[i * 16 + 3] = material; return i; }
+  private instanced(mesh: THREE.InstancedMesh, material: number): number {
+    const room = mesh.instanceMatrix.count; let s = this.sets.get(mesh); if (!s) { this.sets.set(mesh, (s = { first: this.next, version: -1 })); this.next += room; }
+    if (this.next > this.capacity) { while (this.next > this.capacity) this.capacity *= 2; this.matrices.destroy(); this.matrices = this.table_(this.capacity * 64); for (const x of this.sets.values()) x.version = -1; }
+    if (s.version !== mesh.instanceMatrix.version) { s.version = mesh.instanceMatrix.version; const a = (mesh.instanceMatrix.array as Float32Array).slice(0, mesh.count * 16); for (let i = 3; i < a.length; i += 16) a[i] = material; this.device.queue.writeBuffer(this.matrices, s.first * 64, a); }
+    return s.first;
+  }
+  private readonly draws: Draw[] = []; private readonly centre = new THREE.Vector3();
+  /** Read the scene: what is in view, and everything the card needs to draw it. */
+  gather(scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
+    this.frustum.setFromProjectionMatrix(this.vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)); this.draws.length = 0; this.used = 0; const seen = new Set<THREE.MeshStandardMaterial>();
+    for (let pass = 0; pass < 2; pass++) { // Twice if the matrices' table had to grow, which empties it.
+      const capacity = this.capacity;
+      scene.traverseVisible((o) => {
+        const mesh = o as THREE.Mesh; if (!mesh.isMesh) return; const copies = (mesh as THREE.InstancedMesh).isInstancedMesh ? (mesh as THREE.InstancedMesh).count : 1; if (!copies || (mesh.frustumCulled && !this.frustum.intersectsObject(mesh))) return;
+        const m = mesh.material as THREE.MeshStandardMaterial, prev = surfaceOf(m).prev, posed = mesh.userData.posed !== undefined; if (posed && !this.people) return; const shape = posed ? this.posed(mesh) : this.shape(mesh.geometry), i = this.slot(m); seen.add(m); let first: number;
+        if ((mesh as THREE.InstancedMesh).isInstancedMesh) first = this.instanced(mesh as THREE.InstancedMesh, i); else { first = this.put(mesh.matrixWorld, i); if (prev) this.put(prev.value, i); }
+        const pipeline = this.pipeline(shape, m, prev !== null); this.centre.copy(mesh.geometry.boundingSphere?.center ?? this.centre.set(0, 0, 0)).applyMatrix4(mesh.matrixWorld);
+        this.draws.push({ mesh, shape, pipeline, first, copies, late: mesh.renderOrder > 0, order: this.order.get(pipeline)! * 1e6 + Math.min(9e5, this.centre.distanceTo(camera.position)) });
+      });
+      if (capacity === this.capacity) break; this.draws.length = 0; this.used = 0;
+    }
+    this.draws.sort((a, b) => Number(a.late) - Number(b.late) || a.order - b.order);
+    for (const m of seen) { const i = this.slot(m) * MATERIAL_FLOATS, f = surfaceOf(m), e = m.emissive, k = m.emissiveIntensity; this.table.set([m.color.r, m.color.g, m.color.b, m.roughness, e.r * k, e.g * k, e.b * k, f.kind, f.detail ? this.layerOf.get(f.detail)! : 0, f.scale, f.more, 0], i); }
+    const q = this.device.queue; q.writeBuffer(this.materials, 0, this.table, 0, this.slots.size * MATERIAL_FLOATS);
+    if (this.scheduleVersion !== this.scheduleTexture.version) { this.scheduleVersion = this.scheduleTexture.version; const s = this.scheduleTexture.image; q.writeTexture({ texture: this.schedule }, s.data as unknown as Uint8Array<ArrayBuffer>, { bytesPerRow: s.width * 4 }, [s.width, s.height]); }
+  }
+  /** The see-through panes in view: their draws, gathered after the rest so one upload serves both. */
+  gatherGlass(scene: THREE.Scene): void { this.panes.length = 0; for (const root of scene.children) for (const o of root.children) { const mesh = o as THREE.Mesh; if (mesh.visible && this.frustum.intersectsObject(mesh)) this.panes.push({ shape: this.shape(mesh.geometry), first: this.put(mesh.matrixWorld, 0) }); } this.device.queue.writeBuffer(this.matrices, 0, this.loose, 0, this.used * 16); }
+  private readonly panes: { shape: Shape; first: number }[] = [];
+  get hasGlass(): boolean { return this.panes.length > 0; }
+  private one(pass: GPURenderPassEncoder, s: Shape, first: number, copies: number, slots: number): void {
+    for (let i = 0; i < slots; i++) pass.setVertexBuffer(i, s.buffers[i]!.buffer, s.buffers[i]!.offset); if (s.index) { pass.setIndexBuffer(s.index, s.wide ? "uint32" : "uint16"); pass.drawIndexed(s.count, copies, 0, 0, first); } else pass.draw(s.count, copies, 0, first);
+    this.drawn.calls++; this.drawn.triangles += (s.count / 3) * copies;
+  }
+  render(pass: GPURenderPassEncoder): void {
+    this.drawn.calls = this.drawn.triangles = 0; pass.setBindGroup(0, this.world.with({ F: this.frame, matrices: this.matrices, materials: this.materials, schedule: this.scheduleView, details: this.details, rich: this.rich, leafMap: this.leaf, repeated: this.repeated })); let was: GPURenderPipeline | null = null;
+    for (const d of this.draws) { if (d.pipeline !== was) pass.setPipeline((was = d.pipeline)); this.one(pass, d.shape, d.first, d.copies, d.shape.key === "posed" ? 4 : d.shape.buffers.length > 3 && surfaceOf(d.mesh.material as THREE.Material).leaf ? 4 : 3); }
+  }
+  private glassPipeline: GPURenderPipeline | null = null;
+  renderGlass(pass: GPURenderPassEncoder, depth: GPUTextureView): void {
+    if (!this.glassPipeline) { const module = this.device.createShaderModule({ label: "glass", code: this.glassBinds.wgsl + GLASS }), blend = { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" } as const; this.glassPipeline = this.device.createRenderPipeline({ label: "glass", layout: this.glassBinds.layout, vertex: { module, buffers: this.panes[0]!.shape.layouts.slice(0, 2) }, fragment: { module, targets: [{ format: "rgba16float", blend: { color: blend, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } } }] }, primitive: { topology: "triangle-list", cullMode: "none" } }); }
+    pass.setPipeline(this.glassPipeline); pass.setBindGroup(0, this.glassBinds.with({ F: this.frame, matrices: this.matrices, gDepth: depth })); for (const p of this.panes) this.one(pass, p.shape, p.first, 1, 2);
+  }
+}

@@ -1,0 +1,8 @@
+{ const q = proto, V = q.v.camera.position.constructor;
+  q.road = (x, z) => { let b; for (const r of q.town.manifest.roads) { let s = 0; r.line.forEach((p, i) => { if (i) s += Math.hypot(p[0] - r.line[i - 1][0], p[1] - r.line[i - 1][1]); const d = Math.hypot(p[0] - x, p[1] - z) - (r.line.length > 40 ? 3 : 0); if (!b || d < b.d) b = { d, r, s }; }); } return b; };
+  const at = (l, s) => { for (let i = 1; i < l.length; i++) { const a = l[i - 1], b = l[i], d = Math.hypot(b[0] - a[0], b[1] - a[1]); if (s <= d) return [a[0] + (b[0] - a[0]) * s / d, a[1] + (b[1] - a[1]) * s / d]; s -= d; } return l.at(-1); };
+  // Put the car on a street, keeping left, and move it along at v m/s.
+  q.ride = (line, s, v, dt) => { const a = at(line, Math.max(0, s - 3)), b = at(line, s + 3), p = at(line, s), h = Math.atan2(-(b[0] - a[0]), -(b[1] - a[1])), c = q.car; c.heading = h; const f = c.forward(new V()); if (!q.on) { const g = q.town.cast(new V(p[0], 60, p[1]), new V(0, -1, 0), 90); c.root.position.y = g ? 60 - g.distance : 3; q.on = 1; } c.root.position.x = p[0] + f.z * 1.75; c.root.position.z = p[1] - f.x * 1.75; c.speed = v; c.settle(q.town, dt); c.pose(dt); };
+  // A camera hung off the car: ahead, right, up (m), looking at a point on it.
+  q.hang = (ahead, right, up, la = 0, lu = 0.7) => { const c = q.car, f = c.forward(new V()), s = new V(-f.z, 0, f.x), e = c.root.position.clone().addScaledVector(f, ahead).addScaledVector(s, right); e.y += up; const t = c.root.position.clone().addScaledVector(f, la); t.y += lu; const d = t.sub(e).normalize(); q.controls.mode = "fly"; q.v.camera.position.copy(e); q.controls.yaw = Math.atan2(-d.x, -d.z); q.controls.pitch = Math.asin(d.y); };
+}

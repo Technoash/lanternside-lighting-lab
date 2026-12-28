@@ -1,0 +1,18 @@
+import type { Quant, Structure } from "../engine/rays/format.js";
+export interface PartSpec { mat: string; layer: string; v: [number, number, number]; i: [number, number, number] }
+export interface PackSpec extends Quant { meshes: PartSpec[] }
+export interface TileSpec extends PackSpec { name: string; file: string; bytes: number; hash: string }
+export interface LampSpec { at: number[]; n: number[]; area: number; c: number[]; inside: boolean }
+export interface Manifest {
+  tile: number; tiles: TileSpec[]; far: TileSpec; props: { file: string; bytes: number; hash: string };
+  protos: { name: string; near: PackSpec; far?: PackSpec; at: number[][] }[];
+  lamps: LampSpec[]; roads: { id: string; name: string; line: number[][] }[];
+  buildings: { name: string; type: string; rect?: number[]; baseY: number; storeys?: number }[];
+  water: { at: number[]; pts: number[] }[]; start: { at: number[]; look: number[] };
+}
+/** A block someone drops into a tile: the "generated map changed" case. */
+export interface ExtraBox { min: number[]; max: number[] }
+export interface Part { mat: string; layer: string; vertices: Uint8Array; index: Uint32Array }
+/** What the worker hands back for one pack: what to draw, what to trace, and three-mesh-bvh's own tree for collision. */
+export interface Built { quant: Quant; parts: Part[]; structure: Structure | null; collision: { roots: ArrayBuffer[]; order: Uint32Array; positions: Float32Array; index: Uint32Array } | null; cached: boolean; ms: number }
+export interface Request { id: number; url: string; key: string; packs: { spec: PackSpec; rays: boolean }[]; extra?: ExtraBox[]; collide: boolean }

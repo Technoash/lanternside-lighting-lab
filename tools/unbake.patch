@@ -1,0 +1,24 @@
+diff --git a/worlds/lanternside/_build/kits/interiors/room.mjs b/worlds/lanternside/_build/kits/interiors/room.mjs
+index 8ee9c57..71928ba 100644
+--- a/worlds/lanternside/_build/kits/interiors/room.mjs
++++ b/worlds/lanternside/_build/kits/interiors/room.mjs
+@@ -216,6 +216,7 @@ export class Room {
+ 
+   /** The baked light at a point with local normal n, as a factor on albedo. */
+   bake([u, v, y], n, { base = true, unlit = false } = {}) {
++    if (process.env.TRACED) return 0.95; // the lighting is traced: keep the true albedo
+     // An unlit ceiling shows only what its fittings put on it, over a floor of
+     // bounce: a lit room reads lit at night, a dark one stays dark by day.
+     let L = unlit ? 0.12 : this.amb;
+diff --git a/worlds/lanternside/_build/kits/mall/light.mjs b/worlds/lanternside/_build/kits/mall/light.mjs
+index 9affa4f..452481a 100644
+--- a/worlds/lanternside/_build/kits/mall/light.mjs
++++ b/worlds/lanternside/_build/kits/mall/light.mjs
+@@ -18,6 +18,7 @@ const SUN = (() => {
+ 
+ export function interiorShade(plan) {
+   const { units } = plan;
++  if (process.env.TRACED) return () => [0.95, 0.95, 0.95]; // the lighting is traced: keep the true albedo
+   return (p, n) => {
+     const q = [p[0] + n[0] * 0.2, p[1] + n[1] * 0.2, p[2] + n[2] * 0.2];
+     const lvl = q[1] > L1 - 0.45 ? 1 : 0;

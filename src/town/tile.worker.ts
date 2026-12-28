@@ -1,0 +1,104 @@
+// Off the main thread: fetch a tile, decode it, and build its ray structure once.
+// The structure is kept in IndexedDB under the tile's content hash, so a tile is
+// only ever rebuilt when its geometry has really changed.
+import { MeshoptDecoder } from "meshoptimizer";
+import { buildStructure, pack565, type Quant, type Structure } from "../engine/rays/format.js";
+import { CLASS, isClearGlass, isDecal, specOf } from "./materials.js";
+import type { Built, ExtraBox, PackSpec, Part, Request } from "./types.js";
+
+const STRIDE = 16;
+const FORMAT = 4;
+let db: Promise<IDBDatabase | null> | undefined;
+const open = (): Promise<IDBDatabase | null> => (db ??= new Promise((done) => {
+  try { const r = indexedDB.open("merrowport-rays", 1); r.onupgradeneeded = () => r.result.createObjectStore("s"); r.onsuccess = () => done(r.result); r.onerror = () => done(null); r.onblocked = () => done(null); } catch { done(null); }
+}));
+async function cacheGet<T>(key: string): Promise<T | undefined> {
+  const d = await open(); if (!d) return undefined;
+  return new Promise((done) => { try { const r = d.transaction("s").objectStore("s").get(key); r.onsuccess = () => done(r.result as T); r.onerror = () => done(undefined); } catch { done(undefined); } });
+}
+async function cachePut(key: string, value: unknown): Promise<void> { const d = await open(); if (!d) return; try { d.transaction("s", "readwrite").objectStore("s").put(value, key); } catch { /* full or refused: the next visit builds again */ } }
+
+function decode(bytes: Uint8Array, spec: PackSpec): Part[] {
+  return spec.meshes.map((m) => {
+    const vertices = new Uint8Array(m.v[2] * STRIDE), index = new Uint32Array(m.i[2]);
+    MeshoptDecoder.decodeVertexBuffer(vertices, m.v[2], STRIDE, bytes.subarray(m.v[0], m.v[0] + m.v[1]));
+    MeshoptDecoder.decodeIndexBuffer(new Uint8Array(index.buffer), m.i[2], 4, bytes.subarray(m.i[0], m.i[0] + m.i[1]));
+    return { mat: m.mat, layer: m.layer, vertices, index };
+  });
+}
+/** Grow a pack's box to hold the extra blocks, requantising what is there. */
+function addBoxes(parts: Part[], quant: Quant, boxes: ExtraBox[]): Quant {
+  const min = quant.min.map((v, k) => Math.min(v, ...boxes.map((b) => b.min[k]!)));
+  const max = quant.min.map((v, k) => Math.max(v + quant.size[k]!, ...boxes.map((b) => b.max[k]!)));
+  const size = max.map((v, k) => v - min[k]!);
+  for (const p of parts) { const u = new Uint16Array(p.vertices.buffer); for (let v = 0; v < u.length; v += 8) for (let k = 0; k < 3; k++) u[v + k] = Math.round(((quant.min[k]! + (u[v + k]! / 65535) * quant.size[k]! - min[k]!) / size[k]!) * 65535); }
+  const faces = [[0, 1], [0, -1], [1, 1], [1, -1], [2, 1], [2, -1]] as const;
+  const vertices = new Uint8Array(boxes.length * 24 * STRIDE), dv = new DataView(vertices.buffer), index = new Uint32Array(boxes.length * 36);
+  boxes.forEach((b, i) => faces.forEach(([axis, sign], f) => {
+    const u = (axis + 1) % 3, w = (axis + 2) % 3;
+    [[0, 0], [1, 0], [1, 1], [0, 1]].forEach(([s, t], c) => {
+      const p = [0, 0, 0]; p[axis] = sign > 0 ? b.max[axis]! : b.min[axis]!; p[u] = s ? b.max[u]! : b.min[u]!; p[w] = t ? b.max[w]! : b.min[w]!;
+      const o = (i * 24 + f * 4 + c) * STRIDE;
+      p.forEach((v, k) => dv.setUint16(o + k * 2, Math.round(((v - min[k]!) / size[k]!) * 65535), true));
+      const n = axis === 2 ? (sign > 0 ? [0, 0] : [127, 127]) : axis === 0 ? [127 * sign, 0] : [0, 127 * sign];
+      dv.setInt8(o + 6, n[0]!); dv.setInt8(o + 7, n[1]!); [225, 205, 180, 255].forEach((v, k) => dv.setUint8(o + 8 + k, v));
+    });
+    const q = i * 24 + f * 4; index.set(sign > 0 ? [q, q + 1, q + 2, q, q + 2, q + 3] : [q, q + 2, q + 1, q, q + 3, q + 2], (i * 6 + f) * 6);
+  }));
+  parts.push({ mat: "brick", layer: "shell", vertices, index });
+  return { min, size };
+}
+function traceable(parts: Part[]): { positions: Uint16Array; stride: number; index: Uint32Array; attributes: Uint16Array } {
+  const use = parts.filter((p) => !isClearGlass(p.mat) && !isDecal(p.layer) && p.mat !== "water");
+  const verts = use.reduce((n, p) => n + p.vertices.length / STRIDE, 0), idx = use.reduce((n, p) => n + p.index.length, 0);
+  const positions = new Uint16Array(verts * 3), index = new Uint32Array(idx), attributes = new Uint16Array(idx);
+  let vb = 0, ib = 0;
+  for (const p of use) {
+    const u = new Uint16Array(p.vertices.buffer), s = specOf(p.mat), n = u.length / 8;
+    for (let v = 0; v < n; v++) for (let k = 0; k < 3; k++) positions[(vb + v) * 3 + k] = u[v * 8 + k]!;
+    for (let t = 0; t < p.index.length; t += 3) {
+      const a = p.index[t]!, o = a * STRIDE + 8, r = p.vertices[o]! / 255, g = p.vertices[o + 1]! / 255, b = p.vertices[o + 2]! / 255;
+      const raw = s.class === CLASS.glow || s.class === CLASS.window;
+      attributes[ib + t] = raw ? pack565(...s.colour) : pack565(s.colour[0] * r * r, s.colour[1] * g * g, s.colour[2] * b * b);
+      attributes[ib + t + 1] = s.class;
+      // Glow: its random and its kind. Window: its random and its building's occupancy.
+      attributes[ib + t + 2] = raw ? (p.vertices[o]! << 8) | p.vertices[o + (s.class === CLASS.glow ? 2 : 1)]! : 0;
+      for (let c = 0; c < 3; c++) index[ib + t + c] = p.index[t + c]! + vb;
+    }
+    vb += n; ib += p.index.length;
+  }
+  return { positions, stride: 3, index, attributes };
+}
+type Kept = { structure: Structure; roots: ArrayBuffer[]; order: Uint32Array };
+self.onmessage = async (e: MessageEvent<Request>) => {
+  const { id, url, key, packs, extra, collide } = e.data;
+  try {
+    await MeshoptDecoder.ready;
+    const res = await fetch(url); if (!res.ok) throw new Error(`${url}: ${res.status}`);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    const cacheKey = `${FORMAT}:${key}:${extra ? JSON.stringify(extra) : ""}`;
+    const kept = packs.length ? await cacheGet<(Kept | null)[]>(cacheKey) : undefined;
+    const keep: (Kept | null)[] = [], out: Built[] = [];
+    packs.forEach(({ spec, rays }, k) => {
+      const parts = decode(bytes, spec);
+      const quant = extra?.length ? addBoxes(parts, spec, extra) : { min: spec.min, size: spec.size };
+      const src = rays ? traceable(parts) : null, t0 = performance.now();
+      let structure: Structure | null = null, collision: Built["collision"] = null, cached = false;
+      if (src?.index.length) {
+        const had = kept?.[k];
+        let roots: ArrayBuffer[], order: Uint32Array;
+        if (had) { ({ structure, roots, order } = had); cached = true; }
+        else {
+          const b = buildStructure(src, quant); structure = b.structure;
+          const inner = b.bvh as unknown as { _roots: ArrayBuffer[]; _indirectBuffer: ArrayLike<number> };
+          roots = inner._roots; order = Uint32Array.from(inner._indirectBuffer);
+        }
+        keep.push({ structure, roots, order });
+        if (collide) { const p = new Float32Array(src.positions.length); for (let i = 0; i < p.length; i++) p[i] = quant.min[i % 3]! + (src.positions[i]! / 65535) * quant.size[i % 3]!; collision = { roots, order, positions: p, index: src.index }; }
+      } else keep.push(null);
+      out.push({ quant, parts, structure, collision, cached, ms: performance.now() - t0 });
+    });
+    if (!kept) await cachePut(cacheKey, keep);
+    postMessage({ id, built: out });
+  } catch (error) { postMessage({ id, error: String(error) }); }
+};
