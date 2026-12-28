@@ -101,7 +101,7 @@ void main() { ivec2 p = ivec2(gl_FragCoord.xy); o0 = texelFetch(s0, p, 0); o1 = 
 const target = (): THREE.WebGLRenderTarget => new THREE.WebGLRenderTarget(AW, AH, { count: 5, type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
 
 export class ProbeCache {
-  budget = 384;
+  budget = 384; /** How far a probe goes toward what it sees now. */ blend = 0.18;
   /** The sun is moving, or something has just changed. Otherwise the cache is already right, and a third of the rays keep it so. */
   active = true; frozen = false;
   readonly uniforms: Record<string, THREE.IUniform>;
@@ -160,7 +160,7 @@ export class ProbeCache {
     const floor = bin === 63 ? TOUCHED : Math.max(12, bin * 4); let total = 0, fresh = 0, old = 0;
     for (let i = 0, s = (frame * 7919) % n; i < n && total < budget; i++, s = s + 1 === n ? 0 : s + 1) {
       if (key[s]! <= floor && !(bin === 63 && key[s]! >= floor)) continue; const w = age[s]! >= NEW ? 0 : 1, at = w ? old++ : fresh++, r = (s / PER) | 0, x = held[s * 3]!, y = held[s * 3 + 1]!, z = held[s * 3 + 2]!;
-      this.probes[w]!.setXYZW(at, x, y, z, r); this.rowOf[w]!.setX(at, total); const t = total * 4; this.rowData[t] = x; this.rowData[t + 1] = y; this.rowData[t + 2] = z; this.rowData[t + 3] = r; this.rowBlend[total] = w ? 0.18 : 1; age[s] = 0; total++;
+      this.probes[w]!.setXYZW(at, x, y, z, r); this.rowOf[w]!.setX(at, total); const t = total * 4; this.rowData[t] = x; this.rowData[t + 1] = y; this.rowData[t + 2] = z; this.rowData[t + 3] = r; this.rowBlend[total] = w ? this.blend : 1; age[s] = 0; total++;
     }
     this.fresh = fresh; this.old = old; this.seedFrame.value = frame % 65536; return total;
   }

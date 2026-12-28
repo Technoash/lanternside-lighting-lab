@@ -31,7 +31,7 @@ fn wornGround(c0: vec3f, r0: f32, q: vec2f, px: f32, high: f32, layer: i32) -> W
 fn wornWall(c0: vec3f, r0: f32, along: f32, up: f32, px: f32, high: f32, layer: i32) -> Worn {
   var w = Worn(c0, r0, 0.0); let wide = smooth2(vec2f(along, up) * 0.33 + 17.0); let run = smooth2(vec2f(along * 4.3, up * 0.22)) * 0.6 + smooth2(vec2f(along * 13.0, up * 0.5 + 9.0)) * 0.4; let soot = smoothstep(0.50, 0.85, run) * smoothstep(0.30, 0.75, smooth2(vec2f(along * 0.5 + 60.0, up * 0.4)));
   w.c *= 0.90 + 0.18 * wide; w.c = mix(w.c, w.c * vec3f(0.60, 0.575, 0.54), soot * select(0.55, 0.42, layer == 2));
-  if (layer == 2) { let salt = smoothstep(0.70, 0.88, smooth2(vec2f(along, up) * 0.8 + 90.0)) * high; w.c = mix(w.c, vec3f(0.55, 0.50, 0.46), salt * 0.09); }
+  if (layer == 2) { let salt = smoothstep(0.70, 0.88, smooth2(vec2f(along, up) * 0.8 + 90.0)) * high; w.c = mix(w.c, vec3f(0.55, 0.50, 0.46), salt * 0.05 * smooth2(vec2f(along * 9.0, up * 13.0))); }
   else if (layer == 4 && px < 0.012) { let hair = smoothstep(0.66, 0.80, smooth2(vec2f(along, up) * 0.45 + 140.0)); if (hair > 0.0) { let d = net(vec2f(along, up) * 0.55 + vec2f(smooth2(vec2f(along, up) * 3.0), smooth2(vec2f(up, along) * 3.0 + 7.0)) * 0.5); let k = (1.0 - smoothstep(0.002, 0.005 + px, d)) * hair; w.c *= 1.0 - 0.5 * k; w.h -= k; } }
   return w;
 }

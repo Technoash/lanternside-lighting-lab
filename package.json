@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "vite",
     "check": "tsc --noEmit",
-    "build": "vite build"
+    "build": "vite build",
+    "test:audio": "node --import ./scripts/audio-node.mjs --test \"tests/audio/*.test.mjs\""
   },
   "dependencies": {
     "three": "^0.169.0",

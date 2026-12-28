@@ -7,6 +7,7 @@ import { BONES, NET_ROWS, STATIONS } from "../engine/gpu/people.wgsl.js";
 import { buildStructure, pack565, type Quant, type Structure } from "../engine/rays/format.js";
 import type { Instance, Placed, RayScene } from "../engine/rays/rayScene.js";
 import { Moves, type Library } from "./motion.js";
+import { footOf, type Foot } from "./surfaces.js";
 import type { Town } from "./town.js";
 import { Walker, type Ground } from "./walker.js";
 type Span = [number, number]; type V3 = [number, number, number];
@@ -32,7 +33,7 @@ export class Person {
   readonly root = new THREE.Group(); body!: File<BodyHead>; hair!: Hair; readonly bones = Array.from({ length: BONES }, () => new THREE.Matrix4()); readonly at = new THREE.Vector3(); yaw = 0; readonly speed = new THREE.Vector3(); readonly eyes = new THREE.Vector3();
   private pieces: { placed: Placed; bone: number }[] = []; private locks: { placed: Placed; bone: number }[] = []; private readonly placed = new Map<string, { placed: Placed; bone: number }[]>(); private t = 0; private readonly look = new THREE.Vector2(); /** How far the head has turned after the eyes: sideways, and down. */ get turned(): THREE.Vector2 { return this.both.copy(this.look).add(this.left); } private readonly both = new THREE.Vector2(); private readonly left = new THREE.Vector2(); private heed = 0.92; jumped = true;
   private readonly ground: Ground;
-  constructor(readonly who: number, readonly sex: "f" | "m", private readonly town: Town, private readonly rays: RayScene, private readonly lib: Library, ground?: Ground) { this.ground = ground ?? { under: (p, from, reach) => { const h = town.cast(P5.set(p.x, from, p.z), DOWN, reach); return h ? from - h.distance : null; }, ahead: (p, d, reach) => { const h = town.cast(p, d, reach); return h && Math.abs(h.normal.y) < 0.6 ? h.distance : null; } }; this.root.matrixAutoUpdate = false; this.t = who * 3.7; }
+  constructor(readonly who: number, readonly sex: "f" | "m", private readonly town: Town, private readonly rays: RayScene, private readonly lib: Library, ground?: Ground) { this.ground = ground ?? { under: (p, from, reach) => { const h = town.cast(P5.set(p.x, from, p.z), DOWN, reach); if (h) this.on = h.mat; return h ? from - h.distance : null; }, ahead: (p, d, reach) => { const h = town.cast(p, d, reach); return h && Math.abs(h.normal.y) < 0.6 ? h.distance : null; } }; this.root.matrixAutoUpdate = false; this.t = who * 3.7; }
   /** Each leg's middle and width at STATIONS heights, at rest, and the bone that carries it. */ private shape: Station[][] = [];
   /** What is on the feet: a pair is a mesh of its own in every body file, and the feet themselves show in two of the three. */
   shoes: "shoes" | "thongs" | "clogs" | "sandals" = "shoes"; fit = "";
@@ -59,17 +60,20 @@ export class Person {
       const got = this.rays.placeAll([solid(new Float32Array(rp), new Uint32Array(ri), () => S.colour.map((c) => Math.min(1, c * 2.4)) as V3, 1)]); made = got ? [{ placed: got[0]!, bone: 4 }] : []; this.placed.set(key, made);
     } this.locks = made;
   }
-  instances(): Instance[] { return this.root.visible ? [...this.pieces, ...this.locks].map((p) => ({ structure: p.placed, matrix: p.bone === SKIRT ? this.skirt : this.bones[p.bone]! })) : []; }
-  private readonly skirt = new THREE.Matrix4(); private skirtNet: { first: number; at: Float32Array; top: number; tall: number }[] = []; /** Where this body's cloth begins among everybody's (bodies()). */ net0 = 0; get inSkirt(): boolean { return this.skirtNet.length > 0; }
-  /** Lean the rays' stiff skirt the way the real one has swung: the shear that best carries its rest onto where its points are. */
+  instances(): Instance[] { return this.root.visible ? [...this.pieces, ...this.locks].map((p) => ({ structure: p.placed, matrix: p.bone === SKIRT ? this.skirt : this.bones[p.bone]!, within: this.inSkirt && p.bone >= 13 ? this.who + 1 : 0 })) : []; }
+  private readonly skirt = new THREE.Matrix4(); private readonly back = new THREE.Matrix4(); private skirtNet: { first: number; at: Float32Array; top: number; tall: number }[] = []; /** Where this body's cloth begins among everybody's (bodies()). */ net0 = 0; get inSkirt(): boolean { return this.skirtNet.length > 0; }
+  /** Shape the rays' stiff skirt as the real one hangs: the lean and the width that best carry its rest onto where its points are. Any wider, and the ground beside her is lit as if it were inside. */
   sway(hung: Float32Array | null): void {
-    this.skirt.copy(this.bones[0]!); const s = this.skirtNet[0]; if (!s || !hung || hung.length < (this.net0 + s.first + s.at.length / 4) * 4) return; let w = 0; const D = A1.set(0, 0, 0);
-    for (let i = 0; i < s.at.length; i += 4) { const t = (s.top - s.at[i + 1]!) / s.tall, o = (this.net0 + s.at[i + 3]!) * 4; A2.set(s.at[i]!, s.at[i + 1]!, s.at[i + 2]!).applyMatrix4(this.bones[0]!); D.addScaledVector(A3.set(hung[o]!, hung[o + 1]!, hung[o + 2]!).sub(A2), t); w += t * t; } D.divideScalar(Math.max(w, 1e-6)); if (D.length() > 0.6) return;
-    const e = this.skirt.elements; for (const [k, d] of [[0, D.x], [1, D.y], [2, D.z]] as const) { e[4 + k]! -= d / s.tall; e[12 + k]! += (d * s.top) / s.tall; }
+    this.skirt.copy(this.bones[0]!); const s = this.skirtNet[0]; if (!s || !hung || hung.length < (this.net0 + s.first + s.at.length / 4) * 4) return; let w = 0, mz = 0; const D = A1.set(0, 0, 0), inv = this.back.copy(this.bones[0]!).invert(), at = (i: number): THREE.Vector3 => { const o = (this.net0 + s.at[i + 3]!) * 4; return A3.set(hung[o]!, hung[o + 1]!, hung[o + 2]!).applyMatrix4(inv); }, down = (i: number): number => (s.top - s.at[i + 1]!) / s.tall;
+    for (let i = 0; i < s.at.length; i += 4) { const t = down(i); D.addScaledVector(at(i).sub(A2.set(s.at[i]!, s.at[i + 1]!, s.at[i + 2]!)), t); w += t * t; mz += s.at[i + 2]! * t * t; } w = Math.max(w, 1e-6); D.divideScalar(w); mz /= w; if (D.length() > 0.6) return;
+    let xx = 1e-6, xq = 1e-6, zz = 1e-6, zq = 1e-6; for (let i = 0; i < s.at.length; i += 4) { const t = down(i), q = at(i), x = s.at[i]! * t, z = (s.at[i + 2]! - mz) * t; xx += x * x; xq += x * (q.x - D.x * t) * t; zz += z * z; zq += z * (q.z - D.z * t - mz) * t; } const sx = THREE.MathUtils.clamp(xq / xx, 0.6, 1.2), sz = THREE.MathUtils.clamp(zq / zz, 0.6, 1.2);
+    const k = 1 / s.tall; this.skirt.multiply(this.back.set(sx, -D.x * k, 0, D.x * s.top * k, 0, 1 - D.y * k, 0, D.y * s.top * k, 0, -D.z * k, sz, mz * (1 - sz) + D.z * s.top * k, 0, 0, 0, 1));
   }
   /** Put her down somewhere: no wind of the journey in her hair. */
   place(at: THREE.Vector3, yaw: number): void { this.at.copy(at); this.yaw = yaw; this.speed.set(0, 0, 0); this.jumped = true; this.sink = 0; for (const f of this.planted) { f.on = false; f.rise = 0; f.off.set(0, 0, 0); } this.walker.place(at, yaw); }
 
+  /** The material last found underfoot. */ private on = "";
+  /** A foot has come down: for sound, dust and prints. */ onStep: ((s: { foot: number; at: THREE.Vector3; made: Foot; speed: number }) => void) | null = null;
   walker!: Walker; private readonly Q = Array.from({ length: BONES }, () => new THREE.Quaternion()); private readonly J = Array.from({ length: BONES }, () => new THREE.Vector3()); private readonly L = Array.from({ length: BONES }, () => new THREE.Quaternion());
   private readonly planted = [0, 1].map(() => ({ on: false, at: new THREE.Vector3(), off: new THREE.Vector3(), rise: 0 })); private sink = 0; private readonly nod = new THREE.Quaternion();
   /** Where a point of the body at rest has got to, carried by one bone. */
@@ -118,7 +122,7 @@ export class Person {
     { const c = Math.cos(this.yaw), s = Math.sin(this.yaw); this.J[0]!.set(this.at.x + p.px * c + p.pz * s, this.at.y + S[0]!.at[1] + p.hip - this.sink, this.at.z - p.px * s + p.pz * c); } this.Q[0]!.setFromAxisAngle(UP, this.yaw).multiply(this.L[0]!); this.fk();
     // Feet: one that is down stays where it came down, on whatever is there; the hips give a little so both can reach.
     let deep = 0; if (dt > 0) for (const k of [0, 1]) { const f = this.planted[k]!, leg = k ? 16 : 13, toe = this.carried(leg + 2, this.body.head.sole[k]![1]!, P1), heel = this.carried(leg + 2, this.body.head.sole[k]![0]!, P2), down = !w.loose && !w.act && (w.idle || ((p.feet >> k) & 1) === 1), g = w.loose ? null : this.ground.under(toe, this.at.y + 0.5, 1.1), up = g === null ? 0 : THREE.MathUtils.clamp(g - this.at.y, -0.32, 0.42), low = Math.min(toe.y, heel.y); f.rise += (up - f.rise) * (1 - Math.exp(-16 * dt)); deep = Math.max(deep, -f.rise);
-      if (down && !f.on) { f.on = true; f.at.copy(toe).add(f.off); } if (f.on && (!down || f.at.distanceTo(toe) > 0.24)) f.on = false; const want = P3.set(0, 0, 0); if (f.on) want.set(f.at.x - toe.x, 0, f.at.z - toe.z); if (f.on) f.off.copy(want); else f.off.multiplyScalar(Math.exp(-13 * dt));
+      if (down && !f.on) { f.on = true; f.at.copy(toe).add(f.off); if (g !== null) this.onStep?.({ foot: k, at: f.at, made: footOf(this.on), speed: Math.hypot(this.speed.x, this.speed.z) }); } if (f.on && (!down || f.at.distanceTo(toe) > 0.24)) f.on = false; const want = P3.set(0, 0, 0); if (f.on) want.set(f.at.x - toe.x, 0, f.at.z - toe.z); if (f.on) f.off.copy(want); else f.off.multiplyScalar(Math.exp(-13 * dt));
       // Never through the ground, and not hanging over it either while it is meant to be down.
       const floor = this.at.y + f.rise + 0.004, y = f.rise + Math.max(0, floor - (low + f.rise)) - (down ? Math.max(0, low + f.rise - floor - 0.05) * 0 : 0), to = P4.copy(this.J[leg + 2]!).add(f.off); to.y += y; this.reach(leg, to, 1); }
     this.sink += ((w.loose ? 0 : Math.min(0.3, deep)) - this.sink) * (1 - Math.exp(-10 * dt)); this.still += ((w.idle && !w.act ? 1 - w.speaking : 0) - this.still) * (1 - Math.exp(-5 * dt)); if (w.act !== "climb") for (const k of [0, 1] as const) this.arm(k); if (w.grip > 0.01) for (const k of [0, 1]) this.reach(k ? 10 : 6, w.hands[k]!, w.grip);

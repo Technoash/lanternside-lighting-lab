@@ -21,6 +21,11 @@ fn through(p: Pixel) -> vec3f {
  * every fourth, and settled walls then show each pixel's own offset as a weave.
  */
 fn onward(f: u32) -> vec2f { return vec2f(f32(f * 2958027371u), f32(f * 1685603177u)) / 4294967296.0; }
+/** Whose skirt a piece of cloth may be: the nearer of the two people, if it faces out from them. The lining still has the skirt round it, and its shade. */
+fn skirtOf(P: vec3f, N: vec3f) -> f32 {
+  let a = P - (F.head[0] * vec4f(0.0, 1.0, 0.0, 1.0)).xyz; let b = P - (F.head[1] * vec4f(0.0, 1.0, 0.0, 1.0)).xyz; let first = dot(a.xz, a.xz) < dot(b.xz, b.xz); let d = select(b.xz, a.xz, first);
+  /* In metres, not by angle: cloth swung in between the legs passes under the head, and a hair past it is still the outside. */ if (dot(d, d) > 1.4 || dot(d, N.xz) < -0.09) { return 0.0; } return select(2.0, 1.0, first);
+}
 fn pixelAt(at: vec2i) -> Pixel {
   var p: Pixel; let depth = textureLoad(gDepth, at, 0); p.sky = depth >= 1.0; if (p.sky) { return p; }
   let c = vec2f(at) + 0.5; p.P = worldAt(c / F.size.xy, depth); var view = p.P - F.eye.xyz; let dist = length(view); view /= dist; p.view = view; p.gap = dist;
@@ -29,17 +34,20 @@ fn pixelAt(at: vec2i) -> Pixel {
   // Skin is drawn and traced as one shape, so a ray may start close to it: a nose shades a cheek.
   p.skin = abs(p.coat.rough - SKIN) < 0.003; // Cloth on somebody has moved away from the stiff copy the rays know: start well clear of it.
   let worn = abs(p.coat.rough - 0.98) < 0.003; p.worn = worn; p.leaf = abs(p.coat.rough - ${LEAF_ROUGH}) < 0.003; p.water = abs(p.coat.rough - ${WATER_ROUGH}) < 0.003; // The rays know a body as stiff pieces, which stand proud of the skin where a joint bends: start clear of them. A face is one piece, and exact.
+  if (worn) { leave = skirtOf(p.P, p.N); }
   let close = select(0.024, 0.003, min(distance(p.P, (F.head[0] * vec4f(F.eyes[0].xyz, 1.0)).xyz), distance(p.P, (F.head[1] * vec4f(F.eyes[2].xyz, 1.0)).xyz)) < 0.17);
   p.O = p.P + p.N * (select(select(0.02, 0.045, worn), close, p.skin) + dist * 0.0011) - view * (select(0.004, 0.001, p.skin) + dist * 0.0006);
   p.u = fract(vec2f(spread(c, 0.0), spread(c.yx + 31.7, 17.0)) + onward(u32(F.eye.w))); p.pick = fract(spread(c + vec2f(19.4, 71.2), 0.0) + f32(u32(F.eye.w) * 2811092591u) / 4294967296.0); return p;
 }
 fn lightHit(P: vec3f, n: vec3f) -> vec3f {
   // One shadow ray for what a ray has landed on: the sun or a lamp, by turns.
-  let near = probeLight(P + n * 0.25, n, 0.667);
+  let near = probeLight(P + n * 0.25, n, 0.667) * open_;
   // Mostly the lamps after dark, when the moon has little to say.
   let q = clamp(dot(F.keyColour.rgb, vec3f(0.33)), 0.12, 0.5); if (rnd() < q) { let a = rnd(); return near + keyLight(P, n, vec2f(a, rnd()), 260.0) / q; }
   let a = rnd(); let b = rnd(); return near + lampLight(P, n, vec3f(a, b, rnd())) / (1.0 - q);
 }
+/** The same with both asked: in a mirror a point is seen itself, and a guess between sun and lamps never quite settles. */
+fn lightSeen(P: vec3f, n: vec3f) -> vec3f { let near = probeLight(P + n * 0.25, n, 0.667) * open_; let a = rnd(); let b = rnd(); let c = rnd(); return near + keyLight(P, n, vec2f(a, b), 260.0) + lampLight(P, n, vec3f(b, c, a)); }
 fn turned(u: vec2f, i: i32) -> vec2f { return fract(u + vec2f(f32(i) / F.topOffset.w, f32(i) * 0.61803399)); }
 /** Light in water: what lies on the bottom, dimmer and bluer the deeper it is, and the water's own glow. */
 fn grain2(p: vec2f) -> f32 { let i = floor(p); let f = fract(p); let u = f * f * (3.0 - 2.0 * f); let h = fract(sin(vec4f(dot(i, vec2f(12.99, 78.23)), dot(i + vec2f(1.0, 0.0), vec2f(12.99, 78.23)), dot(i + vec2f(0.0, 1.0), vec2f(12.99, 78.23)), dot(i + 1.0, vec2f(12.99, 78.23)))) * 43758.5); return mix(mix(h.x, h.y, u.x), mix(h.z, h.w, u.x), u.y); }
@@ -76,7 +84,7 @@ fn mirrored(p: Pixel) -> vec4f {
     let H = normalize(F.keyDir.xyz - p.view); let lean = H.xz / max(H.y, 0.05) - N.xz / max(N.y, 0.2); if (F.keyDir.y > 0.0) { c += min(F.keyColour.rgb * 3.14 * exp(-dot(lean, lean) / (2.0 * s * s)) / (6.2832 * s * s) / (4.0 * pow(H.y, 4.0) * max(-p.view.y, 0.06)), vec3f(30.0)) * cloudOver(p.P); } return vec4f(c, 261.0); }
   if (!m.found) { // The sun itself, as wide as the surface makes it.
     let tight = mix(900.0, 90.0, saturate(p.coat.rough * 3.0)); let sun = F.keyColour.rgb * (tight * 0.5) * pow(saturate(dot(r, F.keyDir.xyz)), tight); return vec4f(min(skyRadiance(r), vec3f(6.0)) + min(sun, vec3f(select(14.0, 40.0, p.water))) * cloudOver(p.P), 261.0); }
-  return vec4f(mix(min(m.albedo * lightHit(p.O + r * m.t + m.normal * 0.02, m.normal) + emissionOf(m), vec3f(6.0)), skyRadiance(normalize(vec3f(r.x, 0.03, r.z))), 1.0 - exp(-m.t * 0.0002)), 1.0 + m.t);
+  return vec4f(mix(min(m.albedo * lightSeen(p.O + r * m.t + m.normal * 0.02, m.normal) + emissionOf(m), vec3f(6.0)), skyRadiance(normalize(vec3f(r.x, 0.03, r.z))), 1.0 - exp(-m.t * 0.0002)), 1.0 + m.t);
 }`;
 const HEAD = `@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {\n  if (any(id.xy >= vec2u(F.size.xy))) { return; } let at = vec2i(id.xy); let vUv = (vec2f(id.xy) + 0.5) / F.size.xy;`;
 const traced = SURFACE_WGSL + RAYS_WGSL() + PIXEL;
@@ -224,8 +232,8 @@ ${shared ? block(2, [{ name: "nearD", type: "vec4f", read: "textureLoad(tDirect,
       if (ts > 0.05) { hr = vec4f(hs / ts, seen); } } n = min(hd.a + select(0.0, 1.0, fired), 64.0); nb = min(hr.a + nb, 64.0);
     // Direct light may really have changed (a shadow went by): keep memory within what the neighbourhood shows.
     let kept = select(hd.rgb, clamp(hd.rgb, a - sd * 1.1 - 0.004, a + sd * 1.1 + 0.004), count > 0.5);
-    let kd = sqrt(max(k2 / max(kn, 1.0) - k * k, vec3f(0.0))); let mirror = select(hr.rgb, clamp(hr.rgb, k - kd * 1.5 - 0.01, k + kd * 1.5 + 0.01), kn > 1.5);
-    if (fired) { d = mix(kept, d, 1.0 / clamp(n, 1.0, select(select(14.0, 28.0, still), 4.0, water))); } else { d = kept; } if (!rated) { b = mix(hb.rgb, b, 1.0 / min(n, 40.0)); } else if (got) { b = mix(hb.rgb, b, 1.0 / clamp(nb, 1.0, select(40.0 / F.low.z, 14.0, smart))); } else { b = hb.rgb; } if (shone) { r = mix(mirror, r, 1.0 / clamp(n, 1.0, select(select(10.0, 28.0, still), 2.0, water))); } else { r = mirror; }
+    let kd = sqrt(max(k2 / max(kn, 1.0) - k * k, vec3f(0.0))); /* A settled one is held more loosely: a rough pane's rays scatter, and memory kept close to nine of them crawls as they do. */ let loose = select(1.5, 3.5, still && hd.a > 20.0); let mirror = select(hr.rgb, clamp(hr.rgb, k - kd * loose - 0.01, k + kd * loose + 0.01), kn > 1.5);
+    if (fired) { d = mix(kept, d, 1.0 / clamp(n, 1.0, select(select(14.0, select(28.0, F.low.w, smart), still), 4.0, water))); } else { d = kept; } if (!rated) { b = mix(hb.rgb, b, 1.0 / min(n, 40.0)); } else if (got) { b = mix(hb.rgb, b, 1.0 / clamp(nb, 1.0, select(40.0 / F.low.z, 14.0, smart))); } else { b = hb.rgb; } if (shone) { r = mix(mirror, r, 1.0 / clamp(n, 1.0, select(select(10.0, 28.0, still), 2.0, water))); } else { r = mirror; }
   }
   if (nb < 0.5) {
     // No bounce ray here and none remembered (just uncovered): borrow from the nearest pixels that had one, on a like surface.
@@ -244,16 +252,17 @@ ${near ? block(stride, [{ name: "nearD", type: "vec3f", read: "textureLoad(tDire
   // Depth changes along the surface too: judge a neighbour against the slope, not against this pixel.
   let zx = textureLoad(tBounce, inFrame(at + vec2i(1, 0)), 0).a - b.a; let zxb = b.a - textureLoad(tBounce, inFrame(at - vec2i(1, 0)), 0).a; let zy = textureLoad(tBounce, inFrame(at + vec2i(0, 1)), 0).a - b.a; let zyb = b.a - textureLoad(tBounce, inFrame(at - vec2i(0, 1)), 0).a;
   let slope = vec2f(select(zxb, zx, abs(zx) < abs(zxb)), select(zyb, zy, abs(zy) < abs(zyb)));
-  var sumD = d.rgb; var sumB = b.rgb; var sumR = r.rgb; var wd = 1.0; var wb = 1.0; var wr = 1.0; let tight = F.more.z > 0.5;
+  var sumD = d.rgb; var sumB = b.rgb; var sumR = r.rgb; var wd = 1.0; var wb = 1.0; var wr = 1.0; let tight = F.more.z > 0.5;${stride < 3 ? " var m1 = 0.0; var m2 = 0.0; var mw = 0.0;" : ""}
   for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
     if (x == 0 && y == 0) { continue; } let o = vec2i(x, y) * ${stride}; let c = at + o; if (any(c < vec2i(0)) || any(c >= vec2i(F.size.xy))) { continue; }
     ${near ? "let e0 = cell(o); let sb = nearB[e0]; let sn = nearN[e0];" : "let sb = textureLoad(tBounce, c, 0); let sn = octDecode(textureLoad(gMotion, c, 0).xy);"} let f2 = max(0.0, dot(N, sn)) * max(0.0, dot(N, sn)); let f4 = f2 * f2; let f8 = f4 * f4;
     let w = select(0.36, 0.6, x == 0 || y == 0) * f8 * f8 * f8 * exp(-abs(sb.a - b.a - dot(slope, vec2f(o))) / (0.01 * b.a + 0.02 * ${stride}.0)); if (w < 0.003) { continue; }
     let s = ${near ? "nearD[e0]" : "textureLoad(tDirect, c, 0).rgb"}; let ls = dot(s, ${L3}); let e = w * exp(-abs(ls - ld) / (sd * (max(ld, ls * min(1.0, 4.0 / n)) + 0.02)))${stride > 2 ? " * clamp(6.0 / n, 0.15, 1.0)" : ""}; sumD += s * e; wd += e;
     // Judged against the brighter of the two, or one unlucky black pixel would refuse all its neighbours and stay black.
-    let lsb = dot(sb.rgb, ${L3}); var k = w; if (tight) { k = w${stride > 1 ? " * clamp(10.0 / nB, 0.06, 1.0)" : ""} * exp(-abs(lsb - lb) / ((0.12 + 3.0 / nB) * max(lb, lsb) + 0.004)); } sumB += sb.rgb * k; wb += k;
+    let lsb = dot(sb.rgb, ${L3}); var k = w; if (tight) { k = w${stride > 1 ? " * clamp(10.0 / nB, 0.06, 1.0)" : ""} * exp(-abs(lsb - lb) / ((0.12 + 3.0 / nB) * max(lb, lsb) + 0.004)); } sumB += sb.rgb * k; wb += k;${stride < 3 ? " m1 += lsb * w; m2 += lsb * lsb * w; mw += w;" : ""}
     ${stride < 3 ? "if (coat.rough < 0.4) { let g = w * clamp(coat.rough * coat.rough * 16.0 + 1.2 / n, 0.0, 1.0); sumR += textureLoad(tMirror, c, 0).rgb * g; wr += g; }" : ""}
   } }
+  ${stride < 3 ? "/* One ray in a thousand finds a lamp, and its pixel then matches nobody and is left alone, a speck: bring it back among its own surface. */ if (mw > 1.2) { m1 /= mw; let far = 0.7 * sqrt(max(m2 / mw - m1 * m1, 0.0)) + 0.02 * m1; sumB += b.rgb * (clamp(lb, m1 - far, m1 + far) / max(lb, 1e-5) - 1.0); }" : ""}
   textureStore(oDirect, at, vec4f(sumD / wd, n)); textureStore(oBounce, at, vec4f(sumB / wb, b.a)); textureStore(oMirror, at, vec4f(sumR / wr, r.a));
 }`; };
 export const COMPOSE = SURFACE_WGSL + SKY_WGSL + SKY_VIEW_WGSL + /* wgsl */ `

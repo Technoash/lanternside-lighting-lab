@@ -12,6 +12,7 @@ drawn. A town exported again without these rules needs the same repairs again.
 | `scripts/settle-town.mjs`, on the packed tiles | Sections 1 and 2 |
 | The town exporter (kept out of this repository) | Sections 3 and 4 |
 | `src/town/materials.ts` and the shaders, while drawing | Sections 5 to 8 |
+| `src/town/surfaces.ts`, from the names of the materials | Section 9 |
 
 Counts are for two towns: the sample in this repository, and the V2 town.
 
@@ -116,8 +117,29 @@ None of this is in the map. The shaders and `src/town` add it, and a generator c
 - **Puddles:** lie on level ground, from a pattern and not from the real dips. Real falls toward drains would be better.
 - **Rain cover:** worked out by looking straight down, so an awning or roof keeps rain off with nothing to mark up.
 
+## 9. What the ground is made of
+
+**Seen:** nothing yet. The lab could not tell a footstep on grass from one on stone, or a tyre on sand from one on tarmac.
+
+**Why:** the drawn surfaces are named, but the shape people and cars stand on was one unnamed lump.
+
+**Changed:** nothing in the map. The lab works it out from the name of the material drawn there (`src/town/surfaces.ts`), with the game's own lists:
+one for feet, one for tyres. Footsteps, tyre grip and noise, dust, wear, grass and wetness should all read that one answer.
+
+**Rule for the generator**
+- Every triangle anyone can stand on, drive on or hit says what it is made of, **in the collision shape as well as the drawn one**. The two agree.
+- The name ends in the stuff itself: `kerb_stone`, `ground_grass`, `roof_slate`. A name that only says where it is (`land`, `solid`, `default`) is an error.
+- One material a triangle. Where grass meets paving, the edge runs along triangle edges.
+- Painted lines, rugs, mats, manhole covers and gratings have a surface of their own, though they are thin.
+- Props and furniture say it too: a bench is wood, a bin is metal.
+- Inside a building, floors say wood, carpet, tile or concrete, and walls and ceilings plaster, brick or glass. Echoes need it as much as feet do.
+- Test it in the build: list every collision material with its area, and fail on any name the lists do not know.
+
+**In V2 today** the ground called `land` names no material. The lab takes it for grass.
+
 ## What to do first in V3
 
 1. The overlap test and the closed-room test, in the build. They catch sections 1, 2 and 6.
 2. Materials chosen before colours, and a real shoreline: sections 4 and 5.
 3. Pavements, bays, doors and names written into the export: sections 7 and 8.
+4. A named material on every collision triangle: section 9. Sound, tyres and footsteps all wait on it.

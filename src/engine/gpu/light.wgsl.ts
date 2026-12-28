@@ -112,7 +112,7 @@ fn ${any ? "transmitted" : "trace"}(origin: vec3f, dir: vec3f, tmax: f32) -> ${a
       let first = cur & 0x03ffffffu; let count = (cur >> 26u) & 31u;
       if (base < 0 && count > 0u) {
         // Into an instance: move the ray, not the geometry.
-        let at = first * 4u; let r0 = instances[at]; let r1 = instances[at + 1u]; let r2 = instances[at + 2u]; let w = vec4f(origin, 1.0);
+        let at = first * 4u; if (leave > 0.0 && instances[at + 3u].z == leave) { if (sp == 0) { break; } sp--; cur = stack[sp]; continue; } let r0 = instances[at]; let r1 = instances[at + 1u]; let r2 = instances[at + 2u]; let w = vec4f(origin, 1.0);
         o = vec3f(dot(r0, w), dot(r1, w), dot(r2, w)); d = vec3f(dot(r0.xyz, dir), dot(r1.xyz, dir), dot(r2.xyz, dir)); inv = safeInverse(d);
         ${any ? "" : "inst = at;"} base = sp; cur = u32(instances[at + 3u].x); continue;
       }
@@ -140,7 +140,7 @@ fn ${any ? "transmitted" : "trace"}(origin: vec3f, dir: vec3f, tmax: f32) -> ${a
   if (!found) { return Hit(tmax, vec3f(0.0), vec3f(0.0), 0u, 0u, false); }
   let M = mat3x3f(instances[bestInst].xyz, instances[bestInst + 1u].xyz, instances[bestInst + 2u].xyz); // rows as columns: the transpose, which is what carries a normal back
   let n = normalize(M * normal); let kind = bestTri.y & 7u;
-  return Hit(best, select(n, -n, dot(n, dir) > 0.0), unpack565(select(bestTri.x, u32(instances[bestInst + 3u].y), kind == 4u)), kind, bestTri.z, true);`}
+  open_ = select(1.0, 0.12, dot(n, dir) > 0.0 && instances[bestInst + 3u].z > 0.0); return Hit(best, select(n, -n, dot(n, dir) > 0.0), unpack565(select(bestTri.x, u32(instances[bestInst + 3u].y), kind == 4u)), kind, bestTri.z, true);`}
 }`;
 /** Needs \`nodes\`, \`tris\`, \`instances\`. Between marks, so that a card which gets this wrong can be given the plain one instead (gpu/device.ts). */
 export const traceWgsl = (steps = 384): string => /* wgsl */ `//<trace ${steps}>
@@ -153,6 +153,9 @@ fn boxEntry(n: vec4u, o: vec3f, inv: vec3f, tmax: f32) -> f32 {
   let lo = (vec3f(n.xyz & vec3u(0xffffu)) - o) * inv; let hi = (vec3f(n.xyz >> vec3u(16u)) - o) * inv; let a = min(lo, hi); let b = max(lo, hi);
   let t0 = max(max(a.x, a.y), max(a.z, 0.0)); let t1 = min(min(b.x, b.y), min(b.z, tmax)); return select(1e30, t0, t0 <= t1);
 }
+/** Whose skirt this pixel is, or 0. The rays' stiff copy of a skirt, and the legs in it, say nothing true about light on the real one, which swings away from them. */
+var<private> leave: f32 = 0.0;
+/** How open to the air what the last ray hit is: the lining of a skirt has the skirt round it, which no probe is near enough to know. */ var<private> open_: f32 = 1.0;
 // One stack for every ray, outside the functions: a local one would be cleared for each ray fired.
 var<private> stack: array<u32, 64>;
 ${loop(false, steps)}
@@ -179,6 +182,8 @@ fn meets(at: u32, o: vec3f, d: vec3f) -> vec4f {
   let a = corner(tris[at]); let e1 = corner(tris[at + 1u]) - a; let e2 = corner(tris[at + 2u]) - a; let p = cross(d, e2); let det = dot(e1, p); var r = vec4f(-1.0, 0.0, 0.0, det);
   if (abs(det) > 0.0) { let f = 1.0 / det; let s = o - a; let u = dot(s, p) * f; let q = cross(s, e1); let v = dot(d, q) * f; if (u >= 0.0 && v >= 0.0 && u + v <= 1.0) { r = vec4f(dot(e2, q) * f, u, v, det); } } return r;
 }
+var<private> leave: f32 = 0.0;
+/** How open to the air what the last ray hit is: the lining of a skirt has the skirt round it, which no probe is near enough to know. */ var<private> open_: f32 = 1.0;
 var<private> stack: array<u32, 64>;
 var<private> wStep: u32; var<private> wInto: u32; var<private> wLeaf: u32; var<private> wTest: u32;
 struct Walk { t: f32, found: bool, tri: u32, inst: u32, through: vec3f };
@@ -187,8 +192,8 @@ fn walk(origin: vec3f, dir: vec3f, tmax: f32, any: bool) -> Walk {
   for (var i = 0; i < ${steps} && going; i++) {
     wStep += 1u; var pop = false; let leaf = cur >= LEAF; let count = (cur / 67108864u) % 32u; let first = cur % 67108864u;
     if (leaf && base < 0 && count > 0u) {
-      inst = first * 4u; let r0 = instances[inst]; let r1 = instances[inst + 1u]; let r2 = instances[inst + 2u]; let r3 = instances[inst + 3u]; wInto += 1u;
-      o = vec3f(dot(r0.xyz, origin) + r0.w, dot(r1.xyz, origin) + r1.w, dot(r2.xyz, origin) + r2.w); d = vec3f(dot(r0.xyz, dir), dot(r1.xyz, dir), dot(r2.xyz, dir)); inv = safeInverse(d); base = sp; cur = u32(r3.x);
+      inst = first * 4u; let r0 = instances[inst]; let r1 = instances[inst + 1u]; let r2 = instances[inst + 2u]; let r3 = instances[inst + 3u]; wInto += 1u; if (leave > 0.0 && r3.z == leave) { pop = true; } else {
+      o = vec3f(dot(r0.xyz, origin) + r0.w, dot(r1.xyz, origin) + r1.w, dot(r2.xyz, origin) + r2.w); d = vec3f(dot(r0.xyz, dir), dot(r1.xyz, dir), dot(r2.xyz, dir)); inv = safeInverse(d); base = sp; cur = u32(r3.x); }
     } else if (leaf) {
       wLeaf += 1u; for (var k = 0u; k < count; k++) { if (going) {
         let at = first + k * 3u; let m = meets(at, o, d); wTest += 1u;
@@ -214,7 +219,7 @@ fn walk(origin: vec3f, dir: vec3f, tmax: f32, any: bool) -> Walk {
 fn transmitted(origin: vec3f, dir: vec3f, tmax: f32) -> vec3f { let w = walk(origin, dir, tmax, true); if (w.found) { return vec3f(0.0); } return w.through; }
 fn trace(origin: vec3f, dir: vec3f, tmax: f32) -> Hit {
   let w = walk(origin, dir, tmax, false); if (!w.found) { return Hit(tmax, vec3f(0.0), vec3f(0.0), 0u, 0u, false); }
-  let A = tris[w.tri]; let B = tris[w.tri + 1u]; let C = tris[w.tri + 2u]; let a = corner(A); let c = cross(corner(B) - a, corner(C) - a); let r0 = instances[w.inst].xyz; let r1 = instances[w.inst + 1u].xyz; let r2 = instances[w.inst + 2u].xyz; var n = normalize(r0 * c.x + r1 * c.y + r2 * c.z); if (dot(n, dir) > 0.0) { n = -n; }
+  let A = tris[w.tri]; let B = tris[w.tri + 1u]; let C = tris[w.tri + 2u]; let a = corner(A); let c = cross(corner(B) - a, corner(C) - a); let r0 = instances[w.inst].xyz; let r1 = instances[w.inst + 1u].xyz; let r2 = instances[w.inst + 2u].xyz; var n = normalize(r0 * c.x + r1 * c.y + r2 * c.z); open_ = 1.0; if (dot(n, dir) > 0.0) { n = -n; if (instances[w.inst + 3u].z > 0.0) { open_ = 0.12; } }
   let kind = (B.y / 65536u) % 8u; var colour = A.y / 65536u; if (kind == 4u) { colour = u32(instances[w.inst + 3u].y); } return Hit(w.t, n, unpack565(colour), kind, C.y / 65536u, true);
 }
 `;

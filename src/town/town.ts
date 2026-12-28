@@ -10,7 +10,7 @@ import { isClearGlass, isDecal, specOf } from "./materials.js";
 import type { Built, ExtraBox, Manifest, Part, Request, TileSpec } from "./types.js";
 
 export type Mode = "rays" | "maps";
-interface Loaded { spec: TileSpec; group: THREE.Group; placed: Placed | null; collision: { bvh: MeshBVH; box: THREE.Box3 } | null; interiors: THREE.Mesh[]; triangles: number }
+interface Loaded { spec: TileSpec; group: THREE.Group; placed: Placed | null; collision: { bvh: MeshBVH; box: THREE.Box3; made: { mat: string; end: number }[] } | null; interiors: THREE.Mesh[]; triangles: number }
 interface Proto { near: Part[]; quant: Built["quant"]; placed: Placed | null; radius: number; sets: { meshes: THREE.InstancedMesh[]; from: number; to: number }[]; at: { m: THREE.Matrix4; p: THREE.Vector3; tile: string }[] }
 /** Lanternside's tiles, 100 m, lettered from its west edge; another world says its own in its manifest. */
 const GRID = { x0: -400, z0: -400, size: 100, nx: 8, nz: 8 };
@@ -98,7 +98,7 @@ export class Town {
       const boards = b!.parts.filter((p) => p.mat === "signage.face").flatMap((p) => boardsIn(p.vertices, p.index, b!.quant.min, b!.quant.size)).filter((x) => x.w > 0.9); const set = boards.map((board) => { const words = Signs.shop(board.at, this.manifest.buildings); return { board, words, face: Signs.face(words) }; }).sort((a, c) => c.board.w * c.board.h - a.board.w * a.board.h), kept: typeof set = []; for (const s of set) if (!kept.some((k) => k.words === s.words && k.board.n.dot(s.board.n) > 0.5 && k.board.at.distanceTo(s.board.at) < 14)) kept.push(s); if (kept.length) this.words(this.signs.letter(kept), spec.name);
       const placed = b!.structure ? this.rays.place(b!.structure, b!.quant) : null; this.built.ms += b!.ms; this.built.tiles++; if (b!.cached) this.built.cached++;
       let collision: Loaded["collision"] = null;
-      if (b!.collision) { const c = b!.collision, g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(c.positions, 3)); g.setIndex(new THREE.BufferAttribute(c.index, 1)); const bvh = MeshBVH.deserialize({ roots: c.roots, index: c.index, indirectBuffer: c.order } as never, g, { setIndex: false } as never); collision = { bvh, box: new THREE.Box3(new THREE.Vector3(...b!.quant.min), new THREE.Vector3(...b!.quant.min.map((v, k) => v + b!.quant.size[k]!))) }; }
+      if (b!.collision) { const c = b!.collision, g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(c.positions, 3)); g.setIndex(new THREE.BufferAttribute(c.index, 1)); const bvh = MeshBVH.deserialize({ roots: c.roots, index: c.index, indirectBuffer: c.order } as never, g, { setIndex: false } as never); collision = { bvh, made: c.made, box: new THREE.Box3(new THREE.Vector3(...b!.quant.min), new THREE.Vector3(...b!.quant.min.map((v, k) => v + b!.quant.size[k]!))) }; }
       this.tiles.set(spec.name, { spec, group, placed, collision, interiors, triangles }); this.root.add(group);
       this.rays.setStatic(spec.name, [...(placed ? [{ structure: placed, matrix: new THREE.Matrix4() }] : []), ...this.protos.flatMap((p) => (p.placed ? p.at.filter((a) => a.tile === spec.name).map((a) => ({ structure: p.placed!, matrix: a.m })) : []))]);
       this.onChange(b!.quant.min, b!.quant.min.map((v, k) => v + b!.quant.size[k]!));
@@ -134,10 +134,10 @@ export class Town {
     for (const p of this.protos) for (const s of p.sets) { let n = 0; const from2 = s.from * s.from, to2 = s.to * s.to; for (const a of p.at) { const d = a.p.distanceToSquared(eye); if (d < from2 || d >= to2) continue; for (const mesh of s.meshes) mesh.setMatrixAt(n, this.m.multiplyMatrices(a.m, mesh.userData.fit as THREE.Matrix4)); n++; } for (const mesh of s.meshes) { mesh.count = n; mesh.visible = n > 0; mesh.instanceMatrix.needsUpdate = true; } }
   }
   private readonly ray = new THREE.Ray();
-  /** The nearest thing along a ray, through three-mesh-bvh on the CPU. */
-  cast(o: THREE.Vector3, d: THREE.Vector3, far: number): { distance: number; normal: THREE.Vector3 } | null {
-    let best: { distance: number; normal: THREE.Vector3 } | null = null; const hit = new THREE.Vector3();
-    for (const t of this.tiles.values()) { if (!t.collision) continue; this.ray.set(o, d); if (!t.collision.box.containsPoint(o) && (!this.ray.intersectBox(t.collision.box, hit) || hit.distanceTo(o) > far)) continue; const h = t.collision.bvh.raycastFirst(this.ray, THREE.DoubleSide); if (h && h.distance < far && (!best || h.distance < best.distance)) best = { distance: h.distance, normal: h.face!.normal.clone() }; }
+  /** The nearest thing along a ray, through three-mesh-bvh on the CPU, and the material it is made of (surfaces.ts says what that means underfoot). */
+  cast(o: THREE.Vector3, d: THREE.Vector3, far: number): { distance: number; normal: THREE.Vector3; mat: string } | null {
+    let best: { distance: number; normal: THREE.Vector3; mat: string } | null = null; const hit = new THREE.Vector3();
+    for (const t of this.tiles.values()) { if (!t.collision) continue; this.ray.set(o, d); if (!t.collision.box.containsPoint(o) && (!this.ray.intersectBox(t.collision.box, hit) || hit.distanceTo(o) > far)) continue; const h = t.collision.bvh.raycastFirst(this.ray, THREE.DoubleSide); if (h && h.distance < far && (!best || h.distance < best.distance)) best = { distance: h.distance, normal: h.face!.normal.clone(), mat: t.collision.made.find((m) => h.faceIndex! < m.end)?.mat ?? "" }; }
     return best;
   }
 }

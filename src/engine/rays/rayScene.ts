@@ -14,7 +14,7 @@ const MAX_MOVERS = INSTANCES_PER_ROW;
 const TRI_ROWS = 2688;
 const NODE_ROWS = 640;
 export interface Placed { root: number; quant: Quant; nodeRow: number; nodeRows: number; triRow: number; triRows: number; triangles: number }
-export interface Instance { structure: Placed; matrix: THREE.Matrix4; colour?: number }
+export interface Instance { structure: Placed; matrix: THREE.Matrix4; colour?: number; /** Whose skirt, or leg inside one, this is: 1 for the first person. That cloth's own rays pass it by (`leave` in gpu/light.wgsl.ts). */ within?: number }
 
 export class RayScene {
   readonly nodes: RawTexture; readonly tris: RawTexture; readonly instances: RawTexture;
@@ -110,7 +110,7 @@ const M = new THREE.Matrix4(), C = new THREE.Vector3();
 export function writeInstance(out: Float32Array, i: number, it: Instance): Box {
   const { min, size } = it.structure.quant, e = M.copy(it.matrix).invert().elements, o = i * 16;
   for (let r = 0; r < 3; r++) { const s = 65535 / size[r]!; out[o + r * 4] = e[r]! * s; out[o + r * 4 + 1] = e[4 + r]! * s; out[o + r * 4 + 2] = e[8 + r]! * s; out[o + r * 4 + 3] = (e[12 + r]! - min[r]!) * s; }
-  out[o + 12] = it.structure.root; out[o + 13] = it.colour ?? 0;
+  out[o + 12] = it.structure.root; out[o + 13] = it.colour ?? 0; out[o + 14] = it.within ?? 0;
   const b: Box = { min: [1e9, 1e9, 1e9], max: [-1e9, -1e9, -1e9] };
   for (let c = 0; c < 8; c++) {
     C.set(min[0]! + (c & 1 ? size[0]! : 0), min[1]! + (c & 2 ? size[1]! : 0), min[2]! + (c & 4 ? size[2]! : 0)).applyMatrix4(it.matrix);

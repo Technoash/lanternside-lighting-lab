@@ -6,13 +6,14 @@ import { patchGbuffer, patchSurface } from "../engine/render/surface.js";
 import { pack565 } from "../engine/rays/format.js";
 import { makeCar, WHEELS, type CarPart } from "../town/car.js";
 import { CLASS, specOf } from "../town/materials.js";
+import { GRIP, tyreOf, type Tyre } from "../town/surfaces.js";
 import type { Mode, Town } from "../town/town.js";
 const DOWN = new THREE.Vector3(0, -1, 0), T = new THREE.Vector3(), O = new THREE.Vector3();
 interface Mover { mesh: THREE.Object3D; prev: THREE.IUniform<THREE.Matrix4>; meshes: THREE.Mesh[] }
 const lineAt = (l: number[][], s: number): { p: THREE.Vector3; h: number; end: boolean } => { for (let i = 1; i < l.length; i++) { const a = l[i - 1]!, b = l[i]!, d = Math.hypot(b[0]! - a[0]!, b[1]! - a[1]!); if (s <= d) { const t = s / d; return { p: new THREE.Vector3(a[0]! + (b[0]! - a[0]!) * t, 0, a[1]! + (b[1]! - a[1]!) * t), h: Math.atan2(-(b[0]! - a[0]!), -(b[1]! - a[1]!)), end: false }; } s -= d; } const e = l[l.length - 1]!; return { p: new THREE.Vector3(e[0]!, 0, e[1]!), h: 0, end: true }; };
 
 export class Car {
-  readonly root = new THREE.Group(); private readonly movers: Mover[] = []; private readonly wheels: THREE.Group[] = []; heading = 0; speed = 0; private steer = 0; private roll = 0; readonly up = new THREE.Vector3(0, 1, 0); lights = false; private readonly skin: THREE.MeshStandardMaterial[] = []; /** Slowing down. */ braking = false;
+  readonly root = new THREE.Group(); private readonly movers: Mover[] = []; private readonly wheels: THREE.Group[] = []; heading = 0; speed = 0; private steer = 0; private roll = 0; readonly up = new THREE.Vector3(0, 1, 0); /** Its lamps are switched on; `lit` is how far up they have come. */ lights = false; lit = 0; /** When its driver thinks it is dark, in degrees of sun either side of the usual: a street never lights up all at once. */ readonly dusk = (Math.random() + Math.random() - 1) * 3.2; private readonly skin: THREE.MeshStandardMaterial[] = []; /** What the middle of the car stands on. */ on: Tyre = "asphalt"; /** Slowing down. */ braking = false;
   constructor(viewer: Viewer, parts: ReturnType<typeof makeCar>, private readonly rays: { body: Placed; wheel: Placed }, readonly paint: THREE.Color) {
     const mover = (list: CarPart[], parent: THREE.Object3D): void => {
       const prev = { value: new THREE.Matrix4() }, meshes = list.map((p) => {
@@ -26,14 +27,15 @@ export class Car {
   }
   setMode(mode: Mode): void { for (const m of this.movers) for (const x of m.meshes) x.material = (x.userData.pair as Record<Mode, THREE.Material>)[mode]; }
   drive(dt: number, throttle: number, turn: number, brake: boolean, town: Town): void {
-    const v = this.speed; this.speed += (throttle * (throttle * v < 0 ? 16 : 7.5 * (1 - Math.min(1, Math.abs(v) / 42)))) * dt; this.speed -= v * (0.12 + (brake ? 2.6 : 0)) * dt; if (!throttle && Math.abs(this.speed) < 0.15) this.speed = 0; this.speed = Math.max(-9, this.speed);
-    this.steer += (turn * (0.58 / (1 + Math.abs(v) * 0.055)) - this.steer) * Math.min(1, dt * 7); this.heading += (Math.tan(this.steer) * v / 2.62) * dt; const f = this.forward(T).clone(), step = v * dt;
+    /* Tyres pull, brake and turn no harder than the ground lets them, and soft ground holds the car back. */ const v = this.speed, g = GRIP[this.on], hold = 9.5 * g.mu; this.speed += throttle * Math.min(hold, throttle * v < 0 ? 16 : 7.5 * (1 - Math.min(1, Math.abs(v) / 42))) * dt; this.speed -= Math.sign(v) * Math.min(Math.abs(v), (Math.abs(v) * 0.12 + (brake ? Math.min(hold * 1.1, Math.abs(v) * 2.6) : 0) + 9.81 * g.drag) * dt); if (!throttle && Math.abs(this.speed) < 0.15) this.speed = 0; this.speed = Math.max(-9, this.speed);
+    this.steer += (turn * (0.58 / (1 + Math.abs(v) * 0.055)) - this.steer) * Math.min(1, dt * 7); const turning = Math.tan(this.steer) * v / 2.62, most = hold / Math.max(1, Math.abs(v)); this.heading += Math.max(-most, Math.min(most, turning)) * dt; const f = this.forward(T).clone(), step = v * dt;
     if (Math.abs(step) > 1e-4) { const dir = f.clone().multiplyScalar(Math.sign(step)); let stop = false; for (const y of [0.45, 0.9]) for (const x of [-0.75, 0, 0.75]) { O.copy(this.root.position).addScaledVector(this.up, y).add(new THREE.Vector3(f.z, 0, -f.x).multiplyScalar(-x)); const h = town.cast(O, dir, 2.3 + Math.abs(step)); if (h && Math.abs(h.normal.y) < 0.55) stop = true; } if (stop) this.speed *= -0.2; else this.root.position.addScaledVector(f, step); }
     this.braking = brake || (throttle < 0 && v > 0.5); this.settle(town, dt); this.pose(dt);
   }
+  lamps(on: boolean, dt: number): void { this.lights = on; this.lit = Math.max(0, Math.min(1, this.lit + (on ? dt : -dt) / 0.35)); }
   forward(out: THREE.Vector3): THREE.Vector3 { return out.set(-Math.sin(this.heading), 0, -Math.cos(this.heading)); }
   settle(town: Town, dt: number): void {
-    const p = this.root.position, f = this.forward(new THREE.Vector3()), s = new THREE.Vector3(-f.z, 0, f.x), y = (a: number, b: number): number | null => { O.copy(p).addScaledVector(f, a).addScaledVector(s, b); O.y += 1.3; const h = town.cast(O, DOWN, 8); return h ? O.y - h.distance : null; };
+    const p = this.root.position, f = this.forward(new THREE.Vector3()), s = new THREE.Vector3(-f.z, 0, f.x), y = (a: number, b: number): number | null => { O.copy(p).addScaledVector(f, a).addScaledVector(s, b); O.y += 1.3; const h = town.cast(O, DOWN, 8); if (h) this.on = tyreOf(h.mat); return h ? O.y - h.distance : null; };
     const fr = y(1.3, 0), ba = y(-1.3, 0), l = y(0, -0.75), r = y(0, 0.75), have = [fr, ba, l, r].filter((v): v is number => v !== null); if (!have.length) return;
     const h = have.reduce((a, b) => a + b, 0) / have.length, k = Math.min(1, dt * 14); p.y = Math.abs(p.y - h) > 3 ? h : p.y + (h - p.y) * k;
     if (fr !== null && ba !== null && l !== null && r !== null) this.up.lerp(new THREE.Vector3(0, 1, 0).addScaledVector(f, -(fr - ba) / 2.6).addScaledVector(s, -(r - l) / 1.5).normalize(), k * 0.6).normalize();
@@ -41,12 +43,12 @@ export class Car {
   pose(dt: number): void {
     this.roll -= (this.speed / 0.31) * dt; const f = this.forward(new THREE.Vector3()).projectOnPlane(this.up).normalize(), s = new THREE.Vector3().crossVectors(f, this.up); this.root.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(s, this.up, f.clone().negate()));
     this.wheels.forEach((w, i) => w.rotation.set(this.roll, i < 2 ? this.steer : 0, 0, "YXZ"));
-    for (const m of this.skin) m.emissive.setRGB(this.lights ? 1 : 0, this.braking ? 1 : 0, 0);
+    for (const m of this.skin) m.emissive.setRGB(this.lit, this.braking ? 1 : 0, 0);
   }
   /** Remember where everything was, then move it: the motion buffer is the difference. */
   commit(first: boolean): void { for (const m of this.movers) m.prev.value.copy(m.mesh.matrixWorld); this.root.updateMatrixWorld(true); if (first) for (const m of this.movers) m.prev.value.copy(m.mesh.matrixWorld); }
   instances(): Instance[] { const colour = pack565(this.paint.r, this.paint.g, this.paint.b); return this.movers.map((m, i) => ({ structure: i ? this.rays.wheel : this.rays.body, matrix: m.mesh.matrixWorld, colour })); }
-  beams(): DynamicLight[] { if (!this.lights) return []; const f = this.forward(new THREE.Vector3()).projectOnPlane(this.up).normalize(), s = new THREE.Vector3().crossVectors(f, this.up); return [-0.55, 0.55].map((x) => ({ position: this.root.position.clone().addScaledVector(this.up, 0.58).addScaledVector(f, 2.28).addScaledVector(s, x), direction: f.clone().addScaledVector(this.up, -0.09).normalize(), colour: new THREE.Color(1, 0.93, 0.82), power: 30, cone: 0.8 })); }
+  beams(): DynamicLight[] { if (!this.lit) return []; const f = this.forward(new THREE.Vector3()).projectOnPlane(this.up).normalize(), s = new THREE.Vector3().crossVectors(f, this.up); return [-0.55, 0.55].map((x) => ({ position: this.root.position.clone().addScaledVector(this.up, 0.58).addScaledVector(f, 2.28).addScaledVector(s, x), direction: f.clone().addScaledVector(this.up, -0.09).normalize(), colour: new THREE.Color(1, 0.93, 0.82), power: 30 * this.lit, cone: 0.8 })); }
 }
 /** Cars that follow the street plan, keeping left, a safe way behind whatever is in front. */
 export class Traffic {

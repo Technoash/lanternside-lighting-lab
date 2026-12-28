@@ -48,8 +48,8 @@ function addBoxes(parts: Part[], quant: Quant, boxes: ExtraBox[]): Quant {
   parts.push({ mat: "brick", layer: "shell", vertices, index });
   return { min, size };
 }
-function traceable(parts: Part[]): { positions: Uint16Array; stride: number; index: Uint32Array; attributes: Uint16Array } {
-  const use = parts.filter((p) => !isClearGlass(p.mat) && !isDecal(p.layer) && p.mat !== "water");
+function traceable(parts: Part[]): { positions: Uint16Array; stride: number; index: Uint32Array; attributes: Uint16Array; made: { mat: string; end: number }[] } {
+  const made: { mat: string; end: number }[] = [], use = parts.filter((p) => !isClearGlass(p.mat) && !isDecal(p.layer) && p.mat !== "water");
   const verts = use.reduce((n, p) => n + p.vertices.length / STRIDE, 0), idx = use.reduce((n, p) => n + p.index.length, 0);
   const positions = new Uint16Array(verts * 3), index = new Uint32Array(idx), attributes = new Uint16Array(idx);
   let vb = 0, ib = 0;
@@ -65,9 +65,9 @@ function traceable(parts: Part[]): { positions: Uint16Array; stride: number; ind
       attributes[ib + t + 2] = raw ? (p.vertices[o]! << 8) | p.vertices[o + (s.class === CLASS.glow ? 2 : 1)]! : 0;
       for (let c = 0; c < 3; c++) index[ib + t + c] = p.index[t + c]! + vb;
     }
-    vb += n; ib += p.index.length;
+    vb += n; ib += p.index.length; made.push({ mat: p.mat, end: ib / 3 });
   }
-  return { positions, stride: 3, index, attributes };
+  return { positions, stride: 3, index, attributes, made };
 }
 type Kept = { structure: Structure; roots: ArrayBuffer[]; order: Uint32Array };
 self.onmessage = async (e: MessageEvent<Request>) => {
@@ -94,7 +94,7 @@ self.onmessage = async (e: MessageEvent<Request>) => {
           roots = inner._roots; order = Uint32Array.from(inner._indirectBuffer);
         }
         keep.push({ structure, roots, order });
-        if (collide) { const p = new Float32Array(src.positions.length); for (let i = 0; i < p.length; i++) p[i] = quant.min[i % 3]! + (src.positions[i]! / 65535) * quant.size[i % 3]!; collision = { roots, order, positions: p, index: src.index }; }
+        if (collide) { const p = new Float32Array(src.positions.length); for (let i = 0; i < p.length; i++) p[i] = quant.min[i % 3]! + (src.positions[i]! / 65535) * quant.size[i % 3]!; collision = { roots, order, positions: p, index: src.index, made: src.made }; }
       } else keep.push(null);
       out.push({ quant, parts, structure, collision, cached, ms: performance.now() - t0 });
     });
