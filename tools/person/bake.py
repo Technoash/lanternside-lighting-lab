@@ -149,7 +149,7 @@ if CUT in('tank','bra','singlet','vneck','racer','high','cami'):
     if CUT=='vneck': field=np.minimum(hole-x,.7*(np.where(front,np.hypot(x/.70,np.minimum(yy-(nz+.25),0)/1.75),scoop+1)-1)); field=np.minimum(field,yy-(sh[1]-3.05))
     if CUT=='racer': field=np.minimum(np.where(front,hole-.10,np.interp(yy,[sh[1]-2.2,sh[1]-1.3,sh[1]-.5,sh[1]+.6],[1.6,1.05,.62,.62]))-x,.7*(np.hypot(x/.66,np.minimum(yy-(nz+.25),0)/np.where(front,1.45,.8))-1))
     if CUT=='high': field=np.minimum(hole-x,.7*(np.hypot(x/.60,np.minimum(yy-(nz+.25),0)/np.where(front,.42,.3))-1)); field=np.minimum(field,yy-(WAIST+(.10 if CFG['sw']=='linen' else -.05)))
-    if CUT=='cami': edge=sh[1]-.95-np.where(front,.42*np.clip(1-np.abs(x-0)/.62,0,1),.35); field=np.maximum(np.minimum(np.minimum(hole+.10-x,edge-yy),9),.055-np.abs(x-.78)); field=np.minimum(field,yy-(WAIST+.28))
+    if CUT=='cami': edge=sh[1]-.62-np.where(front,.16*np.clip(1-np.abs(x-0)/.62,0,1),.55); field=np.maximum(np.minimum(np.minimum(hole+.10-x,edge-yy),9),.055-np.abs(x-.78)); field=np.minimum(field,yy-(WAIST+.28))
     if F_: field=np.minimum(field,np.where(yy<sh[1]-.7,.40-ta,9)) # nothing of the sleeve's underside
     tX,tQ,(t0,ta,tw)=cut(tX,tQ,field,t0,ta,tw); cc_=comps(tQ,len(tX)); big_=np.bincount(cc_[tQ[:,0]]).argmax(); tQ=tQ[cc_[tQ[:,0]]==big_] if CUT!='cami' else tQ
     r=-np.ones(len(tX),int); u=np.unique(tQ); r[u]=np.arange(len(u)); tX=tX[u]; t0=t0[u]; ta=ta[u]; tw=tw[u]; tQ=r[tQ]; tX=relaxrim(tX,tQ,60)
@@ -174,7 +174,7 @@ if FLARE:
 if STRAIGHT: # a leg that falls straight from the knee instead of following the calf
     d_=np.clip((HIP-.6-j0[:,1])/(HIP-.6-j0[:,1].min()),0,1)
     for b in 'LR':
-        a0=PIV[anchor['upperleg01.'+b]]; a1=PIV[anchor['lowerleg01.'+b]]; a2=PIV[anchor['foot.'+b]]; m=((j0[:,0]>0)==(b=='L')); up_=np.clip((a0[1]-jX[:,1])/(a0[1]-a1[1]),0,1)[:,None]; dn2=np.clip((a1[1]-jX[:,1])/(a1[1]-a2[1]),0,1.3)[:,None]; c_=np.where(jX[:,1:2]>a1[1],a0+(a1-a0)*up_,a1+(a2-a1)*dn2); o=(jX-c_)*[1,0,1]; l_=np.maximum(np.linalg.norm(o,axis=1),1e-6); aim=np.interp(d_,[0,.45,.75,1],[0,.60,.62,.66])*(1 if F_ else 1.13); push=np.where(m,np.clip(aim*np.clip(d_*2.4,0,1)-l_,0,.6)+STRAIGHT*.22*np.clip(d_*2,0,1),0); jX=jX+(o/l_[:,None])*push[:,None]
+        a0=PIV[anchor['upperleg01.'+b]]; a1=PIV[anchor['lowerleg01.'+b]]; a2=PIV[anchor['foot.'+b]]; m=((j0[:,0]>0)==(b=='L')); up_=np.clip((a0[1]-jX[:,1])/(a0[1]-a1[1]),0,1)[:,None]; dn2=np.clip((a1[1]-jX[:,1])/(a1[1]-a2[1]),0,1.3)[:,None]; c_=np.where(jX[:,1:2]>a1[1],a0+(a1-a0)*up_,a1+(a2-a1)*dn2); o=(jX-c_)*[1,0,1]; l_=np.maximum(np.linalg.norm(o,axis=1),1e-6); aim=np.interp(d_,[0,.12,.28,.45,.75,1],[0,.55,.72,.68,.67,.69])*(1 if F_ else 1.10); push=np.where(m,np.clip(aim-l_,0,.6)+STRAIGHT*.22*np.clip(d_*2,0,1),0); jX=jX+(o/l_[:,None])*push[:,None]
 tX=relaxrim(clear(relaxrim(tX,tQ,10 if F_ else 40),tQ,.045),tQ,14 if F_ else 60)
 if F_: # cloth spans hollows and points instead of following them: smooth it hard, then lift broad patches until it clears the body
     E,c=edges(tQ); rim=np.zeros(len(tX),bool); rim[E[c==1].ravel()]=True; tr=cKDTree(P)
@@ -226,13 +226,16 @@ for sx in (1,-1):
     # sandals: a cork footbed on a thin dark sole, two broad straps over the foot
     L,mid,h=outline(l,w_,n,.075); cork=np.array([.30,.17,.085]); hide_=np.array([.085,.040,.020]) if F_ else np.array([.030,.024,.020])
     Y,q=slab(L,mid,h,under+.03,FLOOR+.10); Y=world(Y,c,u,side); sandals.append((Y,faced(Y,q,Y.mean(0)),cork)); Y,q=slab(L,mid,h*1.01,FLOOR+.10,FLOOR); Y=world(Y,c,u,side); sandals.append((Y,faced(Y,q,Y.mean(0)),np.array([.035,.028,.024])))
-    for at_s,wide_s in((.70,.30),(.47,.30)):
-        ka=np.argmin(np.abs(L-(l.min()+at_s*ln))); tt=np.linspace(-1,1,34); pl=np.stack([np.full(34,l.min()+at_s*ln)+.10*big*tt,mid[ka]+tt*(h[ka]-.02)],1); Pw=[]
-        for t_,p_ in zip(tt,pl):
-            xz=c+p_[0]*u+p_[1]*side; near=np.hypot(*(X[:,[0,2]]-xz).T)<.17; topy=X[near][:,1].max() if near.any() else under; Pw.append([xz[0],topy,xz[1]])
-        Pw=np.array(Pw); Pw[:,1]=np.maximum(Pw[:,1],under+.02); arch=under+(Pw[:,1].max()-under)*np.clip(1-np.abs(tt)**3.2,0,1)**.5; Pw[:,1]=np.maximum(np.where(np.abs(tt)<.8,Pw[:,1],-1e9),arch)
-        for _ in range(8): Pw[1:-1]=.5*Pw[1:-1]+.25*(Pw[2:]+Pw[:-2])
-        ce=np.array([c[0]+pl[17,0]*u[0]+mid[ka]*side[0],under+.1,c[1]+pl[17,0]*u[1]+mid[ka]*side[1]]); Un=Pw-ce; Un-=np.outer(Un@np.array([u[0],0,u[1]]),[u[0],0,u[1]]); Un/=np.maximum(np.linalg.norm(Un,axis=1,keepdims=True),1e-6); Pw=Pw+Un*.055; Y,q=ribbon(Pw,Un,np.full(34,wide_s),.030); sandals.append((Y,q,hide_))
+    from scipy.spatial import ConvexHull as CH_; from scipy.ndimage import gaussian_filter as gf_
+    for at_s,wide_s in((.715,.19),(.49,.21)): # each strap is laid over the foot's own outline, slice by slice, so it hugs whatever is under it
+        J_=40; an=np.linspace(0,np.pi,J_); R_n=9; Ls=l.min()+at_s*ln+np.linspace(-1,1,R_n)*wide_s; rad_s=np.zeros((R_n,J_)); mids=np.zeros(R_n)
+        for a_,L0 in enumerate(Ls):
+            m_=np.abs(l-L0)<.11; pw=np.stack([w_[m_],X[m_][:,1]-under],1); mids[a_]=(pw[:,0].min()+pw[:,0].max())/2; pw=np.concatenate([pw,[[pw[:,0].min(),-.03],[pw[:,0].max(),-.03]]])-[mids[a_],0]; e_=CH_(pw).equations
+            for b_,t_ in enumerate(an): dn_=e_[:,:2]@np.array([np.cos(t_),np.sin(t_)]); rad_s[a_,b_]=(-e_[:,2]/np.where(dn_>1e-6,dn_,np.nan))[dn_>1e-6].min()
+        rad_s=gf_(rad_s,(1.2,1.0),mode='nearest'); mids=gf_(mids,1.5,mode='nearest'); rowsS=[]
+        for off,order in((.050,range(R_n)),(.012,range(R_n-1,-1,-1))):
+            for a_ in order: edge_=.012*np.clip(1-abs(a_-(R_n-1)/2)/((R_n-1)/2)*1.0,0,.35)/.35; r_=rad_s[a_]+off-(.012-edge_ if off>.03 else 0); rowsS.append(np.stack([np.full(J_,Ls[a_])+.10*big*np.cos(an),mids[a_]+r_*np.cos(an),under-.03+np.maximum(r_*np.sin(an),0)+.012],1))
+        GS_=np.concatenate(rowsS); K_=len(rowsS); q=np.array([[a_*J_+b_,((a_+1)%K_)*J_+b_,((a_+1)%K_)*J_+b_+1,a_*J_+b_+1] for a_ in range(K_) for b_ in range(J_-1)]); GS_=world(GS_,c,u,side); nn_=normals(GS_,q); q=q if (nn_[:R_n*J_]*(GS_[:R_n*J_]-np.array([c[0],under,c[1]]))).sum()>0 else q[:,::-1]; sandals.append((GS_,q,hide_))
     # clogs: a thick foam sole, a domed toe with holes in it, low sides, a strap behind the heel
     n=76; L,mid,h=outline(l,w_,n,.115); Y,q=slab(L,mid,h,under+.05,FLOOR); Y=world(Y,c,u,side); cc=np.tile(tone[1],(len(Y),1)); clogs.append((Y,faced(Y,q,Y.mean(0)),cc))
     hs=np.array([X[np.abs(l-x)<.16][:,1].max() if (np.abs(l-x)<.16).any() else under+.3 for x in L]); t=(L-L[0])/(L[-1]-L[0]); hs=np.minimum(hs-under+.10,1.02)
@@ -301,7 +304,7 @@ def shins(X,w,far): d_=np.clip((PIV[anchor['lowerleg01.L']][1]+.4-X[:,1])/3.2,0,
 def thighs(X,w,far): low=X[:,1].min(); d_=np.clip((PIV[anchor['upperleg01.L']][1]-X[:,1])/(PIV[anchor['upperleg01.L']][1]-low),0,1)**1.2; B_=np.where(A['arm']<.5)[0]; k=B_[cKDTree(P[B_]).query(X)[1]]; return dict(far=.03+far*d_,gap=np.clip(((X-P[k])*N[k]).sum(1)-.03,.01,2),legs=np.zeros(len(X)))
 part('face','person.skin',P,skinQ[fm],col,N,mv,Nb,A['w']); part('skin','person.skin',P,skinQ[~fm],col,N,w=A['w']); part('top',f"person.cloth:{CFG['tw']}:{SEX}",tX,tQ,tc,w=tw,rim=tr_,cloth=slack(tX,tw,*({'tank':(.10,0,0),'bra':(.02,0,0),'vneck':(.04,0,0),'racer':(.12,0,0),'high':(.04,0,0),'cami':(.14,0,0),'crop':(.30,.18,0),'tee':(.75+LOOSE,.35+LOOSE,0),'singlet':(.70,0,0),'sleeves':(.80,.40,0)}.get(CUT,(.55,.20,0)))))
 if DRESS: part('skirt',f"person.cloth:{CFG['sw']}:{SEX}",kX,kQ,kc,w=kw,rim=kr,cloth=dict(far=.02+(.35 if FL<.2 else 3.6)*kd**1.15,gap=np.where(kd<.5,np.maximum(.8*cKDTree(P[A['arm']<.2]).query(kX)[0]-.06,.004),9.),legs=np.ones(len(kX))))
-else: part('jeans',f"person.cloth:{CFG['lw']}:{SEX}",jX,jQ,jc,w=jw,rim=jr_,cloth=shins(jX,jw,.05+STRAIGHT*.6 if F_ else .28) if not LEG and FIT!='shorts' else thighs(jX,jw,.02+FLARE*1.3))
+else: part('jeans',f"person.cloth:{CFG['lw']}:{SEX}",jX,jQ,jc,w=jw,rim=jr_,cloth=shins(jX,jw,.02 if CFG['lw']=='denim' else .28) if not LEG and FIT!='shorts' else thighs(jX,jw,.02+FLARE*1.3))
 part('shoes','person.leather',shX,shQ,shoe,w=sw)
 if len(kQ_): kw_=on('foot.L',len(kX_)); kw_[kX_[:,0]<0]=on('foot.R',1)[0]; part('socks','person.cloth',kX_,kQ_,np.array([.60,.59,.57]),w=kw_)
 part('feet','person.skin',P,feetQ,col,N,w=A['w'])

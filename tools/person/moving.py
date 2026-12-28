@@ -5,7 +5,7 @@ for n in sys.argv[2:]:
     s=n[0]; b=pickle.load(open(f"/tmp/ppl-{'f-tank' if s=='f' else 'm-tee'}.pkl",'rb'))['parts']; foot=min(p['P'][:,1].min() for p in b); R=np.array(d[n]['rows']).reshape(len(d[n]['rows']),19,4,4).transpose(0,1,3,2); A=np.array(d[n]['at'])
     for side in(2,0,1):
         ims=[]
-        for i in np.linspace(len(R)*.25,len(R)-1,9).astype(int):
+        for i in (140+np.arange(9)*10 if 'turn' in n else np.linspace(len(R)*.25,len(R)-1,9).astype(int) if 'run' not in n and 'walk' not in n else len(R)-45+np.arange(9)*(5 if 'run' in n else 5)):
             q=[]
             for p in b:
                 M=np.einsum('vb,bij->vij',p['w'],R[i]); P=p['P']-[0,foot,0]; q.append(dict(p,P=(M[:,:3,:3]@P[:,:,None])[:,:,0]+M[:,:3,3]-[A[i,0],0,A[i,2]],N=(M[:,:3,:3]@p['N'][:,:,None])[:,:,0]))

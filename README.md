@@ -12,7 +12,7 @@ Every light, shadow and reflection in these is traced as the frame is drawn, the
     npx tsc --noEmit                 # check
     npx vite build                   # into dist/
 
-WebGPU needs a recent Chrome or Edge. Pick a place at the top; drive, walk as either person, or fly. Shift runs, Space jumps, vaults or climbs.
+WebGPU needs a recent Chrome or Edge. Pick a place at the top; drive, walk as either person, or fly. Shift runs, Space jumps, vaults or climbs. On a phone held sideways, the left thumb moves and the right one looks.
 
 - `src/engine/gpu/` the WebGPU frame: rays, denoiser, FSR 3, hair, cloth, haze
 - `src/engine/rays/`, `src/engine/lighting/` what rays hit, the light probes, the WebGL2 passes

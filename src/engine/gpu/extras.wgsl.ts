@@ -132,7 +132,10 @@ export const HAZE = SURFACE_WGSL + RAYS_WGSL(256) + /* wgsl */ `
     let l = pickLamp(P, vec3f(0.0), rnd()); if (l.ok) { let e = l.at - P; let r = length(e); let k = min(l.e, vec3f(14.0)) * 0.32; let p = clamp(dot(k, vec3f(0.33)) * seen, 0.14, 1.0); if (r > 0.3 && rnd() < p) { L += k / p * transmitted(P, e / r, r - 0.3); } }
     S += L * here;
   }
-  var now = vec4f(min(S, vec3f(8.0)), exp(-thick * far)); let near = F.prevVP * vec4f(F.eye.xyz + d * min(whole, 18.0), 1.0); let was = near.xy / near.w * 0.5 + 0.5; if (F.flags.x < 0.5 && near.w > 0.0 && all(was > vec2f(0.0)) && all(was < vec2f(1.0))) { now = mix(textureSampleLevel(hazeWas, linear, was, 0.0), now, 0.07); } textureStore(oHaze, id.xy, now);
+  var now = vec4f(min(S, vec3f(8.0)), exp(-thick * far)); let near = F.prevVP * vec4f(F.eye.xyz + d * min(whole, 18.0), 1.0); let was = near.xy / near.w * 0.5 + 0.5; if (F.flags.x < 0.5 && near.w > 0.0 && all(was > vec2f(0.0)) && all(was < vec2f(1.0))) {
+    // What was here may have been the far end of the street and is now somebody's back. How much light got through says how much air it was: keep its light, but only this much air's worth.
+    let old = textureSampleLevel(hazeWas, linear, was, 0.0); let air = (1.0 - now.a) / max(1.0 - old.a, 1e-4); let same = smoothstep(0.6, 0.9, min(air, 1.0 / max(air, 1e-4))); now = vec4f(mix(old.rgb * min(air, 4.0), now.rgb, mix(0.2, 0.07, same)), now.a);
+  } textureStore(oHaze, id.xy, now);
 }`;
 /** The air laid over the picture, from half size: neighbours at a like distance only, or a lamp's halo would leak round a wall. Then the shine on skin and eyes. */
 export const AIR = SURFACE_WGSL + /* wgsl */ `
@@ -144,8 +147,10 @@ export const AIR = SURFACE_WGSL + /* wgsl */ `
     c += textureLoad(tBounce, at, 0).rgb * (0.028 + 0.5 * pow(1.0 - nv, 5.0)) * 0.9;
   }
   if (F.air.y > 0.0) {
-    let size = vec2i(textureDimensions(haze)); let p = (vec2f(at) + 0.5) * 0.5 - 0.5; let b = vec2i(floor(p)); let f = fract(p); var sum = vec4f(0.0); var total = 0.0;
-    for (var y = -1; y <= 2; y++) { for (var x = -1; x <= 2; x++) { let q = clamp(b + vec2i(x, y), vec2i(0), size - 1); let zq = viewDepthOf(textureLoad(gDepth, min(q * 2, vec2i(F.size.xy) - 1), 0)); let e = vec2f(f32(x), f32(y)) - f; let w = exp(-dot(e, e) * 0.55) * (exp(-abs(min(zq, 70.0) - min(z, 70.0)) / (0.06 * z + 0.3)) + 1e-3); sum += textureLoad(haze, q, 0) * w; total += w; } } sum /= total; c = c * sum.a + sum.rgb;
+    let size = vec2i(textureDimensions(haze)); let p = (vec2f(at) + 0.5) * 0.5 - 0.5; let b = vec2i(floor(p)); let f = fract(p); let odd = vec2i(i32(F.eye.w) & 1, (i32(F.eye.w) >> 1u) & 1); var sum = vec4f(0.0); var total = 0.0;
+    for (var y = -1; y <= 2; y++) { for (var x = -1; x <= 2; x++) { let q = clamp(b + vec2i(x, y), vec2i(0), size - 1); let zq = viewDepthOf(textureLoad(gDepth, min(q * 2 + odd, vec2i(F.size.xy) - 1), 0)); let e = vec2f(f32(x), f32(y)) - f; let w = exp(-dot(e, e) * 0.55) * (exp(-abs(min(zq, 70.0) - min(z, 70.0)) / (0.06 * z + 0.3)) + 1e-3); sum += textureLoad(haze, q, 0) * w; total += w; } } sum /= total;
+    // Exactly the air in front of this pixel and no more, whatever its neighbours stand in front of.
+    let through = exp(-F.air.y * min(distance(worldAt((vec2f(at) + 0.5) / F.size.xy, min(stored, 0.99999)), F.eye.xyz), 70.0)); c = c * through + sum.rgb * min((1.0 - through) / max(1.0 - sum.a, 1e-4), 4.0);
   }
   textureStore(oLit, at, vec4f(c, 1.0));
 }`;
