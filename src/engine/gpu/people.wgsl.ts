@@ -28,27 +28,21 @@ export const NET_STEP = GUST + /* wgsl */ `
 }`;
 /**
  * The legs as they are, not as tubes: how wide and where the middle is, measured off the body at STATIONS heights
- * (town/person.ts), so a calf stands out behind the shin. A point inside is brought to the surface on its own side.
+ * (town/person.ts), so a calf stands out behind the shin.
  */
 const LEGS = /* wgsl */ `
-fn clearOfLegs(p0: vec3f, out: vec3f, who: u32, gap: f32, start: u32) -> vec3f {
-  var p = p0; for (var leg = 0u; leg < 2u; leg++) { let m = ${2 * BONES}u + who * ${STATIONS / 2}u + leg * ${STATIONS / 4}u; var a = bones[m + start / 4u][start & 3u]; if (a.w <= 0.0) { return p; }
-    for (var s = start + 1u; s < ${STATIONS}u; s++) {
-      let b = bones[m + s / 4u][s & 3u]; let d = b.xyz - a.xyz; let t = clamp(dot(p - a.xyz, d) / max(dot(d, d), 1e-6), 0.0, 1.0); let q = p - a.xyz - d * t; let l = length(q); let r = mix(a.w, b.w, t) + gap;
-      if (l < r) { let way = normalize(q / max(l, 1e-4) + out * 0.35); let k = dot(q, way); p += way * (sqrt(max(k * k - l * l + r * r, 0.0)) - k); } a = b;
-    } } return p;
-}
 /**
  * A skirt goes round both legs, so each point of it has a side to be on: outward of either leg, the way it hangs at rest.
  * A leg swings further in a frame than it is wide, so asking only what is inside it would let the cloth out on the wrong side.
+ * Over a leg held out flat the way it hangs runs along the leg, and there cloth lies on top. A bent knee is round, not a gap between two tubes.
  */
-fn outsideLegs(p0: vec3f, side: vec3f, who: u32, gap: f32) -> vec3f {
+fn outsideLegs(p0: vec3f, side: vec3f, who: u32, gap: f32, reach: f32) -> vec3f {
   var p = p0; for (var leg = 0u; leg < 2u; leg++) { let m = ${2 * BONES}u + who * ${STATIONS / 2}u + leg * ${STATIONS / 4}u; var a = bones[m][0]; if (a.w <= 0.0) { return p; } var most = 0.0; var way = vec3f(0.0);
     for (var s = 1u; s < ${STATIONS}u; s++) {
-      let b = bones[m + s / 4u][s & 3u]; let d = b.xyz - a.xyz; let t = dot(p - a.xyz, d) / max(dot(d, d), 1e-6); let last = s == ${STATIONS - 1}u; if (t < 0.0 || (t > 1.0 && !last)) { a = b; continue; }
-      let q = p - a.xyz - d * min(t, 1.0); let u = normalize(d); let o = normalize(side - u * dot(side, u)); let flat = q - u * dot(q, u); let k = dot(flat, o); let r = mix(a.w, b.w, min(t, 1.0)) + gap; let across = dot(flat, flat) - k * k;
-      if (across < r * r) { let by = sqrt(r * r - across) - k; if (by > most) { most = by; way = o; } } a = b;
-    } p += way * most; } return p;
+      let b = bones[m + s / 4u][s & 3u]; let d = b.xyz - a.xyz; let t = dot(p - a.xyz, d) / max(dot(d, d), 1e-6); let past = max(0.0, select(max(-t, t - 1.0), -t, s == ${STATIONS - 1}u)) * length(d); if ((t < 0.0 && s == 1u) || past > 0.08) { a = b; continue; }
+      let q = p - a.xyz - d * clamp(t, 0.0, 1.0); let u = normalize(d); let lie = dot(side, u); let to = side + vec3f(0.0, 0.8 * lie * lie, 0.0); let o = normalize(to - u * dot(to, u)); let flat = q - u * dot(q, u); let k = dot(flat, o); let r = mix(a.w, b.w, clamp(t, 0.0, 1.0)) + gap; let rr = r * r - past * past; let across = dot(flat, flat) - k * k;
+      if (across < rr) { let by = sqrt(rr - across) - k; if (by > most) { most = by; way = o; } } a = b;
+    } p += way * min(most, reach); } return p;
 }
 fn sideOf(rest: vec3f, who: u32) -> vec3f { let o = (bones[who * ${BONES}u] * vec4f(rest.x, 0.0, rest.z, 0.0)).xyz; return normalize(o + vec3f(1e-5, 0.0, 0.0)); }`;
 /** Pull it back into shape: each point asks its neighbours where it should be, all at once, a dozen times over. Then out of the body. */
@@ -59,14 +53,14 @@ ${LEGS}
   let r = id.x * ${NET_ROWS}u; var tug = vec3f(0.0); var total = 0.0;
   for (var i = 0u; i < ${LINKS}u; i++) {
     let two = net0[r + 3u + i / 2u]; let link = select(two.zw, two.xy, (i & 1u) == 0u); if (link.x < 0.0) { continue; } let d = src[u32(link.x)].xyz - p; let l = length(d); let soft = link.y < 0.0; let L = abs(link.y);
-    let k = select(select(1.0, 0.55, l < L), select(0.45, 0.10, l < L), soft); tug += d * ((l - L) / max(l, 1e-5)) * 0.5 * k; total += select(1.0, 0.5, soft);
+    let k = select(select(1.4, 0.55, l < L), select(0.45, 0.10, l < L), soft); tug += d * ((l - L) / max(l, 1e-5)) * 0.5 * k; total += select(1.0, 0.5, soft);
   }
   p += tug / max(total, 1.0) * 1.7;
-  let flags = bitcast<vec4u>(net0[r + 2u]); if (flags.z > 0u) { p = outsideLegs(p, sideOf(net0[r + 1u].xyz, flags.w), flags.w, 0.012); }
+  let flags = bitcast<vec4u>(net0[r + 2u]); if (flags.z > 0u) { p = outsideLegs(p, sideOf(net0[r].xyz, flags.w), flags.w, 0.012, 9.0); }
   let away = p - g.xyz; let h = dot(away, o.xyz); if (h < -o.w) { p += o.xyz * (-o.w - h); } // Cloth barely stretches, so it may swing but not sink below where it hangs at rest.
-  p.y = max(p.y, g.y - 0.006 - 0.05 * g.w); let e = p - g.xyz; let far = length(e); if (far > g.w) { p = g.xyz + e * (g.w / far); }
+  p.y = max(p.y, g.y - 0.006 - 0.05 * g.w); let e = p - g.xyz; let far = length(e); let most = g.w * select(1.0, 1.3, flags.z > 0u); /* A skirt has to be let ride over a leg at a run. */ if (far > most) { p = g.xyz + e * (most / far); }
   // Out of the shins last of all: whatever else a skirt does, it does not go through a calf.
-  if (flags.z > 0u) { p = outsideLegs(p, sideOf(net0[r + 1u].xyz, flags.w), flags.w, 0.012); }
+  if (flags.z > 0u) { p = outsideLegs(p, sideOf(net0[r].xyz, flags.w), flags.w, 0.012, 9.0); }
   dst[id.x] = vec4f(p, 1.0);
 }`;
 const LINK = /* wgsl */ `
@@ -84,7 +78,7 @@ fn looking(r: vec3f, a: vec2f) -> vec3f { let u = vec3f(r.x, r.y * cos(a.y) + r.
       p += vec3f(vec3i(extractBits(w.x, 0u, 13u), extractBits(w.x, 13u, 13u), extractBits(z, 0u, 13u))) * (0.04 / 4095.0 * a); n += vec3f(vec3i(extractBits(w.y, 7u, 8u), extractBits(w.y, 15u, 8u), extractBits(w.y, 23u, 8u))) * (2.0 / 127.0 * a); } }
   }
   var w = (M * vec4f(p, 1.0)).xyz;
-  if (b.z >= 0x80000000u) { let s = aux[b.z & 0x1fffffffu]; let q = unpack4x8unorm(s.z); let at = vec4u(s.x & 0xffffu, s.x >> 16u, s.y & 0xffffu, s.y >> 16u); for (var j = 0u; j < 4u; j++) { let m = s.w + at[j]; w += (now[m].xyz - goal[m * 2u].xyz) * q[j]; }  /* Between the net's points too, where they are far apart; a turned-up hem's inner face stays inside its outer one. Only a skirt has legs to clear (person.ts sends none otherwise). */ let side = sideOf(r.xyz, b.w); w = outsideLegs(w, side, b.w, select(0.003, 0.006, dot((M * vec4f(n, 0.0)).xyz, side) > 0.0)); }
+  if (b.z >= 0x80000000u) { let s = aux[b.z & 0x1fffffffu]; let q = unpack4x8unorm(s.z); let at = vec4u(s.x & 0xffffu, s.x >> 16u, s.y & 0xffffu, s.y >> 16u); for (var j = 0u; j < 4u; j++) { let m = s.w + at[j]; w += (now[m].xyz - goal[m * 2u].xyz) * q[j]; }  /* Between the net's points too, where they are far apart; a turned-up hem's inner face stays inside its outer one. Only a skirt has legs to clear (person.ts sends none otherwise). */ let side = sideOf(r.xyz, b.w); w = outsideLegs(w, side, b.w, select(0.003, 0.006, dot((M * vec4f(n, 0.0)).xyz, side) > 0.0), 0.1); /* The net is clear already: a corner that would go further is a spike. */ }
   posed[i] = vec4f(w, packed(normalize((M * vec4f(n, 0.0)).xyz)));
 }`;
 /** The cloth's surface directions, from where its points have got to: this is what makes folds catch the light. */
@@ -92,5 +86,5 @@ export const DRAPE = LINK + /* wgsl */ `
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= arrayLength(&cloth)) { return; } let i = cloth[id.x]; let k = (bind[i].z & 0x1fffffffu) + 1u; let me = posed[i]; var n = vec3f(0.0); var first = vec3f(0.0); var last = vec3f(0.0); var have = false;
   for (var j = 0u; j < 8u; j++) { let v = aux[k + j / 4u][j & 3u]; if (v == 0xffffffffu) { break; } let d = posed[v].xyz - me.xyz; if (have) { n += cross(last, d); } last = d; have = true; }
-  let l = length(n); if (l < 1e-9) { return; } n /= l; let old = unpacked(me.w); if (dot(n, old) < 0.0) { n = -n; } posed[i].w = packed(normalize(mix(old, n, 0.9)));
+  let l = length(n); if (l < 1e-9) { return; } n /= l; let old = unpacked(me.w); if (dot(n, old) < 0.0) { n = -n; } /* Hanging quietly it keeps more of the smooth folds it was made with: the net's own are coarse in low sun. */ posed[i].w = packed(normalize(mix(old, n, mix(0.9, 0.6, smoothstep(0.7, 0.95, dot(n, old))))));
 }`;
