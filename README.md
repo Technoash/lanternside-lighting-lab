@@ -3,8 +3,8 @@
 A small browser town for trying out rendering: ray-traced light for the sun, lamps, bounce and reflections, worked out live with nothing baked, on WebGPU (with an older WebGL2 path beside it). Two people walk about in it, with strand hair, simulated clothes, moving faces and recorded movement.
 
 ![Two people outside a café in summer clothes, in afternoon sun](docs/people.jpg)
-![The high street late in the day](docs/street.jpg)
-![The same street on a wet night, lit by its lamps and windows](docs/night.jpg)
+![The high street in the afternoon, from behind the person played](docs/street.jpg)
+![The high street after rain at night, its windows and signs in the wet road](docs/night.jpg)
 
 Every light, shadow and reflection in these is traced as the frame is drawn, then brought up to 1920 × 1080 by FSR 3.
 
