@@ -46,10 +46,12 @@ fn cropped(p: vec3f) -> vec4f { let c = F.stillVP * vec4f(p, 1.0); let uv = (c.x
 export const HAIR_BODY = PLACE + /* wgsl */ `
 @vertex fn vs(@location(0) p: vec3f) -> @builtin(position) vec4f { return cropped(p); }
 @fragment fn fs() -> @location(0) vec4f { return vec4f(0.0); }`;
-/** Every drawn hair is a ribbon that follows three guides, with a little of its own mind. */
-export const HAIR_DRAW = SURFACE_WGSL + PLACE + /* wgsl */ `
-struct Hair { root: vec4f, ids: vec2u, w: f32, pad: f32 };
-struct Out { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) along: vec3f, @location(2) sky: vec4f, @location(3) lamp: vec3f, @location(4) way: vec3f, @location(5) s: f32, @location(6) @interpolate(flat) own: vec4f, @location(7) cover: f32 };
+/**
+ * Every drawn hair follows three guides, with a little of its own mind. Its curve and its light are worked out here once
+ * a point, and only read when it is drawn: the ribbon's two sides, its slope and every sample of a pixel share the answer.
+ */
+export const HAIR_TYPES = "struct Hair { root: vec4f, ids: vec2u, w: f32, pad: f32 };";
+export const HAIR_SHAPE = SURFACE_WGSL + /* wgsl */ `
 fn rand(i: u32) -> f32 { var x = i * 747796405u + 2891336453u; x = ((x >> ((x >> 28u) + 4u)) ^ x) * 277803737u; return f32((x >> 22u) ^ x) / 4294967296.0; }
 fn guide(g: u32, t: f32) -> vec3f { let i = min(u32(t), ${POINTS - 2}u); let f = t - f32(i); let k = g * ${POINTS}u + i; let b = now[k].xyz; let c = now[k + 1u].xyz; let a = select(2.0 * b - c, now[k - 1u].xyz, i > 0u); let d = select(2.0 * c - b, now[min(k + 2u, g * ${POINTS}u + ${POINTS - 1}u)].xyz, i < ${POINTS - 2}u); return 0.5 * (2.0 * b + (c - a) * f + (2.0 * a - 5.0 * b + 4.0 * c - d) * f * f + (3.0 * b - a - 3.0 * c + d) * f * f * f); }
 fn point(h: Hair, n: u32, s: f32, fixedHair: bool) -> vec3f {
@@ -58,12 +60,6 @@ fn point(h: Hair, n: u32, s: f32, fixedHair: bool) -> vec3f {
   // Drawn together in locks toward the tip, waving a little, with the odd one that goes its own way.
   let lock = floor(rand(n * 7u) * 3.0); let stray = select(1.0, 5.0, rand(n * 3u + 1u) > 0.965); let turn = rand(n * 5u + 2u) * 6.283; let wave = 0.0022 * s * stray + 0.0035 * s * s; let phase = s * (9.0 + 4.0 * rand(a * 11u)) + rand(a * 13u) * 6.283 + turn * 0.25;
   return p + ((F.head[u32(h.pad)] * vec4f(h.root.xyz, 1.0)).xyz - r) * mix(1.0, 0.42 + 0.1 * lock, s) + vec3f(sin(phase), 0.35 * sin(phase * 1.7 + turn), cos(phase)) * wave + vec3f(cos(turn), 0.0, sin(turn)) * 0.004 * s * (stray - 1.0) * 0.6;
-}
-@vertex fn vs(@builtin(instance_index) n: u32, @builtin(vertex_index) i: u32) -> Out {
-  var v: Out; let h = hairs[n]; let fixedHair = (h.ids.x & 0xffffu) >= u32(F.hair.w); let s0 = f32(i / 2u) / ${STEPS}.0; let end = select(0.80 + 0.20 * rand(n + 9u), 1.0, fixedHair); let s = s0 * end; let p = point(h, n, s, fixedHair); let q = point(h, n, min(1.0, s + 0.02), fixedHair) - point(h, n, max(0.0, s - 0.02), fixedHair);
-  v.along = normalize(q + vec3f(1e-7)); let view = F.eye.xyz - p; let dist = length(view); let side = normalize(cross(v.along, view)); let wide = select(0.00021 / F.wind.w, 0.00018, fixedHair) * (1.0 - 0.75 * s0 * s0); let px = dist * 2.0 / (F.stillVP[1].y * F.size.w) * 1.15 / max(length(vec2f(1.0)), 1.0);
-  let drawn = max(wide, px * 0.9); v.cover = wide / drawn; let e = f32(i & 1u) - 0.5; v.at = p + side * drawn * e; v.clip = cropped(v.at);
-  let k = ((h.ids.x & 0xffffu) * ${POINTS}u + min(u32(s * ${POINTS - 1}.0), ${POINTS - 1}u)) * 3u; let k2 = ((h.ids.x >> 16u) * ${POINTS}u + min(u32(s * ${POINTS - 1}.0), ${POINTS - 1}u)) * 3u; v.sky = (lit[k] + lit[k2]) * 0.5; v.lamp = (lit[k + 1u].rgb + lit[k2 + 1u].rgb) * 0.5; v.way = lit[k + 2u].xyz + lit[k2 + 2u].xyz; v.s = s0; v.own = vec4f(rand(n + 101u), rand(n + 203u), f32(n), h.pad); return v;
 }
 fn bell(b: f32, x: f32) -> f32 { return exp(-0.5 * x * x / (b * b)) / (2.5066 * b); }
 fn fresnel(c: f32) -> f32 { return 0.0466 + 0.9534 * pow(1.0 - saturate(c), 5.0); }
@@ -77,16 +73,35 @@ fn strand(L: vec3f, V: vec3f, T: vec3f, C: vec3f) -> vec3f {
 }
 // Light that has been through many hairs has no direction left but keeps their colour.
 fn scattered(L: vec3f, V: vec3f, T: vec3f, C: vec3f) -> vec3f { let n = normalize(V - T * dot(V, T)); let wrap = saturate((dot(n, L) + 1.0) * 0.25); let kay = sqrt(saturate(1.0 - dot(T, L) * dot(T, L))); return pow(C, vec3f(0.62)) * (wrap * 0.33 + kay * 0.12) * 0.62; }
+// Light in 32 bits: three numbers of nine bits under one power of two.
+fn packed(c0: vec3f) -> u32 { let c = clamp(c0, vec3f(0.0), vec3f(6.0e4)); let top = max(c.r, max(c.g, c.b)); let e = clamp(i32(floor(log2(max(top, 1e-9)))) + 1, -15, 16); let q = vec3u(min(round(c * exp2(f32(9 - e))), vec3f(511.0))); return q.r | (q.g << 9u) | (q.b << 18u) | (u32(e + 15) << 27u); }
+@compute @workgroup_size(32) fn main(@builtin(global_invocation_id) id: vec3u) {
+  let n = id.x; let last = arrayLength(&hairs); let loose = u32(F.wind.w * f32(last)); if (n >= last) { return; } let h = hairs[n]; let brow = (h.ids.x & 0xffffu) >= u32(F.hair.w); if (!brow && n > loose + 64u) { return; }
+  let end = select(0.80 + 0.20 * rand(n + 9u), 1.0, brow); let own = rand(n + 101u); let dye = F.face[u32(h.pad) * 4u + 3u].rgb; var P: array<vec3f, ${STEPS + 1}>; for (var i = 0u; i <= ${STEPS}u; i++) { P[i] = point(h, n, f32(i) / ${STEPS}.0 * end, brow); }
+  // Cropped hair points every way: its glints would be sparks, not a sheen.
+  let shine = select(1.0, 0.30, h.pad > 0.5); let key = F.keyColour.rgb * 3.1416;
+  for (var i = 0u; i <= ${STEPS}u; i++) {
+    let s0 = f32(i) / ${STEPS}.0; let at = min(u32(s0 * end * ${POINTS - 1}.0), ${POINTS - 1}u); let k = ((h.ids.x & 0xffffu) * ${POINTS}u + at) * 3u; let k2 = ((h.ids.x >> 16u) * ${POINTS}u + at) * 3u; let sky = (lit[k] + lit[k2]) * 0.5; let way = lit[k + 2u].xyz + lit[k2 + 2u].xyz;
+    let T = normalize(P[min(i + 1u, ${STEPS}u)] - P[max(i, 1u) - 1u] + vec3f(1e-7)); let V = normalize(F.eye.xyz - P[i]); var C = dye * (0.72 + 0.56 * own) * mix(0.72, 1.25, s0 * s0); if (brow) { C = min(dye * 0.30, vec3f(0.02)); }
+    var c = sky.rgb * pow(C, vec3f(0.6)) * 0.95 + key * sky.w * (strand(F.keyDir.xyz, V, T, C) * shine + scattered(F.keyDir.xyz, V, T, C)); let w = length(way); if (w > 1e-6) { let L = way / w; c += (lit[k + 1u].rgb + lit[k2 + 1u].rgb) * 0.5 * 3.1416 * (strand(L, V, T, C) * shine + scattered(L, V, T, C)); }
+    strands[n * ${STEPS + 1}u + i] = vec4u(bitcast<vec3u>(P[i]), packed(c * select(1.0, 0.35, brow)));
+  }
+}`;
+export const HAIR_DRAW = SURFACE_WGSL + PLACE + /* wgsl */ `
+struct Out { @builtin(position) clip: vec4f, @location(0) light: vec3f, @location(1) cover: f32, @location(2) @interpolate(flat) own: vec2f };
+fn rand(i: u32) -> f32 { var x = i * 747796405u + 2891336453u; x = ((x >> ((x >> 28u) + 4u)) ^ x) * 277803737u; return f32((x >> 22u) ^ x) / 4294967296.0; }
+fn spot(n: u32, i: u32) -> vec3f { return bitcast<vec3f>(strands[n * ${STEPS + 1}u + i].xyz); }
+@vertex fn vs(@builtin(instance_index) n: u32, @builtin(vertex_index) v0: u32) -> Out {
+  var v: Out; let i = v0 / 2u; let me = strands[n * ${STEPS + 1}u + i]; let p = bitcast<vec3f>(me.xyz); let T = normalize(spot(n, min(i + 1u, ${STEPS}u)) - spot(n, max(i, 1u) - 1u) + vec3f(1e-7)); let s0 = f32(i) / ${STEPS}.0;
+  let view = F.eye.xyz - p; let dist = length(view); let side = normalize(cross(T, view)); let wide = select(0.00021 / F.wind.w, 0.00018, n >= ${"${count}"}u) * (1.0 - 0.75 * s0 * s0); let px = dist * 2.0 / (F.stillVP[1].y * F.size.w) * 1.15;
+  let drawn = max(wide, px * 0.9); v.cover = wide / drawn; v.clip = cropped(p + side * drawn * (f32(v0 & 1u) - 0.5)); v.light = vec3f(vec3u(me.w, me.w >> 9u, me.w >> 18u) & vec3u(511u)) * exp2(f32(i32(me.w >> 27u) - 24)); v.own = vec2f(rand(n + 101u), rand(n + 203u)); return v;
+}
 struct Seen { @location(0) colour: vec4f, @builtin(sample_mask) mask: u32 };
 @fragment fn fs(v: Out) -> Seen {
-  let uv = F.crop.xy + vec2f(v.clip.x, v.clip.y) / vec2f(textureDimensions(size)) * F.crop.zw; let there = textureLoad(gDepth, clamp(vec2i(uv * F.size.xy), vec2i(0), vec2i(F.size.xy) - 1), 0);
   // Something well in front of her hides the hair: the drawn frame knows.
-  let toEye = F.eye.xyz - v.at; let dist = length(toEye); if (there < 1.0 && viewDepthOf(there) < viewDepthOf(v.clip.z) - 0.4) { discard; }
-  let V = toEye / dist; let T = normalize(v.along); let brow = v.own.z >= ${"${count}"}.0; let dye = F.face[u32(v.own.w) * 4u + 3u].rgb; var C = dye * (0.72 + 0.56 * v.own.x) * mix(0.72, 1.25, v.s * v.s); if (brow) { C = min(dye * 0.30, vec3f(0.02)); }
-  // Cropped hair points every way: its glints would be sparks, not a sheen.
-  let shine = select(1.0, 0.30, v.own.w > 0.5); var c = v.sky.rgb * pow(C, vec3f(0.6)) * 0.95; let key = F.keyColour.rgb * 3.1416 * v.sky.w; c += key * (strand(F.keyDir.xyz, V, T, C) * shine + scattered(F.keyDir.xyz, V, T, C)); let w = length(v.way); if (w > 1e-6) { let L = v.way / w; c += v.lamp * 3.1416 * (strand(L, V, T, C) * shine + scattered(L, V, T, C)); }
+  let uv = F.crop.xy + vec2f(v.clip.x, v.clip.y) / vec2f(textureDimensions(size)) * F.crop.zw; let there = textureLoad(gDepth, clamp(vec2i(uv * F.size.xy), vec2i(0), vec2i(F.size.xy) - 1), 0); if (there < 1.0 && viewDepthOf(there) < viewDepthOf(v.clip.z) - 0.4) { discard; }
   // Thinner than a pixel: cover some of its samples, and always the same ones, so it does not twinkle.
-  if (brow) { c *= 0.35; } let on = v.cover * smoothstep(1.02, 0.86, 0.0) * 4.0 + v.own.y; let n = u32(clamp(floor(on), 0.0, 4.0)); let first = u32(v.own.x * 4.0); var mask = 0u; for (var i = 0u; i < n; i++) { mask |= 1u << ((first + i) & 3u); } return Seen(vec4f(c, 1.0), mask);
+  let n = u32(clamp(floor(v.cover * 4.0 + v.own.y), 0.0, 4.0)); let first = u32(v.own.x * 4.0); var mask = 0u; for (var i = 0u; i < n; i++) { mask |= 1u << ((first + i) & 3u); } return Seen(vec4f(v.light, 1.0), mask);
 }`;
 
 /** Light spreads under skin, red furthest: each skin pixel takes the light of the skin round it. The colour goes on after, so freckles stay sharp. */
@@ -101,17 +116,20 @@ fn isSkin(p: vec2i) -> bool { return abs(decodeSurface(textureLoad(gColour, p, 0
   }
   let own = d.rgb + b.rgb; let k = vec3f(0.10); textureStore(oDirect, at, vec4f(max((sum + own * k) / (total + k) - b.rgb, -b.rgb), d.a));
 }`;
-/** What the skin's own thin oil adds, once light has met colour. */
+/** A haze ray is certain once its light would be this fraction of white on the screen. */
+const ONE_IN = 160;
 export const HAZE = SURFACE_WGSL + RAYS_WGSL(256) + /* wgsl */ `
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
   let half = textureDimensions(oHaze); if (any(id.xy >= half)) { return; } let at = min(vec2i(id.xy) * 2 + vec2i(i32(F.eye.w) & 1, (i32(F.eye.w) >> 1u) & 1), vec2i(F.size.xy) - 1); let uv = (vec2f(at) + 0.5) / F.size.xy; let depth = textureLoad(gDepth, at, 0); let W = worldAt(uv, min(depth, 0.99999)); var d = W - F.eye.xyz; let whole = length(d); d /= whole; let far = min(whole, 70.0);
-  seed(vec2u(at) + vec2u(131u, 71u), u32(F.eye.w)); let thick = F.air.y; let g = dot(d, F.keyDir.xyz); let ahead = 0.75 * (0.35 + 0.65 * 0.51 / pow(1.49 - 1.4 * g, 1.5)); var S = vec3f(0.0); let u = spread(vec2f(at) + 0.5, F.eye.w);
+  seed(vec2u(at) + vec2u(131u, 71u), u32(F.eye.w)); let thick = F.air.y; let g = dot(d, F.keyDir.xyz); let ahead = 0.75 * (0.35 + 0.65 * 0.51 / pow(1.49 - 1.4 * g, 1.5)); var S = vec3f(0.0); let u = spread(vec2f(at) + 0.5, F.eye.w); let open = F.ground.w;
   // Three places along the way, a different three each frame, closer together near the eye. At each: does the sun reach it, does a lamp?
   for (var i = 0; i < 3; i++) {
     let a = (f32(i) + u) / 3.0; let t = far * a * a; let dt = far * 2.0 * a / 3.0; let P = F.eye.xyz + d * t; let low = exp(-max(0.0, P.y - F.eye.y) * 0.05); var L = probeLight(P, vec3f(0.0, 1.0, 0.0), 0.0) * 0.8;
-    if (F.keyDir.y > -0.02) { L += F.keyColour.rgb * ahead * transmitted(P, coneDir(F.keyDir.xyz, vec2f(rnd(), rnd()), F.horizon.w), 3000.0); }
-    let l = pickLamp(P, vec3f(0.0), rnd()); if (l.ok) { let e = l.at - P; let r = length(e); if (r > 0.3) { L += min(l.e, vec3f(14.0)) * 0.32 * transmitted(P, e / r, r - 0.3); } }
-    S += L * thick * low * exp(-thick * t) * dt;
+    // A ray is only fired as often as its light could show, and counts for the more when it is: the same on average, for a fraction of the rays.
+    let here = thick * low * exp(-thick * t) * dt; let seen = here * open * ${ONE_IN};
+    if (F.keyDir.y > -0.02) { let k = F.keyColour.rgb * ahead; let p = clamp(dot(k, vec3f(0.33)) * seen, 0.14, 1.0); if (rnd() < p) { L += k / p * transmitted(P, coneDir(F.keyDir.xyz, vec2f(rnd(), rnd()), F.horizon.w), 3000.0); } }
+    let l = pickLamp(P, vec3f(0.0), rnd()); if (l.ok) { let e = l.at - P; let r = length(e); let k = min(l.e, vec3f(14.0)) * 0.32; let p = clamp(dot(k, vec3f(0.33)) * seen, 0.14, 1.0); if (r > 0.3 && rnd() < p) { L += k / p * transmitted(P, e / r, r - 0.3); } }
+    S += L * here;
   }
   var now = vec4f(min(S, vec3f(8.0)), exp(-thick * far)); let near = F.prevVP * vec4f(F.eye.xyz + d * min(whole, 18.0), 1.0); let was = near.xy / near.w * 0.5 + 0.5; if (F.flags.x < 0.5 && near.w > 0.0 && all(was > vec2f(0.0)) && all(was < vec2f(1.0))) { now = mix(textureSampleLevel(hazeWas, linear, was, 0.0), now, 0.07); } textureStore(oHaze, id.xy, now);
 }`;

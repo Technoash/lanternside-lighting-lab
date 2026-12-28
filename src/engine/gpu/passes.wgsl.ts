@@ -49,9 +49,9 @@ const traced = SURFACE_WGSL + RAYS_WGSL() + PIXEL;
 /** Every ray a pixel fires, in one shader: the shape of the WebGL pass. */
 export const RAYS_ONE = traced + /* wgsl */ `
 ${HEAD}
-  let p = pixelAt(at); var D = vec3f(0.0); var B = vec4f(0.0); var R = vec3f(0.0);
-  if (!p.sky) { seed(id.xy, u32(F.eye.w)); let n = i32(F.topOffset.w); for (var i = 0; i < n; i++) { D += direct(p, i); B += bounced(p, i); } D /= f32(n); B /= f32(n); if (glossy(p)) { R = mirrored(p); } }
-  textureStore(oDirect, at, vec4f(D, 1.0)); textureStore(oBounce, at, B); textureStore(oMirror, at, vec4f(R, 0.0));
+  let p = pixelAt(at); var D = vec3f(0.0); var B = vec4f(0.0); var R = vec4f(0.0);
+  if (!p.sky) { seed(id.xy, u32(F.eye.w)); let n = i32(F.topOffset.w); for (var i = 0; i < n; i++) { D += direct(p, i); B += bounced(p, i); } D /= f32(n); B /= f32(n); if (glossy(p)) { R = vec4f(mirrored(p), 1.0); } }
+  textureStore(oDirect, at, vec4f(D, 1.0)); textureStore(oBounce, at, B); textureStore(oMirror, at, R);
 }`;
 /** The same rays as three jobs, so each kind runs beside its own kind, and reflections only where something is glossy. */
 export const RAYS_DIRECT = traced + /* wgsl */ `
@@ -74,7 +74,7 @@ export const MIRROR_ARGS = /* wgsl */ `@compute @workgroup_size(1) fn main() { l
 export const RAYS_MIRROR = traced + /* wgsl */ `
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= todoCount.count) { return; } let q = list[id.x]; let at = vec2i(i32(q & 0xffffu), i32(q >> 16u));
-  seed(vec2u(at) + vec2u(0u, 4099u), u32(F.eye.w)); textureStore(oMirror, at, vec4f(mirrored(pixelAt(at)), 0.0));
+  seed(vec2u(at) + vec2u(0u, 4099u), u32(F.eye.w)); textureStore(oMirror, at, vec4f(mirrored(pixelAt(at)), 1.0));
 }`;
 
 /**
@@ -95,8 +95,10 @@ fn turn(at: vec2i) -> u32 { let a = array<u32, 4>(0u, 3u, 2u, 1u); return a[(at.
         let c = clamp(vec2i(floor(uv * size)), vec2i(0), vec2i(size) - 1); let was = dot(F.prevDepthRow, vec4f(worldAt(uv0, depth), 1.0));
         if (abs(textureLoad(pBounce, c, 0).a - was) < 0.04 * was + 0.08 + 0.3 * length(m) * was) { n = textureLoad(pDirect, c, 0).a; nb = textureLoad(pMirror, c, 0).a; stir = textureLoad(pStir, c, 0).r; }
       }
-      let t = (turn(at) + u32(F.eye.w)) & 3u; let quarter = t == 0u; let half = (t & 1u) == 0u;
-      want = vec3<bool>(n < 14.0 || stir > 0.04 || quarter, nb < 6.0 || (nb < 12.0 && half) || quarter, F.flags.z > 0.5 && coat.rough < 0.4 && coat.glow == 0.0);
+      let t = (turn(at) + u32(F.eye.w)) & 3u; let quarter = t == 0u; let half = (t & 1u) == 0u; var gloss = F.flags.z > 0.5 && coat.rough < 0.4 && coat.glow == 0.0;
+      // A settled reflection is asked for by turns: every other frame, or every fourth where so little of it shows (looking down at a wet road).
+      if (gloss) { let k = 1.0 - abs(dot(normalize(worldAt(uv0, depth) - F.eye.xyz), octDecode(textureLoad(gMotion, at, 0).xy))); let faint = k * k * k * k * k < 0.06; if (n >= 10.0) { gloss = select(half, quarter, faint); } else if (faint && n >= 4.0) { gloss = half; } }
+      want = vec3<bool>(n < 14.0 || stir > 0.04 || quarter, nb < 6.0 || (nb < 12.0 && half) || quarter, gloss);
     }
     textureStore(oDirect, at, vec4f(0.0)); textureStore(oBounce, at, vec4f(0.0)); textureStore(oMirror, at, vec4f(0.0));
   }
@@ -112,7 +114,7 @@ const listed = (k: number, body: string): string => traced + /* wgsl */ `
 }`;
 export const LIST_DIRECT = listed(0, "seed(vec2u(at), u32(F.eye.w)); var D = vec3f(0.0); for (var i = 0; i < n; i++) { D += direct(p, i); } textureStore(oDirect, at, vec4f(D / f32(n), 1.0));");
 export const LIST_BOUNCE = listed(1, "seed(vec2u(at) + vec2u(4099u, 0u), u32(F.eye.w)); var B = vec4f(0.0); for (var i = 0; i < n; i++) { B += bounced(p, i); } textureStore(oBounce, at, vec4f(B.rgb / f32(n), 1.0));");
-export const LIST_MIRROR = listed(2, "seed(vec2u(at) + vec2u(0u, 4099u), u32(F.eye.w)); textureStore(oMirror, at, vec4f(mirrored(p), 0.0));");
+export const LIST_MIRROR = listed(2, "seed(vec2u(at) + vec2u(0u, 4099u), u32(F.eye.w)); textureStore(oMirror, at, vec4f(mirrored(p), 1.0));");
 
 const PATTERN = /* wgsl */ `
 fn probeRay(i: i32, row: u32) -> vec3f {
@@ -155,10 +157,10 @@ fn cell(o: vec2i) -> u32 { let c = spot + o + ${reach}; return u32(c.y * ${w} + 
 const WORK = HEAD.replace(/^.*?\{/, "fn work(id: vec3u) {");
 export const joinWgsl = (shared: boolean): string => SURFACE_WGSL + RATE + /* wgsl */ `
 fn inFrame(c: vec2i) -> vec2i { return clamp(c, vec2i(0), vec2i(F.size.xy) - 1); }
-${shared ? block(2, [{ name: "nearD", type: "vec4f", read: "textureLoad(tDirect, c, 0)" }, { name: "nearR", type: "vec3f", read: "textureLoad(tMirror, c, 0).rgb" }]) + WORK : HEAD}
+${shared ? block(2, [{ name: "nearD", type: "vec4f", read: "textureLoad(tDirect, c, 0)" }, { name: "nearR", type: "vec4f", read: "textureLoad(tMirror, c, 0)" }]) + WORK : HEAD}
   let size = F.size.xy; let raw = textureLoad(gDepth, at, 0); let m = textureLoad(gMotion, at, 0);
   if (raw >= 1.0) { textureStore(oDirect, at, vec4f(0.0, 0.0, 0.0, 1.0)); textureStore(oBounce, at, vec4f(0.0, 0.0, 0.0, 1e4)); textureStore(oMirror, at, vec4f(0.0)); textureStore(oStir, at, vec4f(0.0)); return; }
-  let d4 = textureLoad(tDirect, at, 0); var d = d4.rgb; let fired = d4.a > 0.5; let smart = F.low.w > 0.5; var r = textureLoad(tMirror, at, 0).rgb; let z = viewDepthOf(raw);
+  let d4 = textureLoad(tDirect, at, 0); var d = d4.rgb; let fired = d4.a > 0.5; let smart = F.low.w > 0.5; let r4 = textureLoad(tMirror, at, 0); var r = r4.rgb; let shone = r4.a > 0.5; let z = viewDepthOf(raw);
   // At a lower rate only some pixels had a bounce ray this frame: the rest keep what they remember.
   let rated = F.low.z > 1.5 || smart; let lo = bounceLow(at); let b4 = textureLoad(tBounce, lo, 0); let got = all(bounceAt(lo) == at) && (!smart || b4.a > 0.5); var b = vec3f(0.0); if (got) { b = b4.rgb; }
   // How far away this point was from last frame's camera: what its memory should say.
@@ -173,16 +175,16 @@ ${shared ? block(2, [{ name: "nearD", type: "vec4f", read: "textureLoad(tDirect,
   } }
   var n = 1.0; var nb = select(0.0, 1.0, got);
   // What the neighbourhood's direct light is this frame, and how much it varies there.
-  var a = vec3f(0.0); var a2 = vec3f(0.0); var k = vec3f(0.0); var k2 = vec3f(0.0); var count = 0.0;
-  for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) { ${shared ? "let e = cell(vec2i(x, y)); let s = nearD[e];" : "let c = inFrame(at + vec2i(x, y)); let s = textureLoad(tDirect, c, 0);"} a += s.rgb * s.a; a2 += s.rgb * s.rgb * s.a; count += s.a; if (abs(x) < 2 && abs(y) < 2) { let t = ${shared ? "nearR[e]" : "textureLoad(tMirror, c, 0).rgb"}; k += t; k2 += t * t; } } }
-  a /= max(count, 1.0); let sd = sqrt(max(a2 / max(count, 1.0) - a * a, vec3f(0.0))); if (!fired) { d = a; }
+  var a = vec3f(0.0); var a2 = vec3f(0.0); var k = vec3f(0.0); var k2 = vec3f(0.0); var count = 0.0; var kn = 0.0;
+  for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) { ${shared ? "let e = cell(vec2i(x, y)); let s = nearD[e];" : "let c = inFrame(at + vec2i(x, y)); let s = textureLoad(tDirect, c, 0);"} a += s.rgb * s.a; a2 += s.rgb * s.rgb * s.a; count += s.a; if (abs(x) < 2 && abs(y) < 2) { let t = ${shared ? "nearR[e]" : "textureLoad(tMirror, c, 0)"}; k += t.rgb * t.a; k2 += t.rgb * t.rgb * t.a; kn += t.a; } } }
+  a /= max(count, 1.0); let sd = sqrt(max(a2 / max(count, 1.0) - a * a, vec3f(0.0))); if (!fired) { d = a; } k /= max(kn, 1.0); if (!shone) { r = k; }
   textureStore(oStir, at, vec4f(dot(sd, vec3f(0.33)) / (dot(a, vec3f(0.33)) + 0.01), 0.0, 0.0, 0.0));
   if (total > 0.02) {
     hd /= total; hb /= total; hr /= total; n = min(hd.a + select(0.0, 1.0, fired), 64.0); nb = min(hr.a + nb, 64.0);
     // Direct light may really have changed (a shadow went by): keep memory within what the neighbourhood shows.
     let kept = select(hd.rgb, clamp(hd.rgb, a - sd * 1.1 - 0.004, a + sd * 1.1 + 0.004), count > 0.5);
-    k /= 9.0; let kd = sqrt(max(k2 / 9.0 - k * k, vec3f(0.0))); let mirror = clamp(hr.rgb, k - kd * 1.5 - 0.01, k + kd * 1.5 + 0.01);
-    if (fired) { d = mix(kept, d, 1.0 / clamp(n, 1.0, 14.0)); } else { d = kept; } if (!rated) { b = mix(hb.rgb, b, 1.0 / min(n, 40.0)); } else if (got) { b = mix(hb.rgb, b, 1.0 / clamp(nb, 1.0, select(40.0 / F.low.z, 14.0, smart))); } else { b = hb.rgb; } r = mix(mirror, r, 1.0 / clamp(n, 1.0, 10.0));
+    let kd = sqrt(max(k2 / max(kn, 1.0) - k * k, vec3f(0.0))); let mirror = select(hr.rgb, clamp(hr.rgb, k - kd * 1.5 - 0.01, k + kd * 1.5 + 0.01), kn > 1.5);
+    if (fired) { d = mix(kept, d, 1.0 / clamp(n, 1.0, 14.0)); } else { d = kept; } if (!rated) { b = mix(hb.rgb, b, 1.0 / min(n, 40.0)); } else if (got) { b = mix(hb.rgb, b, 1.0 / clamp(nb, 1.0, select(40.0 / F.low.z, 14.0, smart))); } else { b = hb.rgb; } if (shone) { r = mix(mirror, r, 1.0 / clamp(n, 1.0, 10.0)); } else { r = mirror; }
   }
   if (nb < 0.5) {
     // No bounce ray here and none remembered (just uncovered): borrow from the nearest pixels that had one, on a like surface.
