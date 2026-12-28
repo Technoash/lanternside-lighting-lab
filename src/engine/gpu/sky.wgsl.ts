@@ -51,9 +51,12 @@ fn squeeze(x: f32, a: f32, b: f32, c: f32, d: f32) -> f32 { return c + (clamp(x,
 /** How thick the cloud is at a place on the pattern (metres, wind already taken off) and a height. */
 fn thick(q: vec2f, h: f32, fine: bool) -> f32 {
   let k = (h - ${BASE}.0) / ${TOP - BASE}.0; if (k <= 0.0 || k >= 1.0) { return 0.0; } let cover = NOW.build.x; let p = vec3f(q.x, h, q.y);
-  let where_ = textureSampleLevel(noise, skySamp, vec3f(q.x / ${SPAN}.0, 0.13, q.y / ${SPAN}.0), 0.0).a; let lot = saturate(where_ + (cover - 0.5) * 1.15); let tall = mix(0.35, 1.0, smoothstep(0.45, 0.85, lot));
+  let where_ = textureSampleLevel(noise, skySamp, vec3f(q.x / ${SPAN}.0, 0.13, q.y / ${SPAN}.0), 0.0).a; let shut = saturate(cover * 3.0 - 2.0); /* The big masses are broken up by smaller gaps, which is what makes the sun come and go. */ let gaps = textureSampleLevel(noise, skySamp, vec3f(q.x / ${SPAN / 4}.0, 0.71, q.y / ${SPAN / 4}.0), 0.0).a - 0.5; let lot = saturate(where_ + gaps * 0.80 * (1.0 - shut) + (cover - 0.5) * 1.6); if (lot <= 0.30 && cover <= 1.0) { return 0.0; } let tall = mix(0.35, 1.0, smoothstep(0.45, 0.85, lot));
   let shape = smoothstep(0.0, 0.10, k) * (1.0 - smoothstep(tall * 0.55, tall, k)); if (shape <= 0.0) { return 0.0; }
-  let n = textureSampleLevel(noise, skySamp, p / vec3f(3072.0, 2600.0, 3072.0), 0.0); var d = saturate(squeeze(n.r * shape, 1.0 - lot * 0.92, 1.0, 0.0, 1.0)) * smoothstep(0.30, 0.55, lot); if (d <= 0.0 || !fine) { return max(d, max(0.0, cover - 1.0) * shape); }
+  let n = textureSampleLevel(noise, skySamp, p / vec3f(3072.0, 2600.0, 3072.0), 0.0); var d = saturate(squeeze(n.r * shape, 1.0 - lot * 0.92, 1.0, 0.0, 1.0)) * smoothstep(0.30, 0.55, lot);
+  // Some are a veil the sun shines through, some shut it off.
+  if (d > 0.0) { let body = textureSampleLevel(noise, skySamp, vec3f(q.x / ${SPAN / 2}.0, 0.37, q.y / ${SPAN / 2}.0), 0.0).a; d *= exp2(mix(mix(-4.4, 0.8, saturate((body - 0.30 + (cover - 0.5) * 0.25) / 0.34)), 0.3, shut)); }
+  if (d <= 0.0 || !fine) { return max(d, max(0.0, cover - 1.0) * shape); }
   let e = textureSampleLevel(noise, skySamp, p / 768.0 + vec3f(0.0, n.b * 0.05, 0.0), 0.0); let nib = mix(1.0 - e.g, e.b, saturate(k * 4.0)); d = saturate(squeeze(d, nib * 0.34, 1.0, 0.0, 1.0)); return max(d, max(0.0, cover - 1.0) * shape) /* past 1 it closes over: a rain cloud has no gaps */;
 }`;
 /** The clouds, all round, a strip at a time: light toward the eye, and what they let through. */
@@ -85,8 +88,8 @@ export const NIGHT_WGSL = /* wgsl */ `fn night(d: vec3f) -> vec3f { return mix(F
 /** Their shadow on the ground, over one repeat of the pattern. */
 export const CLOUD_SHADE = SETUP + DENSITY + /* wgsl */ `
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
-  let size = vec2f(textureDimensions(oShade)); let q = (vec2f(id.xy) + 0.5) / size * ${SPAN}.0; let L = F.keyDir.xyz; let slope = L.xz / max(L.y, 0.12); var deep = 0.0; let dh = ${TOP - BASE}.0 / 10.0; for (var i = 0; i < 10; i++) { let h = (f32(i) + 0.5) * dh; deep += thick(q + slope * h, ${BASE}.0 + h, false) * dh / max(L.y, 0.2); }
-  textureStore(oShade, id.xy, vec4f(mix(0.10 * saturate(1.0 - (NOW.build.x - 1.0) * 2.6), 1.0, exp(-deep * 0.016)), 0.0, 0.0, 1.0));
+  let size = vec2f(textureDimensions(oShade)); let q = (vec2f(id.xy) + 0.5) / size * ${SPAN}.0; let L = F.keyDir.xyz; let slope = L.xz / max(L.y, 0.12); var deep = 0.0; let dh = ${TOP - BASE}.0 / 14.0; for (var i = 0; i < 14; i++) { let h = (f32(i) + 0.5) * dh; deep += thick(q + slope * h, ${BASE}.0 + h, true) * dh / max(L.y, 0.2); }
+  textureStore(oShade, id.xy, vec4f(mix(0.04 * saturate(1.0 - (NOW.build.x - 1.0) * 2.6), 1.0, exp(-deep * 0.022)), 0.0, 0.0, 1.0));
 }`;
 /** Air and clouds together, small and soft: what a ray sees when it leaves the town. Alpha: how much sun gets through on the whole. */
 export const SKY_MAP = DOME_WGSL + /* wgsl */ `
