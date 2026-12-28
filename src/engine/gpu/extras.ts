@@ -22,7 +22,7 @@ export class Extras {
     const make = (n: string, l: string[], c: string): Kernel => new Kernel(d, n, l, c), G = ["tex:gColour", "tex:gMotion", "depth:gDepth"];
     this.k = {
       move: make("hair", ["F", "rest<array<vec4f>", "away<array<vec4f>", "now=array<vec4f>", "was=array<vec4f>"], X.HAIR_MOVE), light: make("hair light", [...RAY, "now<array<vec4f>", "lit=array<vec4f>"], X.HAIR_LIGHT), shape: new Kernel(d, "hair shape", ["F", "now<array<vec4f>", "lit<array<vec4f>", "hairs<array<Hair>", "strands=array<vec4u>"], X.HAIR_SHAPE, X.HAIR_TYPES),
-      skin: make("skin", ["F", "tex:gColour", "tex:tDirect", "tex:tBounce", "out:oDirect"], X.SKIN), haze: make("haze", [...RAY, "depth:gDepth", "tex:hazeWas", "samp:linear", "out:oHaze"], X.HAZE), air: make("air", ["F", ...G, "tex:lit", "tex:haze", "tex:tDirect", "tex:tBounce", "out:oLit"], X.AIR),
+      skin: make("skin", ["F", "tex:gColour", "tex:tDirect", "tex:tBounce", "out:oDirect"], X.SKIN), haze: make("haze", [...RAY, "depth:gDepth", "tex:gMotion", "tex:hazeWas", "samp:linear", "out:oHaze"], X.HAZE), air: make("air", ["F", ...G, "tex:lit", "tex:haze", "tex:tDirect", "tex:tBounce", "out:oLit"], X.AIR),
       halve: make("glow down", ["tex:above", "samp:linear", "out:oHalf"], "@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) { let size = textureDimensions(oHalf); if (any(id.xy >= size)) { return; } let uv = (vec2f(id.xy) + 0.5) / vec2f(size); let t = 0.5 / vec2f(size); var c = vec3f(0.0); for (var i = 0; i < 4; i++) { c += min(textureSampleLevel(above, linear, uv + (vec2f(f32(i & 1), f32(i >> 1u)) - 0.5) * t, 0.0).rgb, vec3f(24.0)); } textureStore(oHalf, id.xy, vec4f(c * 0.25, 1.0)); }"),
       lens: make("lens", ["F", "tex:half_", "tex:gMotion", "depth:gDepth", "eye4<vec4f", "samp:linear", "out:oBlur"], X.LENS), rise: make("glow up", ["tex:here", "tex:below", "samp:linear", "out:oHalf"], X.GLOW_UP),
     };
@@ -65,7 +65,7 @@ export class Extras {
   }
   /** Light spread under the skin: stands in for the direct light where the colour goes on. */
   spread(p: GPUComputePassEncoder, X_: number, Y: number, set: Set_): void { this.k.skin!.run(p, { F: this.F, ...set, oDirect: this.skin.view }, X_, Y); }
-  hazeStep(part: Part, ray: Set_, depth: GPUTextureView): void { const [now, was] = this.haze as [Sheet, Sheet]; part("haze", (p) => this.k.haze!.run(p, { ...ray, gDepth: depth, hazeWas: was.view, linear: this.linear, oHaze: now.view }, Math.ceil(now.w / 8), Math.ceil(now.h / 8))); }
+  hazeStep(part: Part, ray: Set_, depth: GPUTextureView, motion: GPUTextureView): void { const [now, was] = this.haze as [Sheet, Sheet]; part("haze", (p) => this.k.haze!.run(p, { ...ray, gDepth: depth, gMotion: motion, hazeWas: was.view, linear: this.linear, oHaze: now.view }, Math.ceil(now.w / 8), Math.ceil(now.h / 8))); }
   air(p: GPUComputePassEncoder, X_: number, Y: number, haze: boolean, set: Set_): void { this.k.air!.run(p, { F: this.F, ...set, haze: haze ? this.haze[0]!.view : this.blank, oLit: this.lit.view }, X_, Y); if (haze) this.haze.reverse(); }
   glow(p: GPUComputePassEncoder, picture: GPUTextureView): void {
     const n = (t: Sheet, i: number): [number, number] => [Math.ceil(Math.max(1, t.w >> i) / 8), Math.ceil(Math.max(1, t.h >> i) / 8)], { linear } = this; for (let i = 0; i < LEVELS; i++) this.k.halve!.run(p, { above: i ? this.down.mips[i - 1]! : picture, linear, oHalf: this.down.mips[i]! }, ...n(this.down, i));

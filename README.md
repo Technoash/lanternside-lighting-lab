@@ -36,6 +36,6 @@ The hour runs, clouds take the sun away and give it back, and rain wets the stre
 - `tools/person/` how bodies, clothes, hair and recordings are packed
 - `src/audio/` the sound: made in code, placed in the town, mixed at `/desk.html` ([docs/SOUND.md](docs/SOUND.md))
 - `src/app/` the camera, the film crew, the controller and the panel
-- `scripts/film.mjs` and `scripts/clip.mjs` pictures and films without a screen; `scripts/walk.ts` tests walking without a graphics card; `camera.mjs`, `places.mjs`, `solid.mjs`, `crew.mjs`, `steps.mjs` and `clouds.mjs` each check one thing against a running server
+- `scripts/film.mjs` and `scripts/clip.mjs` pictures and films without a screen; `scripts/walk.ts` tests walking without a graphics card; `camera.mjs`, `places.mjs`, `solid.mjs`, `crew.mjs`, `steps.mjs` and `clouds.mjs` each check one thing, and `scenarios.mjs` thirty moments of light and weather, against a running server
 
 See [NOTICE.md](NOTICE.md) for the work of others in here.

@@ -127,19 +127,20 @@ const ONE_IN = 160;
 export const HAZE = SURFACE_WGSL + RAYS_WGSL(256) + /* wgsl */ `
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
   let half = textureDimensions(oHaze); if (any(id.xy >= half)) { return; } let at = min(vec2i(id.xy) * 2 + vec2i(i32(F.eye.w) & 1, (i32(F.eye.w) >> 1u) & 1), vec2i(F.size.xy) - 1); let uv = (vec2f(at) + 0.5) / F.size.xy; let depth = textureLoad(gDepth, at, 0); let W = worldAt(uv, min(depth, 0.99999)); var d = W - F.eye.xyz; let whole = length(d); d /= whole; let far = min(whole, 70.0);
-  seed(vec2u(at) + vec2u(131u, 71u), u32(F.eye.w)); let thick = F.air.y; let g = dot(d, F.keyDir.xyz); let ahead = 0.75 * (0.35 + 0.65 * 0.51 / pow(1.49 - 1.4 * g, 1.5)); var S = vec3f(0.0); let turn = u32(F.eye.w); let u = fract(spread(vec2f(id.xy) + 0.5, 0.0) + f32(turn * 2654435769u) / 4294967296.0); let u2 = fract(spread(vec2f(id.yx) + 17.5, 0.0) + f32(turn * 3242174889u) / 4294967296.0); let open = F.ground.w;
+  seed(vec2u(at) + vec2u(131u, 71u), u32(F.eye.w)); let thick = F.air.y; let g = dot(d, F.keyDir.xyz); let ahead = 0.75 * (0.35 + 0.65 * 0.51 / pow(1.49 - 1.4 * g, 1.5)); var S = vec3f(0.0); var most = 0.0; let turn = u32(F.eye.w); let u = fract(spread(vec2f(id.xy) + 0.5, 0.0) + f32(turn * 2654435769u) / 4294967296.0); let u2 = fract(spread(vec2f(id.yx) + 17.5, 0.0) + f32(turn * 3242174889u) / 4294967296.0); let open = F.ground.w;
   // Three places along the way, a different three each frame, closer together near the eye. At each: does the sun reach it, does a lamp?
   for (var i = 0; i < 3; i++) {
-    let a = (f32(i) + u) / 3.0; let t = far * a * a; let dt = far * 2.0 * a / 3.0; let P = F.eye.xyz + d * t; let low = exp(-max(0.0, P.y - F.eye.y) * 0.05); var L = probeLight(P, vec3f(0.0, 1.0, 0.0), 0.0) * 0.8;
+    let a = (f32(i) + u) / 3.0; let t = far * a * a; let dt = far * 2.0 * a / 3.0; let P = F.eye.xyz + d * t; let low = exp(-max(0.0, P.y - F.eye.y) * 0.05); var L = probeLight(P, vec3f(0.0, 1.0, 0.0), 0.0) * 0.8; var could = dot(L, vec3f(0.33));
     // A ray is only fired as often as its light could show, and counts for the more when it is: the same on average, for a fraction of the rays.
     let here = thick * low * exp(-thick * t) * dt; let seen = here * open * ${ONE_IN};
-    if (F.keyDir.y > -0.02) { let k = F.keyColour.rgb * ahead; let p = clamp(dot(k, vec3f(0.33)) * seen, 0.25, 1.0); if (rnd() < p) { L += k / p * cloudOver(P) * transmitted(P, coneDir(F.keyDir.xyz, vec2f(rnd(), rnd()), F.horizon.w), 3000.0); } }
-    let l = pickLamp(P, vec3f(0.0), fract(u2 + f32(i) * 0.61803)); if (l.ok) { let e = l.at - P; let r = length(e); let k = min(l.e, vec3f(14.0)) * 0.32; let p = clamp(dot(k, vec3f(0.33)) * seen, 0.4, 1.0); if (r > 0.3 && rnd() < p) { L += k / p * transmitted(P, e / r, r - 0.3); } }
-    S += L * here;
+    if (F.keyDir.y > -0.02) { let k = F.keyColour.rgb * ahead; could += dot(k, vec3f(0.33)); let p = clamp(dot(k, vec3f(0.33)) * seen, 0.25, 1.0); if (rnd() < p) { L += k / p * cloudOver(P) * transmitted(P, coneDir(F.keyDir.xyz, vec2f(rnd(), rnd()), F.horizon.w), 3000.0); } }
+    let l = pickLamp(P, vec3f(0.0), fract(u2 + f32(i) * 0.61803)); if (l.ok) { let e = l.at - P; let r = length(e); let k = min(l.e, vec3f(14.0)) * 0.32; could += dot(k, vec3f(0.33)); let p = clamp(dot(k, vec3f(0.33)) * seen, 0.4, 1.0); if (r > 0.3 && rnd() < p) { L += k / p * transmitted(P, e / r, r - 0.3); } }
+    S += L * here; most += could * here;
   }
-  var now = vec4f(min(S, vec3f(8.0)), exp(-thick * far)); let near = F.prevVP * vec4f(F.eye.xyz + d * min(whole, 18.0), 1.0); let was = near.xy / near.w * 0.5 + 0.5; if (F.flags.x < 0.5 && near.w > 0.0 && all(was > vec2f(0.0)) && all(was < vec2f(1.0))) {
+  var now = vec4f(min(S, vec3f(8.0)), exp(-thick * far)); let near = F.prevVP * vec4f(F.eye.xyz + d * min(whole, 18.0), 1.0); let was = select(near.xy / near.w * 0.5 + 0.5, uv - textureLoad(gMotion, at, 0).zw, depth < 1.0 && whole < 18.0 /* something that moves takes the air in front of it along */); if (F.flags.x < 0.5 && near.w > 0.0 && all(was > vec2f(0.0)) && all(was < vec2f(1.0))) {
     // What was here may have been the far end of the street and is now somebody's back. How much light got through says how much air it was: keep its light, but only this much air's worth.
-    let old = textureSampleLevel(hazeWas, linear, was, 0.0); let air = (1.0 - now.a) / max(1.0 - old.a, 1e-4); let same = smoothstep(0.6, 0.9, min(air, 1.0 / max(air, 1e-4))); now = vec4f(mix(old.rgb * min(air, 4.0), now.rgb, mix(0.2, 0.05, same)), now.a);
+    let old = textureSampleLevel(hazeWas, linear, was, 0.0); let air = (1.0 - now.a) / max(1.0 - old.a, 1e-4); let same = smoothstep(0.6, 0.9, min(air, 1.0 / max(air, 1e-4))); // Headlights sweep on faster than the air forgets them: it may keep no more than every light that reaches this place now could give it with nothing in the way.
+    let kept = old.rgb * min(air, 4.0); now = vec4f(mix(kept * min(1.0, (most * 1.6 + 1e-4) / max(dot(kept, vec3f(0.33)), 1e-6)), now.rgb, mix(0.2, 0.05, same)), now.a);
   } textureStore(oHaze, id.xy, now);
 }`;
 /** How wet a place on one of the two people is, from the shoulders down: world.wgsl.ts darkens it by the same measure. */

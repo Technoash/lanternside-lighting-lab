@@ -102,7 +102,7 @@ export class Viewer {
   private lastHour = -1; private still = 0;
   setTime(hour: number): void {
     // Two seconds after the clock stops, the probes have caught up.
-    this.still = hour === this.lastHour ? this.still + 1 : 0; this.lastHour = hour; this.probes.active = this.still < 120; this.probes.blend = this.probes.active ? this.settings.follow[0]! : 0.18;
+    this.still = hour === this.lastHour ? this.still + 1 : 0; /* The clock was put somewhere else, not run on. */ { const by = Math.abs(hour - this.lastHour); if (Math.min(by, 24 - by) > 0.15) this.probes.startAfresh(); } this.lastHour = hour; this.probes.active = this.still < 120; this.probes.blend = this.probes.active ? this.settings.follow[0]! : 0.18;
     skyAt(hour, undefined, this.day); setSky(this.sky, this.day); this.lights.setTime(hour, this.day.sunElevation);
     if (this.settings.mode === "maps") { const k = this.sky.keyColour!.value as THREE.Color; this.sun.color.copy(k); this.sun.intensity = Math.PI; this.shadowFit.setDirection(this.sky.keyDir!.value); this.fill.color.copy(this.day.fillColour); this.fill.groundColor.copy(this.day.fillColour).multiplyScalar(0.4); this.fill.intensity = this.day.fill * 1.5; }
   }

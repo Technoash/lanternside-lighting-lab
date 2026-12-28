@@ -6,13 +6,13 @@ const ROOF = "2.3";
 export const DROPS = 26000, SPLASHES = 5000;
 const AT = /* wgsl */ `fn square(c: vec2i) -> u32 { let m = ((c % ${COVER}) + ${COVER}) % ${COVER}; return u32(m.y * ${COVER} + m.x); }`;
 /**
- * A quarter of the map each frame: straight down from well above, to the first thing met. The sea lies at nought.
+ * A quarter of the map each frame, or all four at once (id.z): straight down from well above, to the first thing met. The sea lies at nought.
  * After it, a second map of what stays put: somebody walking by is no roof, so a rise of less than ROOF is not believed until its square is a new one (the
  * third part says which place each square stands for). A leaf lets drips through: heights are kept to 1/256 m, and half a step more says leaf.
  */
 export const COVER_MAP = SURFACE_WGSL + RAYS_WGSL(256) + AT + /* wgsl */ `
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
-  let c = vec2i(floor(F.eye.xz * ${FINE}.0)) - ${COVER / 2} + vec2i(id.xy) * 2 + vec2i(i32(F.eye.w) & 1, (i32(F.eye.w) >> 1u) & 1); let y = F.eye.y + 60.0; let P = vec3f((f32(c.x) + 0.5) / ${FINE}.0, y, (f32(c.y) + 0.5) / ${FINE}.0);
+  let turn = i32(F.eye.w) + i32(id.z); let c = vec2i(floor(F.eye.xz * ${FINE}.0)) - ${COVER / 2} + vec2i(id.xy) * 2 + vec2i(turn & 1, (turn >> 1u) & 1); let y = F.eye.y + 60.0; let P = vec3f((f32(c.x) + 0.5) / ${FINE}.0, y, (f32(c.y) + 0.5) / ${FINE}.0);
   let h = trace(P, normalize(vec3f(0.0011, -1.0, 0.0007)), 200.0); let k = square(c); let now = select(-50.0, max(y - h.t, 0.0), h.found); top[k] = now;
   let own = f32((c.x & 4095) * 4096 + (c.y & 4095)); let was = top[k + ${COVER * COVER}u]; if (top[k + ${2 * COVER * COVER}u] != own || now < was || now > was + ${ROOF}) { top[k + ${2 * COVER * COVER}u] = own; top[k + ${COVER * COVER}u] = floor(now * 256.0) / 256.0 + select(0.0, 1.0 / 512.0, h.kind == 1u); }
 }`;

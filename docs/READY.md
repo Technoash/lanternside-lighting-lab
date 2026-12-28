@@ -23,7 +23,7 @@ That leaves about 14 ms of the 40 a frame has at 25 a second, on a wet night, fo
 
 | What | Where | Checked by |
 |---|---|---|
-| Traced sun, lamps, bounce and reflections, with a moving sun and nothing baked | `src/engine/gpu/` | `soak.mjs`, `clip.mjs` |
+| Traced sun, lamps, bounce and reflections, with a moving sun and nothing baked | `src/engine/gpu/` | `scenarios.mjs`: 30 moments against stored limits, or ten minutes in one go |
 | Clouds that take the sun away and give it back | `gpu/sky.ts` | `clouds.mjs` |
 | Rain on streets, cars, windows and people | `gpu/rain.ts` | `raincost.mjs` |
 | Grass, clover, flowers and hedges | `gpu/grass.ts` | pictures only |
@@ -37,6 +37,7 @@ Moving them: each file under `gpu/` is one pass with the numbers it needs in `Fr
 
 ## Not ready
 
+- **Reflections in puddles** trail a little behind when the view turns or the car moves.
 - **Crowd and traffic.** Good enough to test light with. Cars jump lanes at the end of a street, nobody crosses a road, and the game has its own of both.
 - **Sound.** Built, measured and running at about 0.6 ms a frame on the processor ([SOUND.md](SOUND.md)), but nobody has listened to it yet.
 - **Skirts at a run on stairs.** Up to a tenth of the calf can show from behind.

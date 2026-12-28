@@ -141,8 +141,10 @@ fn turn(at: vec2i) -> u32 { let a = array<u32, 4>(0u, 3u, 2u, 1u); return a[(at.
       }
       let t = (turn(at) + u32(F.eye.w)) & 3u; let quarter = t == 0u; let half = (t & 1u) == 0u; let water = abs(coat.rough - ${WATER_ROUGH}) < 0.003; /* Waves move under a still camera: never settled. */ var gloss = F.flags.z > 0.5 && coat.rough < 0.4 && coat.glow == 0.0;
       // A settled reflection is asked for by turns: every other frame, or every fourth where so little of it shows (looking down at a wet road).
-      if (gloss && !water && length(m * size) < 0.6) { let k = 1.0 - abs(dot(normalize(worldAt(uv0, depth) - F.eye.xyz), octDecode(textureLoad(gMotion, at, 0).xy))); let faint = k * k * k * k * k < 0.06; if (n >= 10.0) { gloss = select(half, quarter, faint); } else if (faint && n >= 4.0) { gloss = half; } }
-      want = vec3<bool>(water || n < 14.0 || stir > 0.04 || quarter, nb < 6.0 || (nb < 12.0 && half) || quarter, gloss);
+      // A car keeps its place in the picture while the street goes by in its paint: still to look at, and nothing in it settled.
+      let c4 = F.prevVP * vec4f(worldAt(uv0, depth), 1.0); let moves = length((uv0 - (c4.xy / c4.w * 0.5 + 0.5) - m) * size) > 0.75;
+      if (gloss && !water && !moves && length(m * size) < 0.6) { let k = 1.0 - abs(dot(normalize(worldAt(uv0, depth) - F.eye.xyz), octDecode(textureLoad(gMotion, at, 0).xy))); let faint = k * k * k * k * k < 0.06; if (n >= 10.0) { gloss = select(half, quarter, faint); } else if (faint && n >= 4.0) { gloss = half; } }
+      want = vec3<bool>(water || moves || n < 14.0 || stir > 0.04 || quarter, nb < 6.0 || ((moves || nb < 12.0) && half) || quarter, gloss);
     }
     textureStore(oDirect, at, vec4f(0.0)); textureStore(oBounce, at, vec4f(0.0)); textureStore(oMirror, at, vec4f(0.0));
   }
@@ -211,27 +213,30 @@ ${shared ? block(2, [{ name: "nearD", type: "vec4f", read: "textureLoad(tDirect,
   let P = worldAt(vUv, raw); let was = dot(F.prevDepthRow, vec4f(P, 1.0));
   // Something that moves by itself was not at this point last frame: its screen motion says so, and its depth then can only be guessed at.
   let water = abs(decodeSurface(textureLoad(gColour, at, 0).a).rough - ${WATER_ROUGH}) < 0.003; let c4 = F.prevVP * vec4f(P, 1.0); let moves = length((vUv - (c4.xy / c4.w * 0.5 + 0.5) - m.zw) * size) > 0.75;
-  let uv = vUv - m.zw; let p = uv * size - 0.5; let f = fract(p); let q = vec2i(floor(p)); var hd = vec4f(0.0); var hb = vec4f(0.0); var hr = vec4f(0.0); var total = 0.0;
+  let uv = vUv - m.zw; let p = uv * size - 0.5; let f = fract(p); let q = vec2i(floor(p)); var hd = vec4f(0.0); var hb = vec4f(0.0); var hr = vec4f(0.0); var ht = vec4f(0.0); var total = 0.0;
   if (F.flags.x < 0.5 && all(uv > vec2f(0.0)) && all(uv < vec2f(1.0))) { for (var i = 0; i < 4; i++) {
     let o = vec2i(i & 1, i >> 1u); let c = inFrame(q + o); let pb = textureLoad(pBounce, c, 0);
     let wt = select(1.0 - f.x, f.x, o.x == 1) * select(1.0 - f.y, f.y, o.y == 1) * step(abs(pb.a - was), select(0.0, 1.2, moves) + 0.04 * was + 0.08 + 3.0 * length(m.zw) * 0.1 * was);
-    if (wt < 0.001) { continue; } hd += textureLoad(pDirect, c, 0) * wt; hb += pb * wt; hr += textureLoad(pMirror, c, 0) * wt; total += wt;
+    if (wt < 0.001) { continue; } hd += textureLoad(pDirect, c, 0) * wt; hb += pb * wt; hr += textureLoad(pMirror, c, 0) * wt; ht += textureLoad(pStir, c, 0) * wt; total += wt;
   } }
-  let still = length(m.zw * size) < 0.6; var n = 1.0; var nb = select(0.0, 1.0, got);
+  let still = !moves && length(m.zw * size) < 0.6; var n = 1.0; var nb = select(0.0, 1.0, got);
   // What the neighbourhood's direct light is this frame, and how much it varies there.
   var a = vec3f(0.0); var a2 = vec3f(0.0); var k = vec3f(0.0); var k2 = vec3f(0.0); var count = 0.0; var kn = 0.0; var away = 0.0;
   for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) { ${shared ? "let e = cell(vec2i(x, y)); let s = nearD[e];" : "let c = inFrame(at + vec2i(x, y)); let s = textureLoad(tDirect, c, 0);"} a += s.rgb * s.a; a2 += s.rgb * s.rgb * s.a; count += s.a; if (abs(x) < 2 && abs(y) < 2) { let t = ${shared ? "nearR[e]" : "textureLoad(tMirror, c, 0)"}; let g = min(t.a, 1.0); k += t.rgb * g; k2 += t.rgb * t.rgb * g; kn += g; away += max(t.a - 1.0, 0.0) * g; } } }
   a /= max(count, 1.0); let sd = sqrt(max(a2 / max(count, 1.0) - a * a, vec3f(0.0))); if (!fired) { d = a; } k /= max(kn, 1.0); if (!shone) { r = k; }
-  textureStore(oStir, at, vec4f(dot(sd, vec3f(0.33)) / (dot(a, vec3f(0.33)) + 0.01), 0.0, 0.0, 0.0));
+  // A lamp picked by lot is noisy, and a shadow crossing its light hides in the noise: held to the memory above it would trail for half a second.
+  // The same neighbourhood remembered over a few frames and over many tells them apart: where the two part, the light has changed and what is remembered is old.
+  let la = dot(a, vec3f(0.33)); var quick = la; var slow = la; var new_ = 0.0; if (total > 0.02) { ht /= total; if (count > 0.5) { quick = mix(ht.g, la, 1.0 / min(ht.a + 1.0, 4.0)); slow = mix(ht.b, la, 1.0 / min(ht.a + 1.0, 24.0)); } else { quick = ht.g; slow = ht.b; } new_ = smoothstep(0.03, 0.12, abs(quick - slow) / (max(quick, slow) + 0.004)) * smoothstep(3.0, 8.0, ht.a); slow = mix(slow, quick, new_ * 0.25); }
+  textureStore(oStir, at, vec4f(dot(sd, vec3f(0.33)) / (la + 0.01) + new_, quick, slow, min(ht.a + 1.0, 32.0)));
   if (total > 0.02) {
     hd /= total; hb /= total; hr /= total; let seen = hr.a;
     // What a smooth surface shows does not move with the surface but as if it stood behind it, as far again: look there for last frame's.
     let coat = decodeSurface(textureLoad(gColour, at, 0).a); if (coat.rough < 0.3 && kn > 0.5) {
       let c5 = F.prevVP * vec4f(P + normalize(P - F.eye.xyz) * (away / kn) * (1.0 - smoothstep(0.12, 0.3, coat.rough)), 1.0); let vr = c5.xy / c5.w * 0.5 + 0.5; let pr = vr * size - 0.5; let fr = fract(pr); let qr = vec2i(floor(pr)); var hs = vec3f(0.0); var ts = 0.0;
       if (c5.w > 0.0 && all(vr > vec2f(0.0)) && all(vr < vec2f(1.0))) { for (var i = 0; i < 4; i++) { let o = vec2i(i & 1, i >> 1u); let c = inFrame(qr + o); let wt = select(1.0 - fr.x, fr.x, o.x == 1) * select(1.0 - fr.y, fr.y, o.y == 1) * step(abs(textureLoad(pBounce, c, 0).a - was), 0.35 * was); hs += textureLoad(pMirror, c, 0).rgb * wt; ts += wt; } }
-      if (ts > 0.05) { hr = vec4f(hs / ts, seen); } } n = min(hd.a + select(0.0, 1.0, fired), 64.0); nb = min(hr.a + nb, 64.0);
+      if (ts > 0.05) { hr = vec4f(hs / ts, seen); } } n = min(hd.a + select(0.0, 1.0, fired), mix(64.0, 4.0, new_)); nb = min(hr.a + nb, 64.0);
     // Direct light may really have changed (a shadow went by): keep memory within what the neighbourhood shows.
-    let kept = select(hd.rgb, clamp(hd.rgb, a - sd * 1.1 - 0.004, a + sd * 1.1 + 0.004), count > 0.5);
+    let kept = mix(select(hd.rgb, clamp(hd.rgb, a - sd * 1.1 - 0.004, a + sd * 1.1 + 0.004), count > 0.5), a, select(0.0, 0.35 * new_, count > 0.5));
     let kd = sqrt(max(k2 / max(kn, 1.0) - k * k, vec3f(0.0))); /* A settled one is held more loosely: a rough pane's rays scatter, and memory kept close to nine of them crawls as they do. */ let loose = select(1.5, 3.5, still && hd.a > 20.0); let mirror = select(hr.rgb, clamp(hr.rgb, k - kd * loose - 0.01, k + kd * loose + 0.01), kn > 1.5);
     if (fired) { d = mix(kept, d, 1.0 / clamp(n, 1.0, select(select(14.0, select(28.0, F.low.w, smart), still), 4.0, water))); } else { d = kept; } if (!rated) { b = mix(hb.rgb, b, 1.0 / min(n, 40.0)); } else if (got) { b = mix(hb.rgb, b, 1.0 / clamp(nb, 1.0, select(40.0 / F.low.z, 14.0, smart))); } else { b = hb.rgb; } if (shone) { r = mix(mirror, r, 1.0 / clamp(n, 1.0, select(select(10.0, 28.0, still), 2.0, water))); } else { r = mirror; }
   }
@@ -252,17 +257,20 @@ ${near ? block(stride, [{ name: "nearD", type: "vec3f", read: "textureLoad(tDire
   // Depth changes along the surface too: judge a neighbour against the slope, not against this pixel.
   let zx = textureLoad(tBounce, inFrame(at + vec2i(1, 0)), 0).a - b.a; let zxb = b.a - textureLoad(tBounce, inFrame(at - vec2i(1, 0)), 0).a; let zy = textureLoad(tBounce, inFrame(at + vec2i(0, 1)), 0).a - b.a; let zyb = b.a - textureLoad(tBounce, inFrame(at - vec2i(0, 1)), 0).a;
   let slope = vec2f(select(zxb, zx, abs(zx) < abs(zxb)), select(zyb, zy, abs(zy) < abs(zyb)));
-  var sumD = d.rgb; var sumB = b.rgb; var sumR = r.rgb; var wd = 1.0; var wb = 1.0; var wr = 1.0; let tight = F.more.z > 0.5;${stride < 3 ? " var m1 = 0.0; var m2 = 0.0; var mw = 0.0;" : ""}
+  var sumD = d.rgb; var sumB = b.rgb; var sumR = r.rgb; var wd = 1.0; var wb = 1.0; var wr = 1.0; let tight = F.more.z > 0.5;${stride < 3 ? " var m1 = 0.0; var m2 = 0.0; var mw = 0.0; var q1 = 0.0; var q2 = 0.0; var g1 = 0.0; var g2 = 0.0; var gw = 0.0;" : ""}
   for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
     if (x == 0 && y == 0) { continue; } let o = vec2i(x, y) * ${stride}; let c = at + o; if (any(c < vec2i(0)) || any(c >= vec2i(F.size.xy))) { continue; }
     ${near ? "let e0 = cell(o); let sb = nearB[e0]; let sn = nearN[e0];" : "let sb = textureLoad(tBounce, c, 0); let sn = octDecode(textureLoad(gMotion, c, 0).xy);"} let f2 = max(0.0, dot(N, sn)) * max(0.0, dot(N, sn)); let f4 = f2 * f2; let f8 = f4 * f4;
     let w = select(0.36, 0.6, x == 0 || y == 0) * f8 * f8 * f8 * exp(-abs(sb.a - b.a - dot(slope, vec2f(o))) / (0.01 * b.a + 0.02 * ${stride}.0)); if (w < 0.003) { continue; }
     let s = ${near ? "nearD[e0]" : "textureLoad(tDirect, c, 0).rgb"}; let ls = dot(s, ${L3}); let e = w * exp(-abs(ls - ld) / (sd * (max(ld, ls * min(1.0, 4.0 / n)) + 0.02)))${stride > 2 ? " * clamp(6.0 / n, 0.15, 1.0)" : ""}; sumD += s * e; wd += e;
     // Judged against the brighter of the two, or one unlucky black pixel would refuse all its neighbours and stay black.
-    let lsb = dot(sb.rgb, ${L3}); var k = w; if (tight) { k = w${stride > 1 ? " * clamp(10.0 / nB, 0.06, 1.0)" : ""} * exp(-abs(lsb - lb) / ((0.12 + 3.0 / nB) * max(lb, lsb) + 0.004)); } sumB += sb.rgb * k; wb += k;${stride < 3 ? " m1 += lsb * w; m2 += lsb * lsb * w; mw += w;" : ""}
-    ${stride < 3 ? "if (coat.rough < 0.4) { let g = w * clamp(coat.rough * coat.rough * 16.0 + 1.2 / n, 0.0, 1.0); sumR += textureLoad(tMirror, c, 0).rgb * g; wr += g; }" : ""}
+    let lsb = dot(sb.rgb, ${L3}); var k = w; if (tight) { k = w${stride > 1 ? " * clamp(10.0 / nB, 0.06, 1.0)" : ""} * exp(-abs(lsb - lb) / ((0.12 + 3.0 / nB) * max(lb, lsb) + 0.004)); } sumB += sb.rgb * k; wb += k;${stride < 3 ? " m1 += lsb * w; m2 += lsb * lsb * w; mw += w; q1 += ls * w; q2 += ls * ls * w;" : ""}
+    ${stride < 3 ? "if (coat.rough < 0.4) { let g = w * clamp(coat.rough * coat.rough * 16.0 + 1.2 / n, 0.0, 1.0); let sr = textureLoad(tMirror, c, 0).rgb; sumR += sr * g; wr += g; let lr = dot(sr, vec3f(0.33)); g1 += lr * w; g2 += lr * lr * w; gw += w; }" : ""}
   } }
-  ${stride < 3 ? "/* One ray in a thousand finds a lamp, and its pixel then matches nobody and is left alone, a speck: bring it back among its own surface. */ if (mw > 1.2) { m1 /= mw; let far = 0.7 * sqrt(max(m2 / mw - m1 * m1, 0.0)) + 0.02 * m1; sumB += b.rgb * (clamp(lb, m1 - far, m1 + far) / max(lb, 1e-5) - 1.0); }" : ""}
+  ${stride < 3 ? `/* One ray in a thousand finds a lamp, and its pixel then matches nobody and is left alone, a speck: bring it back among its own surface. */ if (mw > 1.2) { m1 /= mw; let far = 0.7 * sqrt(max(m2 / mw - m1 * m1, 0.0)) + 0.02 * m1; sumB += b.rgb * (clamp(lb, m1 - far, m1 + far) / max(lb, 1e-5) - 1.0);
+    // The same for a lamp seldom drawn or seldom in sight, and for what shines. The longer a pixel has been watched the more it is believed: a sliver of sun is no speck.
+    q1 /= mw; let farD = (0.9 + n * 0.07) * sqrt(max(q2 / mw - q1 * q1, 0.0)) + 0.04 * q1; sumD += d.rgb * (min(ld, q1 + farD) / max(ld, 1e-5) - 1.0);
+    if (gw > 1.2) { g1 /= gw; let lr = dot(r.rgb, vec3f(0.33)); let farR = (1.2 + n * 0.12) * sqrt(max(g2 / gw - g1 * g1, 0.0)) + 0.06 * g1; sumR += r.rgb * (min(lr, g1 + farR) / max(lr, 1e-5) - 1.0); } }` : ""}
   textureStore(oDirect, at, vec4f(sumD / wd, n)); textureStore(oBounce, at, vec4f(sumB / wb, b.a)); textureStore(oMirror, at, vec4f(sumR / wr, r.a));
 }`; };
 export const COMPOSE = SURFACE_WGSL + SKY_WGSL + SKY_VIEW_WGSL + /* wgsl */ `

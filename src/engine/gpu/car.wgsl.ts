@@ -59,5 +59,5 @@ fn carSkin(more: i32, l: vec3f, t: vec3f, paint: vec3f, glow: vec3f, glass: vec4
 export const CAR_USE = /* wgsl */ `var dent = 0.0; let fine = length(fwidth(v.own)); if (more >= ${CAR_SIDE} && more <= ${CAR_TOP}) {
     let s = carSkin(more, v.own, v.tint, m.colour.rgb, m.glow.rgb, m.car, normalize(v.ownN), fine); let V = normalize(F.eye.xyz - v.at); let facing = abs(dot(normalize(v.n), V)); c = s.c; e = s.e; rough_ = s.rough; dent = s.dent;
     // Flakes in the paint: brighter face on, darker edge on.
-    if (all(s.c == m.colour.rgb)) { c *= 0.62 + 0.62 * facing * facing; c += vec3f(0.05) * step(0.985, hash2(floor(v.own.xy * 900.0) + floor(v.own.z * 900.0))) * facing; }
+    if (all(s.c == m.colour.rgb)) { c *= 0.62 + 0.62 * facing * facing; /* Each a millimetre: from further off than they can be told apart, their average, or the few a pixel happens to land on stand out as a grid of dots. */ c += vec3f(0.05) * mix(0.015, step(0.985, hash2(floor(v.own.xy * 900.0) + floor(v.own.z * 900.0))), 1.0 - smoothstep(0.4, 1.0, fine * 900.0)) * facing; }
   }`;

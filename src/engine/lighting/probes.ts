@@ -107,7 +107,7 @@ export class ProbeCache {
   readonly uniforms: Record<string, THREE.IUniform>;
   private readonly store = target(); private readonly copy = target();
   private readonly rayTarget = new THREE.WebGLRenderTarget(RAYS, ROWS, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
-  readonly rowBlend = new Float32Array(ROWS); readonly rowData = new Float32Array(ROWS * 4); private readonly rows = new THREE.DataTexture(this.rowData, 64, ROWS / 64, THREE.RGBAFormat, THREE.FloatType);
+  readonly rowBlend = new Float32Array(PER * RINGS); readonly rowData = new Float32Array(PER * RINGS * 4); private readonly rows = new THREE.DataTexture(this.rowData.subarray(0, ROWS * 4), 64, ROWS / 64, THREE.RGBAFormat, THREE.FloatType);
   readonly origin = SPACING.map(() => new THREE.Vector3(1e9));
   /** `origin` as three sends an ivec3 array: plain numbers in a row. Given vectors it sends zeros and says nothing. */
   private readonly originInts = new Int32Array(RINGS * 3);
@@ -116,6 +116,14 @@ export class ProbeCache {
   private readonly points: THREE.Points[]; private readonly probes: THREE.BufferAttribute[]; private readonly rowOf: THREE.BufferAttribute[]; private readonly scene = new THREE.Scene(); private readonly camera = new THREE.Camera();
   private readonly copyScene = new THREE.Scene(); private readonly traceScene = new THREE.Scene(); private readonly seedFrame = { value: 0 };
   waiting = 0;
+  /**
+   * After a jump, to another place or another hour, everything held is light from somewhere else, and eased toward the truth
+   * a few hundred at a time it would hang about for seconds. So for a few frames every probe is asked at once, starting from
+   * the dark: how far each goes toward its answer, frame by frame. Each frame is one more bounce, and a closed room needs them all;
+   * and the sky's own small map is only right after four (gpu/sky.ts). WebGPU only; `empty` is true on the first.
+   */
+  private rush: number[] = []; empty = false;
+  startAfresh(): void { this.rush = [1, 1, 1, 1, 1, 1, 0.5, 0.34]; }
   constructor(shared: Record<string, THREE.IUniform>) {
     this.uniforms = { probe0: { value: this.copy.textures[0] }, probe1: { value: this.copy.textures[1] }, probe2: { value: this.copy.textures[2] }, probe3: { value: this.copy.textures[3] }, probe4: { value: this.copy.textures[4] }, probeOrigin: { value: this.originInts } };
     const flat = "void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }", quad = (scene: THREE.Scene, m: THREE.ShaderMaterial): void => { const q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), m); q.frustumCulled = false; scene.add(q); };
@@ -146,11 +154,15 @@ export class ProbeCache {
   /** Every probe is out of date: the store they were kept in is not the one about to be read. */
   forget(): void { this.age.fill(NEW); }
   /** Choose this frame's probes: how many, their places in `rowData`, and how far each moves toward its new answer in `rowBlend`. */
-  schedule(eye: THREE.Vector3, frame: number): number {
-    if (this.frozen) return 0;
+  schedule(eye: THREE.Vector3, frame: number, atOnce = false): number {
+    if (this.frozen) return 0; this.empty = false;
     for (let r = 0; r < RINGS; r++) {
       const sp = SPACING[r]!, o = this.origin[r]!, x = Math.round(eye.x / sp - DIM[0] / 2), y = Math.max(r === 0 ? -1e6 : Math.floor(-6 / sp), Math.round(eye.y / sp - DIM[1] * 0.4)), z = Math.round(eye.z / sp - DIM[2] / 2);
-      if (o.x !== x || o.y !== y || o.z !== z) { o.set(x, y, z); this.originInts.set([x, y, z], r * 3); this.place(r); }
+      if (r === 0 && atOnce && Math.max(Math.abs(o.x - x), Math.abs(o.y - y), Math.abs(o.z - z)) > 6) this.startAfresh(); if (o.x !== x || o.y !== y || o.z !== z) { o.set(x, y, z); this.originInts.set([x, y, z], r * 3); this.place(r); }
+    }
+    const go = atOnce ? this.rush.shift() : 0; if (go) {
+      this.empty = this.rush.length === 7; const { held, rowData, rowBlend } = this, n = this.age.length; for (let s = 0; s < n; s++) { rowData[s * 4] = held[s * 3]!; rowData[s * 4 + 1] = held[s * 3 + 1]!; rowData[s * 4 + 2] = held[s * 3 + 2]!; rowData[s * 4 + 3] = (s / PER) | 0; rowBlend[s] = go; }
+      this.age.fill(0); this.waiting = 0; this.seedFrame.value = frame % 65536; return n;
     }
     // The most overdue first, found by counting into bins (a full sort of 17,280 every frame cost more than some whole passes).
     const { age, weight, key, counts, held } = this, n = age.length; let waiting = 0; counts.fill(0);
