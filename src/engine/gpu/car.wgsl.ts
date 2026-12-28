@@ -2,7 +2,7 @@
 // floor, nose toward -z. town/car.ts makes the shape; the two agree on the arches, the belt line and the windows.
 /** Material.more.z: the sides, the band the side windows are in, and the bonnet, screens and roof. */
 export const CAR_SIDE = 20, CAR_BAND = 21, CAR_TOP = 22;
-/** Needs hash2. Before what glows is settled. m.glow.r is on when its lamps are, m.glow.g when it brakes. */
+/** Needs hash2. Before what glows is settled. m.glow.r is on when its lamps are, m.glow.g when it brakes, m.glow.b when it goes backwards. */
 export const CAR_WGSL = /* wgsl */ `
 fn rect(p: vec2f, c: vec2f, h: vec2f, r: f32) -> f32 { let q = abs(p - c) - h + r; return length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - r; }
 // Three letters, a gap and three figures, five dots by seven each, smoothed between the dots. Figures first in the list; no I, O, Q or Z, which read as figures.
@@ -31,19 +31,19 @@ fn carSkin(more: i32, l: vec3f, t: vec3f, paint: vec3f, glow: vec3f, glass: vec4
     let up = t.x * t.y; let down = (1.0 - t.x) * t.y; let rear = glass.w - 0.30 - up * 0.95; let e = min(min(up - 0.010, down - 0.020), min(rear - l.z, l.z - glass.x - 0.16)); if (t.y > 0.075 && e > 0.0) { s.c = black; s.rough = 0.045; let post = min(abs(l.z - 0.30 + up * 0.10), abs(l.z - glass.w + 0.78 + up * 0.55)); let frame = min(e, post - 0.022); if (frame < 0.014) { s.c = vec3f(0.006); s.rough = 0.12; } } else if (t.y > 0.075 && e > -0.010) { s.c = vec3f(0.30); s.rough = 0.16; }
     else if (l.z > -0.70 && l.z < 1.1) { gap = min(abs(l.z - 0.30 + up * 0.10), 1.0); }
   } else {
-    let wz = min(abs(l.z + 1.32), abs(l.z - 1.30)); let arch = length(vec2f(wz, l.y - 0.312)); if (x > 0.5 && arch < 0.375 && side) { discard; } let lip = arch - 0.375; let skirt = l.y < 0.30 || (lip < 0.032 && side);
+    let wz = min(abs(l.z + 1.32), abs(l.z - 1.30)); let arch = length(vec2f(wz, l.y - 0.312)); if (x > 0.5 && arch < 0.375) { discard; } let lip = arch - 0.375; let skirt = l.y < 0.30 || (lip < 0.032 && side);
     let end = select(-l.z, l.z, l.z > 0.0); let nose = l.z < 0.0; let y0 = select(0.0, 0.10, glass.w > 2.0); // the tall one sits higher
     if (skirt) { s.c = vec3f(0.022); s.rough = 0.62; }
     else if (side && end < 1.75) {
       // Doors, handles, a filler flap.
       gap = min(min(abs(l.z + 0.78 - (l.y - 0.6) * 0.10), abs(l.z - 0.30)), select(1.0, abs(l.z - 1.02 + (l.y - 0.55) * 0.35), l.y > 0.45)); if (l.z > -0.74 && l.z < 1.05) { gap = min(gap, abs(l.y - 0.335)); }
       for (var i = 0; i < 2; i++) { let h = rect(l.zy, vec2f(select(0.13, 0.80, i == 1), 0.805 + y0 * 1.5), vec2f(0.095, 0.014), 0.013); if (h < 0.0) { s.dent = 0.9 * sign(l.y - 0.805 - y0 * 1.5); s.c = paint * 0.95; } else if (h < 0.010) { s.c = paint * 0.35; } }
-      if (l.x > 0.0) { gap = min(gap, abs(rect(l.zy, vec2f(1.42, 0.80 + y0), vec2f(0.075, 0.07), 0.03))); } if (abs(rect(l.zy, vec2f(-1.76, 0.60 + y0), vec2f(0.03, 0.010), 0.008)) < 0.004) { s.c = vec3f(0.6, 0.25, 0.02); }
+      if (l.x > 0.0) { gap = min(gap, abs(rect(l.zy, vec2f(1.42, 0.80 + y0), vec2f(0.075, 0.07), 0.03))); } if (rect(l.zy, vec2f(-1.68, 0.60 + y0), vec2f(0.03, 0.010), 0.008) < 0.003) { s.c = vec3f(0.6, 0.25, 0.02); }
     } else {
       let lampY = select(0.755, 0.655, nose) + y0 * 1.4; let inner = select(0.36, 0.42, nose); let outer = select(0.95, 0.93, nose); let slope = (x - inner) * select(0.06, 0.10, nose); let d = rect(vec2f(x, l.y - slope), vec2f((inner + outer) * 0.5, lampY), vec2f((outer - inner) * 0.5, select(0.062, 0.050, nose)), 0.028); let along = end > select(1.80, 1.74, nose);
       if (d < 0.0 && along) {
         let q = vec2f(x, l.y - slope - lampY); s.rough = 0.05; if (nose) { let eye = min(length(q - vec2f(0.56, 0.0)), length(q - vec2f(0.70, 0.0))); s.c = mix(vec3f(0.05), vec3f(0.42), smoothstep(0.044, 0.030, eye)); let strip = abs(q.y + 0.036); if (strip < 0.007) { s.c = vec3f(0.8); s.e = vec3f(1.0, 0.98, 0.94) * 2.6; } if (glow.r > 0.0) { s.e = max(s.e, vec3f(1.0, 0.95, 0.86) * 14.0 * glow.r * smoothstep(0.038, 0.020, eye)); } }
-        else { let rib = smoothstep(0.25, 0.75, abs(fract(x * 38.0) - 0.5) * 2.0); s.c = vec3f(0.34, 0.006, 0.006) * (0.55 + 0.6 * rib); let bar = smoothstep(0.050, 0.030, abs(q.y)) * smoothstep(0.0, -0.014, d); if (glow.r > 0.0) { s.e = vec3f(1.0, 0.012, 0.006) * 1.1 * glow.r * bar * (0.5 + 0.5 * rib); } if (glow.g > 0.0) { s.e = max(s.e, vec3f(1.0, 0.014, 0.007) * 3.0 * bar); } if (x < inner + 0.12 && abs(q.y) < 0.020) { s.c = vec3f(0.55); s.e *= 0.1; } }
+        else { let rib = smoothstep(0.25, 0.75, abs(fract(x * 38.0) - 0.5) * 2.0); s.c = vec3f(0.34, 0.006, 0.006) * (0.55 + 0.6 * rib); let bar = smoothstep(0.050, 0.030, abs(q.y)) * smoothstep(0.0, -0.014, d); if (glow.r > 0.0) { s.e = vec3f(1.0, 0.012, 0.006) * 1.1 * glow.r * bar * (0.5 + 0.5 * rib); } if (glow.g > 0.0) { s.e = max(s.e, vec3f(1.0, 0.014, 0.007) * 3.0 * bar); } if (x < inner + 0.12 && abs(q.y) < 0.020) { s.c = vec3f(0.55); s.e *= 0.1; if (glow.b > 0.0) { s.e = vec3f(1.0, 0.96, 0.88) * 3.0; } } }
         s.c = mix(s.c, vec3f(0.01), smoothstep(-0.006, 0.0, d));
       } else if (d < 0.006 && along) { s.c = black; s.rough = 0.4; }
       else if (nose) {

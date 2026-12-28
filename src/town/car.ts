@@ -47,10 +47,13 @@ function body(kind: CarKind): CarPart[] {
   for (let i = 0; i < M; i++) { const a = half(zs[i]!), b = half(zs[i + 1]!); for (const x of [1, -1]) for (let j = 0; j + 1 < a.length; j++) {
     const m = (p: V): V => [p[0] * x, p[1], p[2]], strip = j < BELT ? "car.paint" : j < EDGE ? "car.side" : "car.top", h = (r: V[]): number => Math.hypot(r[EDGE]![0] - r[BELT]![0], r[EDGE]![1] - r[BELT]![1]), u = (k: number): number => (strip === "car.side" ? (k - BELT) / (EDGE - BELT) : 1), T = [[u(j), h(a), 0], [u(j), h(b), 0], [u(j + 1), h(b), 0], [u(j + 1), h(a), 0]];
     if (x > 0) s.quad(strip, m(a[j]!), m(a[j + 1]!), m(b[j + 1]!), m(b[j]!), [T[0]!, T[3]!, T[2]!, T[1]!]); else s.quad(strip, m(a[j]!), m(b[j]!), m(b[j + 1]!), m(a[j + 1]!), T);
-  } s.quad("car.dark", [-a[0]![0], a[0]![1], zs[i]!], [a[0]![0], a[0]![1], zs[i]!], [b[0]![0], b[0]![1], zs[i + 1]!], [-b[0]![0], b[0]![1], zs[i + 1]!]); }
+  }
+    // The floor. Outside the wells it is skin near a wheel, so that the wheel's opening is cut in it too.
+    const floor = (m: string, x0: number, x1: number, x2: number, x3: number): void => s.quad(m, [x0, a[0]![1], zs[i]!], [x1, a[0]![1], zs[i]!], [x2, b[0]![1], zs[i + 1]!], [x3, b[0]![1], zs[i + 1]!]), wa = a[0]![0], wb = b[0]![0];
+    if (WHEELS.some((w) => Math.abs((zs[i]! + zs[i + 1]!) / 2 - w[2]) < 0.5)) { floor("car.dark", -0.5, 0.5, 0.5, -0.5); floor("car.paint", 0.5, wa, wb, 0.5); floor("car.paint", -wa, -0.5, -0.5, -wb); } else floor("car.dark", -wa, wa, wb, -wb); }
   for (const end of [0, M]) { const r = half(zs[end]!), c: V = [0, 0.52, zs[end]! + (end ? 0.02 : -0.02)], ring = [...r, ...r.slice(0, -1).reverse().map((p): V => [-p[0], p[1], p[2]])]; ring.push(ring[0]!); for (let j = 0; j + 1 < ring.length; j++) if (end) s.tri("car.paint", c, ring[j]!, ring[j + 1]!); else s.tri("car.paint", c, ring[j + 1]!, ring[j]!); }
   // Behind each wheel, a dark well; the skin over it is cut away as it is drawn.
-  for (const [, , wz] of WHEELS.filter((w) => w[0] > 0)) for (const x of [1, -1]) { const n = 14, R = ARCH + 0.02, p = (i: number, X: number): V => { const a = -0.35 + (i / n) * (Math.PI + 0.7); return [X * x, 0.31 + Math.sin(a) * R, wz + Math.cos(a) * R]; }; for (let i = 0; i < n; i++) { const q = [p(i, 0.5), p(i, 0.885), p(i + 1, 0.885), p(i + 1, 0.5)] as const; if (x > 0) s.quad("car.dark", q[0], q[3], q[2], q[1]); else s.quad("car.dark", ...q); const c: V = [0.5 * x, 0.31, wz]; if (x > 0) s.tri("car.dark", c, p(i, 0.5), p(i + 1, 0.5)); else s.tri("car.dark", c, p(i + 1, 0.5), p(i, 0.5)); } }
+  for (const [, , wz] of WHEELS.filter((w) => w[0] > 0)) for (const x of [1, -1]) { const n = 14, R = ARCH + 0.02, p = (i: number, X: number): V => { const a = -0.29 + (i / n) * (Math.PI + 0.58), y = 0.31 + Math.sin(a) * R, low = Math.max(0, y - along(S.floor, wz)); /* No wider than the sill is there, or it hangs out below. */ return [Math.min(X, 0.755 + Math.min(low, 0.035) * 2.4 + Math.max(0, low - 0.035) * 0.36) * x, y, wz + Math.cos(a) * R]; }; for (let i = 0; i < n; i++) { const q = [p(i, 0.5), p(i, 0.885), p(i + 1, 0.885), p(i + 1, 0.5)] as const; if (x > 0) s.quad("car.dark", q[0], q[3], q[2], q[1]); else s.quad("car.dark", ...q); } const c: V = [0.5 * x, 0.31, wz]; /* Its back wall, the last piece straight across the bottom. */ for (let i = 0; i <= n; i++) { const a = p(i, 0.5), b = p(i < n ? i + 1 : 0, 0.5); if (x > 0) s.tri("car.dark", c, b, a); else s.tri("car.dark", c, a, b); } }
   const y = along(S.belt, -0.75) + 0.035, w = along(S.wide, -0.75);
   for (const x of [-1, 1]) {
     // A mirror: rounded like a pebble, its glass set in the back.
@@ -63,9 +66,9 @@ function wheel(): CarPart[] {
   const s = new Shell(), N = 40, w = 0.105, at = (i: number, r: number, x: number): V => { const a = (i / N) * Math.PI * 2; return [x, Math.cos(a) * r, Math.sin(a) * r]; };
   const tyre: [number, number][] = [[-w, 0.212], [-w - 0.008, 0.25], [-w + 0.004, 0.288], [-w + 0.028, 0.308], [0, 0.312], [w - 0.028, 0.308], [w - 0.004, 0.288], [w + 0.008, 0.25], [w, 0.212]];
   for (let i = 0; i < N; i++) {
-    for (let k = 0; k + 1 < tyre.length; k++) s.quad("car.dark", at(i, tyre[k]![1], tyre[k]![0]), at(i, tyre[k + 1]![1], tyre[k + 1]![0]), at(i + 1, tyre[k + 1]![1], tyre[k + 1]![0]), at(i + 1, tyre[k]![1], tyre[k]![0]));
+    for (let k = 0; k + 1 < tyre.length; k++) s.quad("car.dark", at(i + 1, tyre[k]![1], tyre[k]![0]), at(i + 1, tyre[k + 1]![1], tyre[k + 1]![0]), at(i, tyre[k + 1]![1], tyre[k + 1]![0]), at(i, tyre[k]![1], tyre[k]![0]));
     for (const x of [-1, 1]) {
-      const f = (m: string, r0: number, x0: number, r1: number, x1: number): void => { const q = [at(i, r0, x * x0), at(i + 1, r0, x * x0), at(i + 1, r1, x * x1), at(i, r1, x * x1)] as const; if (x > 0) s.quad(m, ...q); else s.quad(m, q[3], q[2], q[1], q[0]); };
+      const f = (m: string, r0: number, x0: number, r1: number, x1: number): void => { const q = [at(i, r0, x * x0), at(i + 1, r0, x * x0), at(i + 1, r1, x * x1), at(i, r1, x * x1)] as const; if (x < 0) s.quad(m, ...q); else s.quad(m, q[3], q[2], q[1], q[0]); };
       f("car.rim", 0.200, w + 0.001, 0.215, w + 0.004); f("car.rim", 0.186, w - 0.03, 0.200, w + 0.001); f("car.dark", 0.150, w - 0.085, 0.186, w - 0.03); f("car.disc", 0.055, w - 0.062, 0.140, w - 0.062); f("car.dark", 0.0, w - 0.075, 0.150, w - 0.085); f("car.rim", 0.0, w - 0.006, 0.030, w - 0.010); f("car.rim", 0.030, w - 0.010, 0.040, w - 0.04);
     }
   }
@@ -78,6 +81,9 @@ function wheel(): CarPart[] {
 function seenAs(mat: string, z: number, u: number, g: Shape["glass"]): string { if (mat === "car.side") return u > 0.08 && z > g[0] + 0.25 && z < g[3] - 0.3 ? "car.glass" : "car.paint"; if (mat === "car.top") return (z > g[0] && z < g[1]) || (z > g[2] && z < g[3]) ? "car.glass" : "car.paint"; return mat === "car.trim" ? "car.dark" : mat; }
 /** A part list as a ray structure, in the same format as a map tile's. */
 function trace(parts: CarPart[], glass?: Shape["glass"]): { structure: Structure; quant: Quant } {
+  // The skin over a wheel is cut away as it is drawn, so light must get in there too.
+  const open = (a: ArrayLike<number>, o: number): boolean => { const m = (k: number): number => (a[o + k]! + a[o + 3 + k]! + a[o + 6 + k]!) / 3; return Math.abs(m(0)) > 0.5 && WHEELS.some((w) => Math.hypot(m(2) - w[2], m(1) - 0.312) < ARCH); };
+  if (glass) parts = parts.map((p) => { if (p.mat !== "car.paint") return p; const geometry = new THREE.BufferGeometry(), keep: number[] = [], a = p.geometry.getAttribute("position").array; for (let i = 0; i < a.length / 3; i += 3) if (!open(a, i * 3)) keep.push(i, i + 1, i + 2); for (const n of ["position", "tint"]) { const from = p.geometry.getAttribute(n) as THREE.BufferAttribute, w = from.itemSize, to = new (from.array.constructor as Float32ArrayConstructor)(keep.length * w); keep.forEach((v, k) => { for (let c = 0; c < w; c++) to[k * w + c] = from.array[v * w + c]!; }); geometry.setAttribute(n, new THREE.BufferAttribute(to, w, from.normalized)); } return { mat: p.mat, geometry }; });
   const box = new THREE.Box3(); for (const p of parts) { p.geometry.computeBoundingBox(); box.union(p.geometry.boundingBox!); }
   const quant: Quant = { min: box.min.toArray(), size: box.max.clone().sub(box.min).toArray() }, n = parts.reduce((k, p) => k + p.geometry.getAttribute("position").count, 0);
   const positions = new Uint16Array(n * 3), index = new Uint32Array(n), attributes = new Uint16Array(n); let v = 0;

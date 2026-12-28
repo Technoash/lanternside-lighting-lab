@@ -12,13 +12,29 @@ Every light, shadow and reflection in these is traced as the frame is drawn, the
     npx tsc --noEmit                 # check
     npx vite build                   # into dist/
 
-WebGPU needs a recent Chrome or Edge. Pick a place at the top; drive, walk as either person, or fly. Shift runs, Space jumps, vaults or climbs. On a phone held sideways, the left thumb moves and the right one looks.
+WebGPU needs a recent Chrome or Edge. Pick a place at the top, then drive, walk as either person, or fly. The camera stays behind whoever you are and keeps out of walls; look about with the mouse at any time.
+
+| | Keys | Controller |
+|---|---|---|
+| Move | W A S D | left stick |
+| Look | mouse | right stick |
+| Run | Shift | click the left stick |
+| Jump, vault or climb | Space | A |
+| Drive | W, S, Space to brake | right and left triggers, A to brake |
+| In and out of the car | buttons at the top | Y |
+| Swap between the two people | buttons at the top | X |
+| Hand the camera to a film crew, and take it back | C | left trigger, on foot |
+
+The film crew picks its own shots, cuts between them and focuses its lens, while you go on steering. On a phone held sideways, the left thumb moves and the right one looks.
+
+The hour runs, clouds take the sun away and give it back, and rain wets the streets, the cars, the glass and the people. What is ready to be used elsewhere, and what a frame costs, is in [docs/READY.md](docs/READY.md).
 
 - `src/engine/gpu/` the WebGPU frame: rays, denoiser, FSR 3, hair, cloth, haze
 - `src/engine/rays/`, `src/engine/lighting/` what rays hit, the light probes, the WebGL2 passes
 - `src/engine/gpu/fabric.wgsl.ts` denim, rib, linen and the rest: threads, seams and stitching worked out in the shader, with no pictures of clothes
 - `src/town/` the town, the people, their faces, how they move and how they talk
 - `tools/person/` how bodies, clothes, hair and recordings are packed
-- `scripts/film.mjs` pictures without a screen; `scripts/walk.ts` tests walking without a graphics card
+- `src/app/` the camera, the film crew, the controller and the panel
+- `scripts/film.mjs` and `scripts/clip.mjs` pictures and films without a screen; `scripts/walk.ts` tests walking without a graphics card; `camera.mjs`, `places.mjs`, `solid.mjs`, `crew.mjs`, `steps.mjs` and `clouds.mjs` each check one thing against a running server
 
 See [NOTICE.md](NOTICE.md) for the work of others in here.
