@@ -49,3 +49,25 @@ export function leafTexture(): THREE.Texture {
   for (let t = 0; t < 34; t++) { const x = r() * S, y = r() * S, a = r() * 6.3, long = 70 + r() * 70, depth = 0.55 + 0.45 * (t / 34); for (let k = 0; k < 9; k++) { const s = (k / 8) * long, side = k % 2 ? 1 : -1, bend = Math.sin(k * 0.5) * 6; leaf(x + Math.cos(a) * s - Math.sin(a) * bend, y + Math.sin(a) * s + Math.cos(a) * bend, a + side * (0.5 + r() * 0.55), 26 + r() * 16, 215 * depth * (0.78 + r() * 0.4)); } }
   const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t;
 }
+/**
+ * Four sprays of leaves, one to each quarter, which is how the map's cards are cut. Every one is a bunch with nothing at its corners: a card is then never
+ * seen as a card, near or from so far that its leaves have run together.
+ */
+export function sprays(): HTMLCanvasElement {
+  const S = 1024, Q = S / 2, c = document.createElement("canvas"); c.width = c.height = S; const g = c.getContext("2d")!, r = rng(23), tone = (v: number, k: number): string => `rgb(${Math.min(255, v * k * 1.03)},${Math.min(255, v * k)},${Math.min(255, v * k * 0.88)})`;
+  const leaf = (x: number, y: number, a: number, l: number, v: number): void => { g.save(); g.translate(x, y); g.rotate(a); const w = l * (0.23 + r() * 0.07); for (const side of [-1, 1]) { g.fillStyle = tone(v, side < 0 ? 1 : 0.82); g.beginPath(); g.moveTo(0, 0); g.bezierCurveTo(l * 0.18, side * w * 1.1, l * 0.62, side * w * 1.05, l, 0); g.lineTo(0, 0); g.fill(); } g.strokeStyle = tone(v, 1.2); g.lineWidth = 1.2; g.beginPath(); g.moveTo(0, 0); g.lineTo(l * 0.9, 0); g.stroke(); g.restore(); };
+  for (let q = 0; q < 4; q++) {
+    const cx = ((q & 1) + 0.5) * Q, cy = ((q >> 1) + 0.5) * Q, room = Q * 0.455, turn = r() * 6.2832;
+    /** A twig with leaves either side, that stops where the card's round ends. */
+    const twig = (x: number, y: number, a: number, long: number, shade: number, forks: number): void => {
+      const N = Math.max(3, Math.round(long / 19)), step = long / N, bend = (r() - 0.5) * 1.3;
+      for (let k = 0; k < N; k++) {
+        const nx = x + Math.cos(a) * step, ny = y + Math.sin(a) * step, l = 32 + r() * 18; if (Math.hypot(nx - cx, ny - cy) > room - l * 0.9) { leaf(x, y, a, l, 215 * shade); return; }
+        g.strokeStyle = tone(105, shade); g.lineWidth = (forks ? 4 : 2.4) - (1.6 * k) / N; g.beginPath(); g.moveTo(x, y); g.lineTo(nx, ny); g.stroke(); x = nx; y = ny; a += bend / N; const side = k % 2 ? 1 : -1;
+        if (forks && k % 2) twig(x, y, a + (k % 4 === 1 ? 1 : -1) * (0.65 + r() * 0.5), Q * (0.13 + 0.2 * r()) * (1.15 - (0.7 * k) / N), shade * (0.88 + 0.24 * r()), 0); leaf(x, y, a + side * (0.5 + r() * 0.6), l, 215 * shade * (0.8 + r() * 0.36));
+      } leaf(x, y, a, 34, 215 * shade);
+    };
+    // Boughs that cross the middle one over another, the lower ones darker, no two alike.
+    for (let t = 0; t < 3; t++) { const a = turn + t * 2.2 + (r() - 0.5) * 0.7, back = Q * (0.40 - 0.05 * t); twig(cx - Math.cos(a) * back + (r() - 0.5) * 60, cy - Math.sin(a) * back + (r() - 0.5) * 60, a, Q * (0.84 - 0.08 * t), 0.7 + 0.14 * t, 1); }
+  } return c;
+}

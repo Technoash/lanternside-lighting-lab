@@ -100,6 +100,12 @@ fn basisOf(n: vec3f) -> mat3x3f { let s = select(-1.0, 1.0, n.z >= 0.0); let a =
 fn cosineDir(n: vec3f, u: vec2f) -> vec3f { let r = sqrt(u.x); let p = 6.2831853 * u.y; return basisOf(n) * vec3f(r * cos(p), r * sin(p), sqrt(max(0.0, 1.0 - u.x))); }
 fn coneDir(d: vec3f, u: vec2f, radius: f32) -> vec3f { let r = sqrt(u.x) * radius; let p = 6.2831853 * u.y; return normalize(d + basisOf(d) * vec3f(r * cos(p), r * sin(p), 0.0)); }`;
 
+/**
+ * Whether a ray goes through a card of a crown's leaves. A card is a spray, full in its middle and ragged at its edge, as full as the drawn one
+ * (town/details.ts); its cells are bent, or the shade on the ground is of little squares. data: 1 a card as drawn, 2 one that stands for five
+ * (town/leaves.ts), bigger and so with fewer holes. (0 is a strand of hair.)
+ */
+const HOLES = "fn leafHole(uv: vec2f, at: u32, data: u32) -> bool { let s = f32(at % 1024u); let w = uv + 0.05 * sin(uv.yx * vec2f(21.0, 17.0) + s); let q = w - 0.5; let r = dot(q, q); if (r > 0.22) { return true; } let few = data == 2u; return fract(sin(dot(floor(w * select(8.0, 13.0, few)), vec2f(12.9898, 78.233)) + s) * 43758.5453) < select(0.36, 0.10, few) + 2.1 * r; }";
 /** Two copies of one loop: a shadow ray stops at the first thing it meets and so carries nothing about what it met. */
 const loop = (any: boolean, steps: number): string => /* wgsl */ `
 fn ${any ? "transmitted" : "trace"}(origin: vec3f, dir: vec3f, tmax: f32) -> ${any ? "vec3f" : "Hit"} {
@@ -125,7 +131,7 @@ fn ${any ? "transmitted" : "trace"}(origin: vec3f, dir: vec3f, tmax: f32) -> ${a
         let t = dot(e2, q) * f; if (t <= 0.0 || t >= best) { continue; }
         // Leaf cards: holes in a fixed pattern on each card, so light comes through in flecks.
         let kind = (B.y >> 16u) & 7u;
-        if (kind == 1u && fract(sin(dot(floor(vec2f(u, v) * 7.0), vec2f(12.9898, 78.233)) + f32(at & 1023u)) * 43758.5453) < 0.42) { continue; }
+        if (kind == 1u) { if ((C.y >> 16u) == 0u) { if (fract(sin(dot(floor(vec2f(u, v) * 7.0), vec2f(12.9898, 78.233)) + f32(at & 1023u)) * 43758.5453) < 0.42) { continue; } } else if (leafHole(vec2f(u, v), at, C.y >> 16u)) { continue; } }
         // The game's other kinds: land is met from above only; light crosses glass (dimmed) and water.
         if (kind >= 5u) { if (kind == 7u) { if (det < 0.0) { continue; } } else { ${any ? "if (kind == 5u) { through *= unpack565(A.y >> 16u); }" : ""} continue; } }
         ${any ? "return vec3f(0.0);" : "best = t; found = true; bestTri = vec3u(A.y >> 16u, B.y >> 16u, C.y >> 16u); bestInst = inst; normal = cross(e1, e2);"}
@@ -146,6 +152,7 @@ fn ${any ? "transmitted" : "trace"}(origin: vec3f, dir: vec3f, tmax: f32) -> ${a
 /** Needs \`nodes\`, \`tris\`, \`instances\`. Between marks, so that a card which gets this wrong can be given the plain one instead (gpu/device.ts). */
 export const traceWgsl = (steps = 384): string => /* wgsl */ `//<trace ${steps}>
 const LEAF = 0x80000000u;
+${HOLES}
 struct Hit { t: f32, normal: vec3f, albedo: vec3f, kind: u32, data: u32, found: bool };
 fn safeInverse(d: vec3f) -> vec3f { return select(vec3f(1.0), vec3f(-1.0), d < vec3f(0.0)) / max(abs(d), vec3f(1e-7)); }
 fn unpack565(c: u32) -> vec3f { let v = vec3f(f32((c >> 11u) & 31u) / 31.0, f32((c >> 5u) & 63u) / 63.0, f32(c & 31u) / 31.0); return v * v; }
@@ -168,6 +175,7 @@ ${loop(true, steps)}
  */
 export const plainTraceWgsl = (steps: number): string => /* wgsl */ `
 const LEAF = 0x80000000u;
+${HOLES}
 struct Hit { t: f32, normal: vec3f, albedo: vec3f, kind: u32, data: u32, found: bool };
 fn unpack565(c: u32) -> vec3f { let v = vec3f(f32((c / 2048u) % 32u) / 31.0, f32((c / 32u) % 64u) / 63.0, f32(c % 32u) / 31.0); return v * v; }
 fn corner(v: vec2u) -> vec3f { return vec3f(f32(v.x % 65536u), f32(v.x / 65536u), f32(v.y % 65536u)); }
@@ -200,7 +208,7 @@ fn walk(origin: vec3f, dir: vec3f, tmax: f32, any: bool) -> Walk {
         let at = first + k * 3u; let m = meets(at, o, d); wTest += 1u;
         if (m.x > 0.0 && m.x < w.t) {
           let kind = (tris[at + 1u].y / 65536u) % 8u; var solid = true;
-          if (kind == 1u) { solid = fract(sin(dot(floor(m.yz * 7.0), vec2f(12.9898, 78.233)) + f32(at % 1024u)) * 43758.5453) >= 0.42; }
+          if (kind == 1u) { let data = tris[at + 2u].y / 65536u; if (data == 0u) { solid = fract(sin(dot(floor(m.yz * 7.0), vec2f(12.9898, 78.233)) + f32(at % 1024u)) * 43758.5453) >= 0.42; } else { solid = !leafHole(m.yz, at, data); } }
           if (kind == 7u) { solid = m.w >= 0.0; }
           if (kind == 5u) { solid = false; if (any) { w.through *= unpack565(tris[at].y / 65536u); } }
           if (kind == 6u) { solid = false; }

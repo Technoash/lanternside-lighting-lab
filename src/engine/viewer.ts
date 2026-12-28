@@ -59,7 +59,7 @@ export class Viewer {
     this.glassScene.matrixWorldAutoUpdate = false;
     this.sun.castShadow = true; this.sun.shadow.mapSize.set(2048, 2048);
     for (let i = 0; i < 8; i++) { const s = new THREE.SpotLight(0xffffff, 0, 28, 1.08, 0.75, 2); s.matrixAutoUpdate = true; this.spots.push(s); }
-    this.gpu = gpu ? new GpuFrame(gpu, this.rays, this.lights, this.probes, leafMap) : null; if (this.gpu) r.domElement.after(this.gpu.canvas);
+    this.gpu = gpu ? new GpuFrame(gpu, this.rays, this.lights, this.probes) : null; if (this.gpu) r.domElement.after(this.gpu.canvas);
     this.passes(); new ResizeObserver(() => this.resize()).observe(container); this.resize();
   }
   addGlass(g: THREE.Object3D): void { this.glassScene.add(g); }

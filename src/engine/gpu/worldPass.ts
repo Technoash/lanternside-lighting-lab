@@ -2,10 +2,10 @@
 // what there is and where: its meshes, matrices and vertex data are read as they stand,
 // and nothing about the scene is kept twice on the CPU.
 import * as THREE from "three";
-import { detailLayers } from "../../town/details.js";
+import { detailLayers, sprays } from "../../town/details.js";
 import { surfaceOf } from "../render/surface.js";
 import { Binds, type Gpu } from "./device.js";
-import { LEAFY, SHELLS } from "./surfaces.wgsl.js";
+import { HOLE, LEAFY, SHELLS } from "./surfaces.wgsl.js";
 import { GLASS, MATERIAL_FLOATS, worldWgsl } from "./world.wgsl.js";
 /** Matrices rewritten every frame, for whatever is not instanced; the instanced sets follow and stay. */
 const LOOSE = 8192, MATERIALS = 1024;
@@ -20,12 +20,12 @@ export class WorldPass {
   private readonly materials: GPUBuffer; private readonly table = new Float32Array(MATERIALS * MATERIAL_FLOATS); private readonly slots = new Map<THREE.Material, number>();
   private readonly details: GPUTextureView; private readonly leaf: GPUTextureView; /** What is written on the signs (town/signs.ts). */ private lettersView: GPUTextureView; private readonly rich: GPUSampler; private readonly repeated: GPUSampler; private readonly layerOf: Map<THREE.Texture, number>;
   private readonly frustum = new THREE.Frustum(); private readonly vp = new THREE.Matrix4(); private readonly schedule: GPUTexture; private readonly scheduleView: GPUTextureView; private scheduleVersion = -1;
-  constructor(gpu: Gpu, private readonly frame: GPUBuffer, private readonly scheduleTexture: THREE.DataTexture, leafMap: THREE.Texture, /** What keeps rain off (rain.ts). */ private readonly top: GPUBuffer) {
+  constructor(gpu: Gpu, private readonly frame: GPUBuffer, private readonly scheduleTexture: THREE.DataTexture, /** What keeps rain off (rain.ts). */ private readonly top: GPUBuffer) {
     const d = (this.device = gpu.device), both = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
     this.world = new Binds(d, ["F", "matrices<array<mat4x4f>", "materials<array<Material>", "tex:schedule", "array:details", "samp:rich", "tex:leafMap", "samp:repeated", "tex:letters", "top<array<f32>"], both); this.glassBinds = new Binds(d, ["F", "matrices<array<mat4x4f>", "depth:gDepth", "tex:skyMap", "samp:skySamp", "probes<array<vec2u>", "top<array<f32>"], both);
     this.matrices = this.table_(this.capacity * 64); this.materials = this.table_(this.table.byteLength);
     const s = scheduleTexture.image; this.schedule = d.createTexture({ size: [s.width, s.height], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }); this.scheduleView = this.schedule.createView();
-    const list = detailLayers(); this.layerOf = new Map(list.map((t, i) => [t, i])); this.details = this.upload(list.map((t) => t.image as HTMLCanvasElement), "rgba8unorm-srgb", list.map((t) => t.userData.bytes as Uint8ClampedArray)).createView({ dimension: "2d-array" }); this.leaf = this.upload([leafMap.image as HTMLCanvasElement], "rgba8unorm").createView(); this.lettersView = this.leaf;
+    const list = detailLayers(); this.layerOf = new Map(list.map((t, i) => [t, i])); this.details = this.upload(list.map((t) => t.image as HTMLCanvasElement), "rgba8unorm-srgb", list.map((t) => t.userData.bytes as Uint8ClampedArray)).createView({ dimension: "2d-array" }); this.leaf = this.cutOut(sprays()).createView(); this.lettersView = this.leaf;
     const linear = { magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", addressModeU: "repeat", addressModeV: "repeat" } as const; this.rich = d.createSampler({ ...linear, maxAnisotropy: 16 }); this.repeated = d.createSampler(linear);
   }
   setLetters(c: HTMLCanvasElement): void { this.lettersView = this.upload([c], "rgba8unorm").createView(); }
@@ -43,6 +43,18 @@ export class WorldPass {
         const h = w >> 1; if (!h) break; const half = new Float32Array(h * h * 4); for (let y = 0; y < h; y++) for (let x = 0; x < h; x++) for (let k = 0; k < 4; k++) { const a = (y * 2 * w + x * 2) * 4 + k; half[(y * h + x) * 4 + k] = (now[a]! + now[a + 4]! + now[a + w * 4]! + now[a + w * 4 + 4]!) / 4; } now = half; w = h;
       }
     }); return t;
+  }
+  /** Something with holes in it. Averaged as it is, a leaf far off is half there and all of its card is drawn, or none: each smaller copy is made as full as the first, and colour is kept apart from holes. */
+  private cutOut(c: HTMLCanvasElement): GPUTexture {
+    const S = c.width, px = c.getContext("2d")!.getImageData(0, 0, S, S).data, levels = Math.log2(S) - 1, t = this.device.createTexture({ size: [S, S], format: "rgba8unorm", mipLevelCount: levels, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }), list: { w: number; a: Float32Array }[] = [];
+    let w = S, now = new Float32Array(S * S * 4), full = 0; for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const i = ((S - 1 - y) * S + x) * 4, o = (y * S + x) * 4, a = px[i + 3]! / 255; for (let k = 0; k < 3; k++) now[o + k] = (px[i + k]! / 255) * a; now[o + 3] = a; if (a >= HOLE) full++; } const share = full / (S * S);
+    for (let l = 0; l < levels; l++) { list.push({ w, a: now }); const h = w >> 1, half = new Float32Array(h * h * 4); for (let y = 0; y < h; y++) for (let x = 0; x < h; x++) for (let k = 0; k < 4; k++) { const i = (y * 2 * w + x * 2) * 4 + k; half[(y * h + x) * 4 + k] = (now[i]! + now[i + 4]! + now[i + w * 4]! + now[i + w * 4 + 4]!) / 4; } now = half; w = h; }
+    // From the smallest up: where there is no leaf, the colour of the nearest.
+    let under: { w: number; a: Float32Array } | null = null; for (let l = levels - 1; l >= 0; l--) {
+      const { w, a } = list[l]!, order = Float32Array.from({ length: w * w }, (_, i) => a[i * 4 + 3]!).sort(), edge = Math.max(0.02, order[Math.min(w * w - 1, Math.floor(w * w * (1 - share)))]!), k = l ? HOLE / edge : 1, out = new Uint8Array(w * w * 4), kept = new Float32Array(w * w * 4);
+      for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) { const i = (y * w + x) * 4, A = a[i + 3]!, u: number = under ? ((y >> 1) * under.w + (x >> 1)) * 4 : 0; for (let j = 0; j < 3; j++) { kept[i + j] = A > 0.01 ? a[i + j]! / A : under ? under.a[u + j]! : 0.6; out[i + j] = Math.round(Math.min(1, kept[i + j]!) * 255); } out[i + 3] = Math.round(Math.min(1, A * k) * 255); }
+      this.device.queue.writeTexture({ texture: t, mipLevel: l }, out, { bytesPerRow: w * 4 }, [w, w]); under = { w, a: kept };
+    } return t;
   }
   private buffer(data: ArrayBufferView, usage: number): GPUBuffer { const b = this.device.createBuffer({ size: (data.byteLength + 3) & ~3, usage: usage | GPUBufferUsage.COPY_DST, mappedAtCreation: true }); new Uint8Array(b.getMappedRange()).set(new Uint8Array(data.buffer, data.byteOffset, data.byteLength)); b.unmap(); return b; }
   /** Whether blades stand on the lawns, which then draw what is under them (grass.wgsl.ts). */ grassy = false;

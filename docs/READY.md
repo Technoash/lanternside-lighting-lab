@@ -8,14 +8,14 @@ For whoever builds the next version of the city game. "Ready" means it looks rig
 
 | Part | Street, day | Street, running | Wet night | Café |
 |---|---|---|---|---|
-| World, people, probes, sky | 4.2 | 4.2 | 4.2 | 3.4 |
-| Sun and lamps | 2.1 | 2.6 | 5.1 | 2.9 |
-| Bounced light | 2.3 | 2.8 | 2.8 | 3.4 |
-| Reflections | 0.4 | 0.4 | 0.4 | 0.0 |
-| Hair and upscaling | 4.5 | 3.5 | 4.8 | 6.9 |
-| Haze | 2.2 | 3.0 | 4.4 | 3.5 |
-| Smoothing the light, and the rest | 3.6 | 3.6 | 3.7 | 4.0 |
-| **All of it** | **19** | **20** | **26** | **24** |
+| World, people, probes, sky | 4.7 | 4.7 | 4.8 | 3.7 |
+| Sun and lamps | 2.8 | 3.0 | 5.1 | 2.9 |
+| Bounced light | 2.3 | 2.8 | 2.7 | 3.3 |
+| Reflections | 0.4 | 0.4 | 0.5 | 0.0 |
+| Hair and upscaling | 4.6 | 3.6 | 4.9 | 6.7 |
+| Haze | 2.2 | 3.0 | 4.4 | 3.3 |
+| Smoothing the light, and the rest | 3.7 | 3.7 | 3.9 | 3.9 |
+| **All of it** | **21** | **21** | **26** | **24** |
 
 That leaves about 14 ms of the 40 a frame has at 25 a second, on a wet night, for everything the game adds. One step of the town (people, crowd, traffic) takes under 1 ms on the processor.
 
@@ -27,6 +27,7 @@ That leaves about 14 ms of the 40 a frame has at 25 a second, on a wet night, fo
 | Clouds that take the sun away and give it back | `gpu/sky.ts` | `clouds.mjs` |
 | Rain on streets, cars, windows and people | `gpu/rain.ts` | `raincost.mjs` |
 | Grass, clover, flowers and hedges | `gpu/grass.ts` | pictures only |
+| Trees, firs, bushes and planters: leaves, light through them, wind | `town/leaves.ts`, `details.ts` | `trees.mjs`: pictures, and how much they change from frame to frame |
 | Strand hair, and cloth that goes round a leg | `gpu/extras.ts`, `gpu/people.ts` | `cloth.mjs`, `steps.mjs` |
 | Walking, stairs and feet that stay put | `town/walker.ts` | `feet.ts`, `steps.mjs` |
 | The camera behind whoever is played, and a controller | `app/follow.ts`, `app/pad.ts` | `camera.mjs` |
@@ -41,6 +42,6 @@ Moving them: each file under `gpu/` is one pass with the numbers it needs in `Fr
 - **Crowd and traffic.** Good enough to test light with. Cars jump lanes at the end of a street, nobody crosses a road, and the game has its own of both.
 - **Sound.** Built, measured and running at about 0.6 ms a frame on the processor ([SOUND.md](SOUND.md)), but nobody has listened to it yet.
 - **Skirts at a run on stairs.** Up to a tenth of the calf can show from behind.
-- **Tree crowns.** Their outlines are blocky, and that comes from their shapes in the map.
+- **Trees from very near.** Within about three metres the leaves are flat pictures. Spiky plants and palms are still the map's plain triangles.
 - **A real controller.** Everything was tried with a pretend one.
 - **Other cards.** Timed on one computer only.

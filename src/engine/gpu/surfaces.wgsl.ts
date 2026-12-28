@@ -5,6 +5,8 @@ export const LEAFY = 6, WATER = 7, LETTERS = 8;
 /** Roughnesses nothing else has, by which the light knows leaves and water. See SKIN in passes.wgsl.ts. */
 export const LEAF_ROUGH = 0.8665, WATER_ROUGH = 0.0572;
 export const SHELLS = 5;
+/** How much of a leaf there has to be, of 1, for it to be drawn. */
+export const HOLE = 0.45;
 /** Needs hash2 and smooth2. */
 export const WEAR_WGSL = /* wgsl */ `
 fn spot2(p: vec2f) -> vec2f { return vec2f(hash2(p), hash2(p + 19.19)); }

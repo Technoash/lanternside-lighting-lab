@@ -3,11 +3,12 @@
 // only ever rebuilt when its geometry has really changed.
 import { MeshoptDecoder } from "meshoptimizer";
 import { buildStructure, pack565, type Quant, type Structure } from "../engine/rays/format.js";
+import { leafOut, regrow, squared, thinned } from "./leaves.js";
 import { CLASS, isClearGlass, isDecal, specOf } from "./materials.js";
 import type { Built, ExtraBox, PackSpec, Part, Request } from "./types.js";
 
 const STRIDE = 16;
-const FORMAT = 4;
+const FORMAT = 9;
 let db: Promise<IDBDatabase | null> | undefined;
 const open = (): Promise<IDBDatabase | null> => (db ??= new Promise((done) => {
   try { const r = indexedDB.open("merrowport-rays", 1); r.onupgradeneeded = () => r.result.createObjectStore("s"); r.onsuccess = () => done(r.result); r.onerror = () => done(null); r.onblocked = () => done(null); } catch { done(null); }
@@ -31,7 +32,7 @@ function addBoxes(parts: Part[], quant: Quant, boxes: ExtraBox[]): Quant {
   const min = quant.min.map((v, k) => Math.min(v, ...boxes.map((b) => b.min[k]!)));
   const max = quant.min.map((v, k) => Math.max(v + quant.size[k]!, ...boxes.map((b) => b.max[k]!)));
   const size = max.map((v, k) => v - min[k]!);
-  for (const p of parts) { const u = new Uint16Array(p.vertices.buffer); for (let v = 0; v < u.length; v += 8) for (let k = 0; k < 3; k++) u[v + k] = Math.round(((quant.min[k]! + (u[v + k]! / 65535) * quant.size[k]! - min[k]!) / size[k]!) * 65535); }
+  regrow(parts, quant, min, size);
   const faces = [[0, 1], [0, -1], [1, 1], [1, -1], [2, 1], [2, -1]] as const;
   const vertices = new Uint8Array(boxes.length * 24 * STRIDE), dv = new DataView(vertices.buffer), index = new Uint32Array(boxes.length * 36);
   boxes.forEach((b, i) => faces.forEach(([axis, sign], f) => {
@@ -48,8 +49,8 @@ function addBoxes(parts: Part[], quant: Quant, boxes: ExtraBox[]): Quant {
   parts.push({ mat: "brick", layer: "shell", vertices, index });
   return { min, size };
 }
-function traceable(parts: Part[]): { positions: Uint16Array; stride: number; index: Uint32Array; attributes: Uint16Array; made: { mat: string; end: number }[] } {
-  const made: { mat: string; end: number }[] = [], use = parts.filter((p) => !isClearGlass(p.mat) && !isDecal(p.layer) && p.mat !== "water");
+function traceable(parts: Part[], leafy: boolean): { positions: Uint16Array; stride: number; index: Uint32Array; attributes: Uint16Array; made: { mat: string; end: number }[] } {
+  const made: { mat: string; end: number }[] = [], use = parts.filter((p) => !isClearGlass(p.mat) && !isDecal(p.layer) && p.mat !== "water").map((p) => (leafy && p.mat === "furniture.leaves" && p.index.length >= 600 ? (thinned(p) ?? p) : p));
   const verts = use.reduce((n, p) => n + p.vertices.length / STRIDE, 0), idx = use.reduce((n, p) => n + p.index.length, 0);
   const positions = new Uint16Array(verts * 3), index = new Uint32Array(idx), attributes = new Uint16Array(idx);
   let vb = 0, ib = 0;
@@ -61,9 +62,9 @@ function traceable(parts: Part[]): { positions: Uint16Array; stride: number; ind
       const raw = s.class === CLASS.glow || s.class === CLASS.window;
       attributes[ib + t] = raw ? pack565(...s.colour) : pack565(s.colour[0] * r * r, s.colour[1] * g * g, s.colour[2] * b * b);
       attributes[ib + t + 1] = s.class;
-      // Glow: its random and its kind. Window: its random and its building's occupancy.
-      attributes[ib + t + 2] = raw ? (p.vertices[o]! << 8) | p.vertices[o + (s.class === CLASS.glow ? 2 : 1)]! : 0;
-      for (let c = 0; c < 3; c++) index[ib + t + c] = p.index[t + c]! + vb;
+      // A leaf: that it is one (2: one of the thinned), and not a strand of hair. Glow: its random and its kind. Window: its random and its building's occupancy.
+      attributes[ib + t + 2] = raw ? (p.vertices[o]! << 8) | p.vertices[o + (s.class === CLASS.glow ? 2 : 1)]! : s.class === CLASS.leaf ? (p.thin ? 2 : 1) : 0;
+      const corners = s.class === CLASS.leaf ? squared(p, t) : [p.index[t]!, p.index[t + 1]!, p.index[t + 2]!]; for (let c = 0; c < 3; c++) index[ib + t + c] = corners[c]! + vb;
     }
     vb += n; ib += p.index.length; made.push({ mat: p.mat, end: ib / 3 });
   }
@@ -79,10 +80,10 @@ self.onmessage = async (e: MessageEvent<Request>) => {
     const cacheKey = `${FORMAT}:${key}:${extra ? JSON.stringify(extra) : ""}`;
     const kept = packs.length ? await cacheGet<(Kept | null)[]>(cacheKey) : undefined;
     const keep: (Kept | null)[] = [], out: Built[] = [];
-    packs.forEach(({ spec, rays }, k) => {
+    packs.forEach(({ spec, rays, leafy }, k) => {
       const parts = decode(bytes, spec);
-      const quant = extra?.length ? addBoxes(parts, spec, extra) : { min: spec.min, size: spec.size };
-      const src = rays ? traceable(parts) : null, t0 = performance.now();
+      const own = extra?.length ? addBoxes(parts, spec, extra) : { min: spec.min, size: spec.size }, quant = leafy ? leafOut(parts, own, leafy === "far") : own;
+      const src = rays ? traceable(parts, !!leafy) : null, t0 = performance.now();
       let structure: Structure | null = null, collision: Built["collision"] = null, cached = false;
       if (src?.index.length) {
         const had = kept?.[k];

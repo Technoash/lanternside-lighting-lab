@@ -5,6 +5,9 @@ export const REACH = 38, NEAR = 4, CELL = 4;
 /** Blades standing in a whole cell close by. Each is one instance, and close up an instance is three blades on one root. */
 export const PER_CELL = 16000;
 const lin = (hex: string): string => { const v = [1, 3, 5].map((i) => { const c = parseInt(hex.slice(i, i + 2), 16) / 255; return (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4).toFixed(4); }); return `vec3f(${v.join(", ")})`; };
+/** The gusts that go over the town: how hard one blows here, 0 to 1. Grass and trees are moved by the same. Needs F and smooth2. */
+export const GUST_WGSL = /* wgsl */ `
+fn gustAt(xz: vec2f, t: f32) -> f32 { let blow = length(F.wind.xz); return smooth2(xz * 0.09 - F.wind.xz / max(blow, 0.01) * t * (0.35 + blow * 0.28)); }`;
 /** Needs hash2 and smooth2 (world.wgsl.ts). */
 export const GROWTH_WGSL = /* wgsl */ `
 const G_ROOT = ${lin("#1f3717")}; const G_TIP = ${lin("#628b30")}; const G_SOIL = ${lin("#322c1d")}; const G_STRAW = vec3f(0.30, 0.225, 0.095); const G_CLOVER = ${lin("#4b7a38")};
@@ -61,13 +64,13 @@ struct Foot { @builtin(position) clip: vec4f, @location(0) out: f32, @location(1
 }
 @fragment fn beside(v: Foot) -> @location(0) vec4f { if (v.lost > 0.02) { discard; } return vec4f(0.0, 1.0 - v.out, 0.0, 0.0); }`;
 /** rows: how many pairs of points up a blade: 8 close by (three blades of two each), 3, 1. */
-export const bladeWgsl = (noise: string, rows: number): string => SURFACE_WGSL + noise + GROWTH_WGSL + /* wgsl */ `
+export const bladeWgsl = (noise: string, rows: number): string => SURFACE_WGSL + noise + GUST_WGSL + GROWTH_WGSL + /* wgsl */ `
 struct Out { @builtin(position) clip: vec4f, @location(0) colour: vec4f, @location(1) n: vec3f, @location(2) now: vec4f, @location(3) was: vec4f };
 fn dice(p: vec2f) -> vec2f { var v = bitcast<vec2u>(p); v = v * 1664525u + 1013904223u; v.x += v.y * 1664525u; v.y += v.x * 1664525u; v ^= v >> vec2u(16u); v.x += v.y * 1664525u; v.y += v.x * 1664525u; v ^= v >> vec2u(16u); return vec2f(v) / 4294967296.0; }
 fn turned(v: vec3f, k: vec3f, a: f32) -> vec3f { let c = cos(a); let s = sin(a); return v * c + cross(k, v) * s + k * dot(k, v) * (1.0 - c); }
 fn curve(p1: vec3f, p2: vec3f, t: f32) -> vec3f { return 2.0 * (1.0 - t) * t * p1 + t * t * p2; }
 // How far the wind lays a blade over, in radians: gusts travel, and each blade is a little out of step.
-fn swayAt(xz: vec2f, h: f32, own: f32, t: f32) -> f32 { let blow = length(F.wind.xz); let d = F.wind.xz / max(blow, 0.01); let gust = smooth2(xz * 0.09 - d * t * (0.35 + blow * 0.28)); let tall = mix(0.6, 1.0, smoothstep(0.05, 0.25, h)); return min(1.0, (0.02 + 0.09 * gust * gust) * tall * (0.35 + blow * 0.62)) + (0.004 + 0.007 * blow) * sin(t * (1.7 + blow * 1.3) + own * 40.0); }
+fn swayAt(xz: vec2f, h: f32, own: f32, t: f32) -> f32 { let blow = length(F.wind.xz); let gust = gustAt(xz, t); let tall = mix(0.6, 1.0, smoothstep(0.05, 0.25, h)); return min(1.0, (0.02 + 0.09 * gust * gust) * tall * (0.35 + blow * 0.62)) + (0.004 + 0.007 * blow) * sin(t * (1.7 + blow * 1.3) + own * 40.0); }
 @vertex fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> Out {
   var v: Out; v.clip = vec4f(0.0, 0.0, 2.0, 1.0); let at = cells[ii >> 15u]; let id = f32(ii & 32767u); let origin = at.xy; let seed0 = origin * 64.0 + id;
   // Any first part of a cell's blades is spread evenly over it, so a cell can draw as few as its distance needs.

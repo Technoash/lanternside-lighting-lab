@@ -14,6 +14,7 @@ drawn. A town exported again without these rules needs the same repairs again.
 | `src/town/materials.ts` and the shaders, while drawing | Sections 5 to 8 |
 | `src/town/surfaces.ts`, from the names of the materials | Section 9 |
 | `src/engine/gpu/grass.wgsl.ts`, while drawing | Section 10 |
+| `src/town/leaves.ts`, as a tile is unpacked | Section 11 |
 
 Counts are for two towns: the sample in this repository, and the V2 town.
 
@@ -113,7 +114,7 @@ None of this is in the map. The shaders and `src/town` add it, and a generator c
   named for what they are (`asphalt`, `paving`, `brick`, `plaster`).
 - **Shop names and street plates:** shop names are partly made up, and are placed on blank sign boards. Give each board an owner's name and
   each plate its street in the export.
-- **Hedges, trees and firs:** drawn as leaves on the generator's plain shapes. Keep those shapes simple and closed.
+- **Hedges:** drawn as leaves on the generator's plain shapes. Keep those shapes simple and closed. Trees are section 11.
 - **Lawns:** blades grow wherever the material is grass and the ground is flatter than about 50 degrees. Do not use grass as a spare material.
 - **Puddles:** lie on level ground, from a pattern and not from the real dips. Real falls toward drains would be better.
 - **Rain cover:** worked out by looking straight down, so an awning or roof keeps rain off with nothing to mark up.
@@ -152,7 +153,25 @@ found by drawing the walls and props into the lawn's own map. Clover, coarse gra
 - Mark where people cut across, and goalmouths and gateways: grass is thin there and nothing in the map says so.
 - What lies under a lawn stops at its edge. Paving carried on beneath the grass, a few centimetres down, was taken for paving on top of it, and the
   strip had no blades. The lab now ignores anything more than 2 cm lower than the lawn.
-- Tree crowns are a few dozen flat faces. Leaves drawn on them hide it from the front but not in outline: give crowns more, smaller lobes.
+
+## 11. Crowns of trees
+
+**Seen:** trees, firs, bushes and planters like green stones: a clean blocky outline, nothing to see through, and black against the sun.
+
+**Why:** a crown is a few closed lumps of about twenty triangles. The sample town lays loose sprigs over them; the V2 town mostly has none.
+
+**Changed:** nothing in the map. As a tile is unpacked, every closed lump of `furniture.foliage` is covered in cards of leaves, unless the map's own sprigs
+already cover it, and the lump itself is drawn in to a small dark heart. Trees seen from far off get fewer, bigger cards. What the rays meet is every fifth
+card, bigger and with fewer holes, which gives the same shade for less time. Clipped hedges, palms and bare trunks are left alone.
+
+**Rule for the generator**
+- Say what a plant is: `broadleaf`, `fir`, `bush`, `hedge`, `palm`, `flowers`. The lab guesses a fir from a lump with a broad foot and a point.
+- Say what colour its leaves are, on the lump. Many lumps are white or a stock green, and the lab takes the colour from the nearest sprigs.
+- More and smaller lobes: fifteen to thirty to a street tree, of different sizes, with sky between them. Leaves cannot make a gap in a lump two metres wide.
+- Branches that reach into every lobe. Now that a crown can be seen into, boughs that stop short and lobes that hang on nothing show.
+- Keep every lobe closed and apart from its neighbours: they are told apart by the corners they share.
+- Sprigs of the map's own are cards of four corners, two triangles one after the other, with the picture square on the card.
+- Spiky plants in planters are single flat triangles, seen from one side only. Give them a back, and more than one blade.
 
 ## What to do first in V3
 

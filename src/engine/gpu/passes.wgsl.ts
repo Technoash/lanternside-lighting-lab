@@ -63,13 +63,13 @@ fn under(p: Pixel, v: vec2f) -> vec3f {
 fn keySeen(O: vec3f, v: vec2f) -> f32 { return dot(transmitted(O, coneDir(F.keyDir.xyz, v, F.horizon.w), 400.0), vec3f(0.33)); }
 fn direct(p: Pixel, i: i32) -> vec3f { let v = turned(p.u, i); if (p.water) { return under(p, v); }
   // A leaf lets light through: lit from behind it glows, yellower than from in front.
-  if (p.leaf) { let c = dot(p.N, F.keyDir.xyz); let k = keyLight(p.O + F.keyDir.xyz * 0.12, F.keyDir.xyz, v, 3000.0); let l = lampLight(p.O, p.N, vec3f(fract(p.pick + f32(i) * 0.61803399), fract(v + 0.37))); return k * (max(c, 0.0) * 0.82 + max(-c, 0.0) * vec3f(0.62, 0.66, 0.20) + 0.06) + l; } let k = keyLight(p.O + F.keyDir.xyz * select(0.0, 0.06, p.worn), select(p.N, normalize(p.N + F.keyDir.xyz * 0.24), p.worn) /* light wanders through threads: cloth has no hard edge where it turns away */, v, 3000.0); /* Past the stiff copy of what it hangs from. */ let l = lampLight(p.O, p.N, vec3f(fract(p.pick + f32(i) * 0.61803399), fract(v + 0.37))); return k + l + through(p); }
+  if (p.leaf) { let c = dot(p.N, F.keyDir.xyz); /* What sun gets into a crown is passed on from leaf to leaf: some rays start past the next few. */ let k = keyLight(p.O + F.keyDir.xyz * (0.12 + 0.6 * v.y * v.y), F.keyDir.xyz, fract(v.yx * vec2f(7.0, 1.0)), 3000.0); let l = lampLight(p.O, p.N, vec3f(fract(p.pick + f32(i) * 0.61803399), fract(v + 0.37))); return k * (max(c, 0.0) * 0.82 + max(-c, 0.0) * vec3f(0.62, 0.66, 0.20) + 0.06) + l; } let k = keyLight(p.O + F.keyDir.xyz * select(0.0, 0.06, p.worn), select(p.N, normalize(p.N + F.keyDir.xyz * 0.24), p.worn) /* light wanders through threads: cloth has no hard edge where it turns away */, v, 3000.0); /* Past the stiff copy of what it hangs from. */ let l = lampLight(p.O, p.N, vec3f(fract(p.pick + f32(i) * 0.61803399), fract(v + 0.37))); return k + l + through(p); }
 /** Light from all round. For water, which has none, how deep it is instead: compose() lets the shallows lose their shine. */
 fn bounced(p: Pixel, i: i32) -> vec4f { if (p.water) { let d = trace(p.P + vec3f(0.0, 0.01, 0.0), vec3f(0.0, -1.0, 0.0), 0.6); return vec4f(vec3f(select(1.0, saturate((d.t - 0.01) / 0.5), d.found)), 1.0); }
-  let v = turned(p.u, i); let reach = F.topScale.w; let d = cosineDir(p.N, fract(v.yx + vec2f(0.61, 0.17))); let h = trace(p.O, d, reach); var B: vec3f;
-  if (h.found) { B = min(h.albedo * lightHit(p.O + d * h.t + h.normal * 0.02, h.normal) + emissionOf(h), vec3f(6.0)); }
-  else { let e = p.O + d * reach; if (probeRing(e) >= 0) { B = probeLight(e, d, 1.0); } else { B = skyRadiance(d); } }
-  return vec4f(B, clamp(h.t / reach, 0.0, 1.0));
+  let v = turned(p.u, i); let reach = F.topScale.w; var q = fract(v.yx + vec2f(0.61, 0.17)); var N = p.N; var O = p.O; /* A leaf is lit on both its sides: every other ray asks behind it, and each stands for two. */ if (p.leaf) { q.x *= 2.0; if (q.x >= 1.0) { q.x -= 1.0; N = -N; O = p.P * 2.0 - O; } } let d = cosineDir(N, q); let h = trace(O, d, reach); var B: vec3f;
+  if (h.found) { B = min(h.albedo * lightHit(O + d * h.t + h.normal * 0.02, h.normal) + emissionOf(h), vec3f(6.0)); }
+  else { let e = O + d * reach; if (probeRing(e) >= 0) { B = probeLight(e, d, 1.0); } else { B = skyRadiance(d); } }
+  if (p.leaf) { B *= 1.7; } return vec4f(B, clamp(h.t / reach, 0.0, 1.0));
 }
 fn glossy(p: Pixel) -> bool { return F.flags.z > 0.5 && p.coat.rough < 0.4 && p.coat.glow == 0.0; }
 /** Its light, and one more than how far away what it shows is. */
