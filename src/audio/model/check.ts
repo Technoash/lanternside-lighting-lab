@@ -5,7 +5,7 @@ import { BAND_TYPES, MASTER, MIX_VERSION, channel, compressor, cue, defaultMix, 
 import type { Band, Channel, Compressor, Cue, Duck, Effect, Layer, Mix, Param, Snapshot, SnapshotChannel, SnapshotMaster, Spatial, When } from "./types.js";
 
 type Raw = Record<string, unknown>;
-const MOST = { channels: 64, bands: 8, snapshots: 64, ducks: 64, cues: 1024, layers: 8, sounds: 64, points: 32, params: 16, notes: 40 };
+const MOST = { channels: 64, bands: 8, snapshots: 64, ducks: 64, cues: 1024, layers: 128, sounds: 64, points: 32, params: 16, notes: 40 };
 const isObject = (v: unknown): v is Raw => typeof v === "object" && v !== null && !Array.isArray(v);
 /** Letters first, so a name can never be one of JavaScript's own hidden keys. */
 const NAME = /^[a-z][a-z0-9._-]{0,47}$/i, HIDDEN = new Set(["constructor", "prototype", "toString", "valueOf", "hasOwnProperty"]);

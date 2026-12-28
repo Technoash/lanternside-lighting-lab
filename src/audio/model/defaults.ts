@@ -17,21 +17,22 @@ export const snapshot = (id: string, name: string, over: Partial<Snapshot> = {})
 export function defaultMix(): Mix {
   return {
     format: "lab-mix", version: MIX_VERSION, name: "Start", output: "headphones", clarity: 0.7,
-    hdr: { on: true, top: 75, window: 50, release: 12, night: 0 },
+    hdr: { on: true, top: 66, window: 50, release: 12, night: 0 },
     limiter: { ceiling: -1, release: 0.12 },
     voices: { real: 48, fine: 24, floor: -66, priorityDb: 4 },
     channels: [
-      channel(MASTER, "Master", { parent: null, level: -4, limit: 256, priority: 0, hdr: false }),
+      channel(MASTER, "Master", { parent: null, level: -9, limit: 256, priority: 0, hdr: false }),
       channel("voice", "Voice", { sends: { reverb: -16 }, eq: [band("lowcut", 90), band("peak", 2800, 1.5, 0.8)], spatial: spatial({ near: 1.5, far: 60 }), limit: 6, priority: 9, speech: true, hdr: false }),
       channel("steps", "Steps and cloth", { sends: { reverb: -16 }, spatial: spatial({ far: 45 }), limit: 12, priority: 5 }),
-      channel("cars", "Cars", { sends: { reverb: -18 }, spatial: spatial({ near: 2, far: 250 }), limit: 12, priority: 6 }),
+      channel("cars", "Cars", { level: -3, sends: { reverb: -18 }, spatial: spatial({ near: 2, far: 250 }), limit: 12, priority: 6 }),
       channel("weather", "Weather", { sends: { reverb: -26 }, spatial: spatial({ far: 60 }), limit: 12, priority: 5 }),
+      channel("shelter", "Rain overhead", { sends: { reverb: -20 }, limit: 6, priority: 5 }), // Apart from the weather, which being indoors shuts out.
       channel("town", "Town", { sends: { reverb: -12 }, spatial: spatial({ far: 180 }), limit: 16, priority: 3 }),
       channel("music", "Music", { sends: { reverb: -20 }, spatial: spatial({ near: 1.5, far: 90 }), limit: 4, priority: 7, hdr: false }),
       channel("interface", "Interface", { spatial: spatial({ placed: 0 }), limit: 6, priority: 10, hdr: false }),
       channel("reverb", "Reverb", { hdr: false, effect: { type: "reverb", follow: true, seconds: 0.8, size: 1, damping: 5000, predelay: 0.01 }, eq: [band("lowcut", 120)] }),
     ],
-    ducks: [duck("voice", "steps", -4.3), duck("voice", "cars", -5.7), duck("voice", "weather", -4.3), duck("voice", "town", -5.7), duck("voice", "music", -11.4)],
+    ducks: [duck("voice", "steps", -4.3), duck("voice", "cars", -5.7), duck("voice", "weather", -4.3), duck("voice", "shelter", -4.3), duck("voice", "town", -5.7), duck("voice", "music", -11.4)],
     snapshots: [
       snapshot("indoors", "Indoors", { priority: 10, fadeIn: 0.8, fadeOut: 0.8, channels: { weather: { level: -10, lowpass: 900 }, cars: { level: -5, lowpass: 1800 } } }),
       snapshot("in-car", "In the car", { priority: 20, fadeIn: 0.5, fadeOut: 0.5, channels: { weather: { level: -6, lowpass: 1400 }, town: { level: -9, lowpass: 1200 }, steps: { level: -12 } } }),

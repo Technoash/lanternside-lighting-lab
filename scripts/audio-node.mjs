@@ -4,4 +4,4 @@ import { registerHooks } from "node:module"; import { existsSync } from "node:fs
 registerHooks({ resolve(name, context, next) {
   if (/^\.{1,2}\/.*\.js$/.test(name) && context.parentURL) { const real = new URL(name, context.parentURL), ts = new URL(real.href.replace(/\.js$/, ".ts")); if (!existsSync(fileURLToPath(real)) && existsSync(fileURLToPath(ts))) return next(ts.href, context); }
   return next(name, context);
-} });
+}, load(url, context, next) { return url.endsWith("?url") ? { format: "module", source: `export default ${JSON.stringify(url)}`, shortCircuit: true } : next(url, context); } });

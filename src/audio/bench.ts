@@ -8,14 +8,15 @@ export const RATE = 48000;
 const FRAME = 1 / 60;
 export interface Played { sound: AudioBuffer; /** Milliseconds from start to end, and the part of it that was our own frames. */ ms: number; ours: number; engine: AudioEngine }
 /** Runs `frame` before each of 60 updates a second, with the time. `exact` waits for every meter reading, as a live page has no need to. */
-export async function play(seconds: number, o: Options & { channels?: number; exact?: boolean; ready?: (e: AudioEngine) => void }, frame: (t: number, e: AudioEngine) => void): Promise<Played> {
-  const ctx = new OfflineAudioContext(o.channels ?? 2, Math.round(seconds * RATE), RATE), e = await AudioEngine.create({ bank: testBank(), cues: testCues(), seed: 1, ...o, context: ctx }); let ours = 0; o.ready?.(e);
+export async function play(seconds: number, o: Options & { channels?: number; exact?: boolean; /** `frame` calls update itself, as the lab does, and may take its time. */ manual?: boolean; ready?: (e: AudioEngine) => unknown }, frame: (t: number, e: AudioEngine) => unknown): Promise<Played> {
+  const ctx = new OfflineAudioContext(o.channels ?? 2, Math.round(seconds * RATE), RATE), e = await AudioEngine.create({ bank: testBank(), cues: testCues(), seed: 1, ...o, context: ctx }); let ours = 0; await o.ready?.(e);
   const step = async (t: number): Promise<void> => {
     if (o.exact !== false) for (let i = 0; i < 40 && e.metered < t - 0.03; i++) await new Promise((r) => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0); });
-    const a = performance.now(); frame(t, e); e.update(); ours += performance.now() - a; next(t + FRAME); void ctx.resume();
+    const a = performance.now(); await frame(t, e); if (!o.manual) e.update(); ours += performance.now() - a; next(t + FRAME); void ctx.resume();
   };
-  const next = (t: number): void => { if (t < seconds - 0.004) void ctx.suspend(t).then(() => step(ctx.currentTime)); };
-  frame(0, e); e.update(); next(FRAME); const from = performance.now(), sound = await ctx.startRendering(); return { sound, ms: performance.now() - from, ours, engine: e };
+  let wrong: (e: Error) => void = () => {}; const broke = new Promise<never>((_, no) => { wrong = no; });
+  const next = (t: number): void => { if (t < seconds - 0.004) void ctx.suspend(t).then(() => step(ctx.currentTime)).catch(wrong); };
+  await frame(0, e); if (!o.manual) e.update(); next(FRAME); const from = performance.now(), sound = await Promise.race([ctx.startRendering(), broke]); return { sound, ms: performance.now() - from, ours, engine: e };
 }
 
 export interface Cost { /** Microseconds of audio thread for each block of 128 samples, which lasts 2,667. */ empty: number; fine: number; plain: number }

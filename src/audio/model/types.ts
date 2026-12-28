@@ -59,7 +59,7 @@ export interface Mix {
 }
 
 /** A game value turned into a change. `to` is one of the names below, or a control of a live sound. */
-export interface Param { from: string; to: "level" | "pitch" | "lowpass" | (string & {}); curve: Curve }
+export interface Param { from: string; to: "level" | "pitch" | "lowpass" | /** See Applied in cues.ts. */ "told" | (string & {}); curve: Curve }
 /** Plays only when every value named matches: one of a list of words, or inside a range of numbers. */
 export type When = Record<string, string[] | [number, number]>;
 export interface Layer {

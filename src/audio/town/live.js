@@ -1,0 +1,189 @@
+// The town's steady sounds, worked out on the audio thread as they play, so none of them is a loop and none repeats.
+// Plain JavaScript with no imports, like graph/processors.js. Nothing here allocates once it is running.
+// Figures marked (m) are from measurements named in docs/AUDIO.md, the rest are guesses to be tuned by ear.
+const TAU = Math.PI * 2, clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x), mix = (a, b, t) => a + (b - a) * t, gainOf = (db) => Math.exp(db * 0.11512925464970229), smooth = (t) => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
+const k = (name, defaultValue, minValue, maxValue) => ({ name, defaultValue, minValue, maxValue, automationRate: "k-rate" }), QUARTERS = [0, 1, 2, 3].map((i) => k(`q${i}`, 1, 0, 1));
+
+let seeds = 0x2545f491;
+class Dice {
+  constructor() { seeds = (Math.imul(seeds, 1664525) + 1013904223) | 0; this.s = seeds | 1; }
+  /** -1 to 1. */ white() { let s = this.s; s ^= s << 13; s ^= s >>> 17; s ^= s << 5; this.s = s; return s * 4.656612873077393e-10; }
+  /** 0 to 1. */ any() { return this.white() * 0.5 + 0.5; }
+  between(a, b) { return a + (b - a) * this.any(); }
+  /** Between two frequencies, as evenly as an ear would. */ pitch(a, b) { return a * (b / a) ** this.any(); }
+}
+/** Low, band and high from one filter whose corner may move at any time. */
+class Filter {
+  constructor(hz = 1000, q = 0.7) { this.a = 0; this.b = 0; this.low = 0; this.band = 0; this.high = 0; this.set(hz, q); }
+  set(hz, q) { const g = Math.tan((Math.PI * clamp(hz, 8, sampleRate * 0.45)) / sampleRate); this.k = 1 / q; this.a1 = 1 / (1 + g * (g + this.k)); this.a2 = g * this.a1; this.a3 = g * this.a2; }
+  run(x) { const v3 = x - this.b, v1 = this.a1 * this.a + this.a2 * v3, v2 = this.b + this.a2 * this.a + this.a3 * v3; this.a = 2 * v1 - this.a; this.b = 2 * v2 - this.b; this.low = v2; this.band = v1 * this.k; this.high = x - v1 * this.k - v2; }
+}
+/** The gentlest filter there is: 6 dB an octave. */
+const slope = (hz) => 1 - Math.exp((-TAU * hz) / sampleRate);
+/** Equal power in every octave (Paul Kellet's filter). */
+class Pink { constructor() { this.a = this.b = this.c = 0; } run(w) { this.a = 0.99765 * this.a + w * 0.099046; this.b = 0.963 * this.b + w * 0.2965164; this.c = 0.57 * this.c + w * 1.0526913; return (this.a + this.b + this.c + w * 0.1848) * 0.25; } }
+/** Something that wanders about nought, rarely past 2 either way, at so many changes a second. Stepped once a block. */
+class Drift { constructor(dice, hz) { this.dice = dice; this.set(hz); this.x = this.y = 0; } set(hz) { const a = 1 - Math.exp((-TAU * hz * 128) / sampleRate); this.a = a; this.up = 1.75 / Math.sqrt(a / 2); } next() { this.x += (this.dice.white() - this.x) * this.a; this.y += (this.x * this.up - this.y) * Math.min(1, this.a * 4); return this.y; } }
+/** Many small knocks at once: each is one struck thing ringing down. */
+class Knocks {
+  constructor(most) { this.n = most; this.y1 = new Float64Array(most); this.y2 = new Float64Array(most); this.c1 = new Float64Array(most); this.c2 = new Float64Array(most); this.left = new Int32Array(most); this.to = new Int32Array(most); this.wait = new Int32Array(most); }
+  /** `ring`: seconds to fall by 8.7 dB. `at`: samples into this block. */
+  hit(channel, at, hz, ring, loud) { for (let i = 0; i < this.n; i++) if (!this.left[i]) { const w = (TAU * Math.min(hz, sampleRate * 0.42)) / sampleRate, r = Math.exp(-1 / (ring * sampleRate)); this.c1[i] = 2 * r * Math.cos(w); this.c2[i] = -r * r; this.y1[i] = 0; /* So the first sample out is loud * sin(w). */ this.y2[i] = (-loud * Math.sin(w)) / (r * r); this.left[i] = Math.ceil(ring * sampleRate * 7); this.to[i] = channel; this.wait[i] = at; return; } }
+  add(out, gain) { for (let i = 0; i < this.n; i++) { if (!this.left[i]) continue; const d = out[this.to[i]], c1 = this.c1[i], c2 = this.c2[i]; let a = this.y1[i], b = this.y2[i]; const from = this.wait[i], n = Math.min(128, from + this.left[i]); this.wait[i] = 0; for (let j = from; j < n; j++) { const y = c1 * a + c2 * b; b = a; a = y; d[j] += y * gain; } this.left[i] -= n - from; this.y1[i] = a; this.y2[i] = b; } }
+}
+class Live extends AudioWorkletProcessor {
+  constructor() { super(); this.dice = new Dice(); this.until = Infinity; this.port.onmessage = (e) => { this.until = e.data; }; }
+  get on() { return currentTime < this.until; }
+}
+
+/** What rain is made of, by what it lands on. `low`, `high`: where the wash of far drops lies, in light rain and in heavy.
+ *  `pitch`, `ring`: a near drop. `every`: near drops a second that can be told apart, light and heavy. `near`: how far they stand out, light and heavy, in dB. `plink`: share that also blow a bubble in standing water. */
+const RAIN = {
+  street: { low: [950, 240], high: [7500, 4800], pitch: [1500, 7500], ring: [0.0006, 0.0022], every: [70, 620], near: [2, -6], plink: 0.05, gain: 0.72 },
+  leaves: { low: [500, 260], high: [4200, 3600], pitch: [420, 2600], ring: [0.0016, 0.0045], every: [45, 420], near: [4, -4], plink: 0, gain: 0.8 },
+  roof: { low: [160, 90], high: [1500, 1300], pitch: [170, 1100], ring: [0.003, 0.009], every: [30, 300], near: [2, -5], plink: 0, gain: 1.02 },
+  car: { low: [420, 230], high: [3200, 2600], pitch: [380, 2100], ring: [0.004, 0.014], every: [26, 230], near: [6, 0], plink: 0, gain: 0.62 },
+  cloth: { low: [200, 130], high: [2300, 1900], pitch: [160, 780], ring: [0.004, 0.011], every: [24, 240], near: [6, 0], plink: 0, gain: 0.66 },
+  glass: { low: [900, 500], high: [6500, 5200], pitch: [1100, 5200], ring: [0.0012, 0.005], every: [14, 170], near: [6, 0], plink: 0, gain: 0.72 },
+};
+class Rain extends Live {
+  static get parameterDescriptors() { return [k("rain", 0, 0, 1), ...QUARTERS]; }
+  constructor(o) { super(); this.is = RAIN[o.processorOptions.on]; this.n = o.processorOptions.parts ?? 4; const each = (f) => Array.from({ length: this.n }, f); this.rng = each(() => new Dice()); this.cut = each(() => new Filter(500, 0.6)); this.y = new Float64Array(this.n); this.gust = each(() => new Drift(this.dice, 0.35)); this.was = new Float64Array(this.n); this.knocks = new Knocks(64); this.due = 0; }
+  process(_, [out], p) {
+    if (!this.on) return false; const rain = p.rain[0], is = this.is, n = Math.min(this.n, out.length); if (rain < 0.002 && this.quiet) return true; this.quiet = rain < 0.002;
+    // Twice the rain is about 6 dB: as many more drops, and bigger ones, which are louder and lower.
+    const heavy = smooth(rain), loud = rain < 0.002 ? 0 : gainOf(21 * Math.log10(Math.max(rain, 0.002))) * is.gain, a = slope(mix(is.high[0], is.high[1], heavy)), low = is.low[0] * (is.low[1] / is.low[0]) ** heavy;
+    for (let c = 0; c < n; c++) {
+      const d = out[c], rng = this.rng[c], f = this.cut[c], g = loud * p[`q${c}`][0] * gainOf(this.gust[c].next() * 0.7), step = (g - this.was[c]) / 128; let y = this.y[c], v = this.was[c]; f.set(low, 0.6);
+      for (let i = 0; i < 128; i++) { f.run(rng.white()); y += (f.high - y) * a; v += step; d[i] = y * v; } this.y[c] = y; this.was[c] = g;
+    }
+    const near = loud * gainOf(mix(is.near[0], is.near[1], heavy)), big = mix(1.35, 0.85, heavy); this.due -= (128 / sampleRate) * mix(is.every[0], is.every[1], heavy) * Math.min(1, rain * 6);
+    while (this.due < 0) {
+      this.due -= Math.log(this.dice.any() + 1e-9); const c = Math.min(n - 1, Math.floor(this.dice.any() * n)), far = Math.sqrt(2 + this.dice.any() * 23), q = p[`q${c}`][0]; if (q < 0.01) continue; // From 1 to 5 times as far as the nearest, more of them the farther out.
+      const hz = this.dice.pitch(is.pitch[0], is.pitch[1]) * big, at = Math.floor(this.dice.any() * 128), size = 0.5 + this.dice.any(); this.knocks.hit(c, at, hz, this.dice.pitch(is.ring[0], is.ring[1]), ((2.6 * size) / far) * q);
+      if (this.dice.any() < is.plink * heavy + is.plink * 0.3) this.knocks.hit(c, at, this.dice.pitch(1400, 5200), this.dice.between(0.004, 0.011), ((0.7 * size) / far) * q);
+    }
+    this.knocks.add(out, near); return true;
+  }
+}
+
+/** Wind in the leaves, or about the ears and the corners of buildings. `blow` already has the lab's own gusts in it, in metres a second. */
+class Wind extends Live {
+  static get parameterDescriptors() { return [k("blow", 0, 0, 30), k("howl", 0, 0, 1), ...QUARTERS]; }
+  constructor(o) { super(); this.leaves = o.processorOptions.of === "leaves"; const each = (f) => Array.from({ length: 4 }, f); this.rng = each(() => new Dice()); this.y = new Float64Array(4); this.z = new Float64Array(4); this.x = new Float64Array(4); this.was = new Float64Array(4); this.churn = each(() => new Drift(this.dice, this.leaves ? 1.7 : 2.6)); this.slow = each(() => new Drift(this.dice, 0.28)); this.whistle = each(() => new Filter(400, 9)); this.wander = each(() => new Drift(this.dice, 0.5)); this.knocks = new Knocks(40); this.due = 0; }
+  process(_, [out], p) {
+    if (!this.on) return false; const blow = p.blow[0], n = Math.min(4, out.length); if (blow < 0.02 && this.quiet) return true; this.quiet = blow < 0.02; const v = Math.max(blow, 0.02) / 6;
+    for (let c = 0; c < n; c++) {
+      const d = out[c], rng = this.rng[c], q = p[`q${c}`][0], here = v * gainOf(1.6 * this.slow[c].next()), raw = (this.leaves ? here ** 2.1 * 0.7 : here ** 1.9 * 1.4) * gainOf(this.churn[c].next() * (this.leaves ? 1.9 : 2.6)), most = this.leaves ? 1.9 : 3.2, g = this.quiet ? 0 : (q * raw) / Math.sqrt(1 + (raw / most) ** 2); /* A storm is as loud as it gets: the ear is no judge of the rest, and the mix has no room for it. */ let y = this.y[c], z = this.z[c], x = this.x[c], w = this.was[c]; const step = (g - w) / 128;
+      if (this.leaves) { /* A smooth hump from 1 to 2 kHz (m), a little higher the harder it blows. */ const hi = slope(clamp(1500 + 900 * here, 1200, 3600)), hi2 = slope(clamp(2600 + 1700 * here, 2200, 6500)), lo = slope(620); for (let i = 0; i < 128; i++) { y += (rng.white() - y) * hi; z += (y - z) * hi2; x += (z - x) * lo; w += step; d[i] = (z - x) * w * 2.4; } }
+      else { const a = slope(clamp(70 + 130 * here, 60, 420)), b = slope(clamp(160 + 330 * here, 120, 1000)), f = this.whistle[c], howl = p.howl[0] * smooth(here * 1.1 - 0.35) * 0.55; f.set(clamp(300 + 190 * here + 60 * this.wander[c].next(), 180, 900), 8); for (let i = 0; i < 128; i++) { const s = rng.white(); y += (s - y) * a; z += (y - z) * b; w += step; f.run(s); x += (z - x) * 0.0026; d[i] = ((z - x) * 3 + f.band * howl) * w; } }
+      this.y[c] = y; this.z[c] = z; this.x[c] = x; this.was[c] = g;
+    }
+    if (this.leaves && v > 0.12) { this.due -= (128 / sampleRate) * 90 * Math.min(2, v * 1.5); while (this.due < 0) { this.due -= Math.log(this.dice.any() + 1e-9); const c = Math.floor(this.dice.any() * n) % n; this.knocks.hit(c, Math.floor(this.dice.any() * 128), this.dice.pitch(1300, 5200), this.dice.between(0.0008, 0.003), (this.was[c] * 0.9) / Math.sqrt(1 + this.dice.any() * 20)); } this.knocks.add(out, 1); }
+    return true;
+  }
+}
+
+/** Waves coming in, each quarter with its own. `surf`: 1 breaks on a beach, 0 slaps at a quay. */
+class Sea extends Live {
+  static get parameterDescriptors() { return [k("surf", 1, 0, 1), k("size", 0.5, 0, 1), ...QUARTERS]; }
+  constructor() { super(); const each = (f) => Array.from({ length: 4 }, f); this.rng = each(() => new Dice()); this.pink = each(() => new Pink()); this.y = new Float64Array(4); this.h = each(() => new Filter(1700, 0.6)); this.hy = new Float64Array(4); this.o = new Float64Array(4); this.t = new Float64Array(4); this.long = new Float64Array(4); this.tall = new Float64Array(4); this.wasA = new Float64Array(4); this.wasH = new Float64Array(4); this.knocks = new Knocks(48); this.due = 0; this.far = each(() => new Drift(this.dice, 0.2)); for (let c = 0; c < 4; c++) { this.next(c); this.t[c] = this.dice.any() * this.long[c]; } }
+  next(c) { this.t[c] = 0; this.long[c] = this.dice.between(4.6, 10.5); this.tall[c] = gainOf(this.dice.between(-7, 1.5)); }
+  process(_, [out], p) {
+    if (!this.on) return false; const surf = p.surf[0], size = p.size[0], dt = 128 / sampleRate, n = Math.min(4, out.length);
+    for (let c = 0; c < n; c++) {
+      if ((this.t[c] += dt) > this.long[c]) this.next(c); const t = this.t[c], q = p[`q${c}`][0], tall = this.tall[c], s = t - 1.1;
+      // It draws up, falls over, runs up the sand hissing and drains away. Behind it all are the waves farther along.
+      const crash = s < 0 ? 0.16 * smooth((s + 1.1) / 1.1) : 0.16 * Math.exp(-s * 0.9) + (1 - Math.exp(-s / 0.09)) * Math.exp(-s / 1.15), wash = s < 0.15 ? 0 : (1 - Math.exp(-(s - 0.15) / 0.7)) * Math.exp(-(s - 0.15) / 2.1), end = smooth((this.long[c] - t) / 0.9), level = mix(0.16, 1, surf) * mix(0.45, 1, size), along = 0.17 * gainOf(this.far[c].next());
+      const A = q * level * (along + crash * tall * end) * 2.5, H = q * level * surf * (along * 0.10 + wash * tall * end * 0.3), dA = (A - this.wasA[c]) / 128, dH = (H - this.wasH[c]) / 128, a = slope(mix(900, 1900 + 1100 * crash, surf)), b = slope(3200), e = slope(3600); let o = this.o[c], y = this.y[c], h = this.hy[c], gA = this.wasA[c], gH = this.wasH[c]; const d = out[c], rng = this.rng[c], pink = this.pink[c], f = this.h[c];
+      for (let i = 0; i < 128; i++) { const w = rng.white(); y += (pink.run(w) - y) * a; f.run(w); h += (f.high - h) * b; gA += dA; gH += dH; o += (y * gA + h * gH - o) * e; d[i] = o; } this.y[c] = y; this.o[c] = o; this.hy[c] = h; this.wasA[c] = A; this.wasH[c] = H;
+      // Slaps and gulps against stone, thickest as each wave arrives.
+      const rate = (1 - surf) * (2 + 34 * crash * tall) + surf * 16 * wash; if (q > 0.01 && this.dice.any() < rate * dt) this.knocks.hit(c, Math.floor(this.dice.any() * 128), surf > 0.5 ? this.dice.pitch(900, 3800) : this.dice.pitch(210, 1050), this.dice.between(0.006, surf > 0.5 ? 0.012 : 0.034), q * level * this.dice.between(0.15, 1) * (surf > 0.5 ? 0.09 : 1.5));
+    }
+    this.knocks.add(out, 1); return true;
+  }
+}
+
+/** The rest of the town, too far off to say what any of it is. `busy`: 0 the small hours, 1 the rush. */
+class Hum extends Live {
+  static get parameterDescriptors() { return [k("busy", 0.6, 0, 1), k("bright", 0.5, 0, 1)]; }
+  constructor() { super(); const each = (f) => Array.from({ length: 4 }, f); this.rng = each(() => new Dice()); this.y = new Float64Array(4); this.z = new Float64Array(4); this.x = new Float64Array(4); this.was = new Float64Array(4); this.roar = each(() => new Drift(this.dice, 0.11)); this.car = each(() => ({ t: this.dice.between(-20, 0), long: 6, loud: 0 })); }
+  process(_, [out], p) {
+    if (!this.on) return false; const busy = p.busy[0], bright = p.bright[0], n = Math.min(4, out.length), base = gainOf(mix(-15, 0, busy));
+    for (let c = 0; c < n; c++) {
+      // Now and then one car, a street or two away, rises out of it.
+      const m = this.car[c]; if ((m.t += 128 / sampleRate) > m.long) { m.t = -this.dice.between(2, mix(70, 9, busy)); m.long = this.dice.between(5, 13); m.loud = this.dice.between(0.3, 1.1); } const u = m.t / m.long, pass = u > 0 ? Math.sin(Math.PI * u) ** 4 * m.loud : 0;
+      const g = 2.0 * (base * gainOf(this.roar[c].next() * 1.3) + pass * mix(0.45, 0.8, busy)), step = (g - this.was[c]) / 128, a = slope(mix(150, 260, bright) * (1 + pass * 0.8)), b = slope(mix(500, 1100, bright)); let y = this.y[c], z = this.z[c], x = this.x[c], w = this.was[c]; const d = out[c], rng = this.rng[c];
+      for (let i = 0; i < 128; i++) { y += (rng.white() - y) * a; z += (y - z) * b; x += (z - x) * 0.0052; w += step; d[i] = (z - x) * w * 2; } this.y[c] = y; this.z[c] = z; this.x[c] = x; this.was[c] = g;
+    }
+    return true;
+  }
+}
+
+/** A four-cylinder engine: a pulse for each firing, no two the same, down a pipe and through a silencer; with the breath going in, and the clatter of the works. */
+class Motor {
+  constructor(dice, full) { this.dice = dice; this.full = full; this.at = dice.any(); this.fire = 0; this.now = 1; this.last = 1; this.uneven = [1, 0.93, 1.05, 0.97]; this.late = [0, 0.02, -0.012, 0.015]; this.pipe = new Float32Array(2048); this.box = new Float32Array(1024); this.i = 0; this.lp = 0; this.mute = new Filter(500, 0.75); this.breath = new Filter(260, 1.4); this.burn = new Filter(1500, 0.7); this.clack = new Filter(2100, 0.7); this.dc = 0; this.tick = 0; this.revs = 0; this.wob = new Drift(dice, 1.1); this.g = 0; }
+  /** Adds to `d`. `load`: how hard it is working, 0 to 1. */
+  add(d, revs, load, gain) {
+    const { dice, pipe, box, full } = this, idle = clamp(1 - (revs - 700) / 700, 0, 1); this.revs = revs * (1 + this.wob.next() * (0.004 + 0.009 * idle)); const by = this.revs / 120 / sampleRate, on = smooth((revs - 60) / 400), sharp = mix(0.17, 0.085, load), hard = mix(0.34, 1, load), D1 = Math.round(sampleRate * 0.0107), D2 = Math.round(sampleRate * 0.0023), jump = 0.035 + 0.1 * idle, loud = gain * on * gainOf(20 * Math.log10(Math.max(revs, 300) / 2400) * 0.75);
+    this.mute.set(430 + 900 * load + revs * 0.09, 0.62); this.breath.set(190 + revs * 0.035, 1.3); const step = (loud - this.g) / 128, fade = 1 - Math.exp(-1 / (0.0011 * sampleRate));
+    for (let i = 0; i < 128; i++) {
+      this.at += by; if (this.at >= 1) this.at -= 1; const x = this.at * 4, c = Math.floor(x) & 3, u = x - Math.floor(x) - this.late[c]; if (c !== this.fire && u >= 0) { this.fire = c; this.last = this.now; this.now = this.uneven[c] * (1 + dice.white() * jump); this.tick = 0.6 + 0.4 * dice.any(); }
+      const s = (c === this.fire ? u : u + 1) / sharp, s2 = s + 1 / sharp, blow = this.now * s * Math.exp(1 - s) + this.last * s2 * Math.exp(1 - s2); let y = blow * hard;
+      const w = dice.white(); this.burn.run(w * blow); this.tick -= this.tick * fade; this.clack.run(w * (0.12 + this.tick));
+      if (full) { const j = this.i, back = pipe[(j - D1) & 2047]; this.lp += (back - this.lp) * 0.35; y = pipe[j & 2047] = y - 0.52 * this.lp; y += 0.38 * box[(j - D2) & 1023]; box[j & 1023] = y; this.i = (j + 1) & 0x3fffffff; }
+      this.mute.run(y); this.breath.run(w * (0.4 + blow)); this.dc += (this.mute.low - this.dc) * 0.0035; this.g += step;
+      d[i] += this.g * ((this.mute.low - this.dc) * 1.1 + this.burn.band * (0.42 + 0.5 * load) + this.breath.band * (0.7 + 0.9 * load * load) + this.clack.band * 0.36);
+    }
+  }
+}
+/** Tyres. Eight octaves, each rising with speed by its own amount: rolling noise of a car as the EU's method for road noise has it (m). */
+const BANDS = [63, 125, 250, 500, 1000, 2000, 4000, 8000], ROLL = [83.1, 89.2, 87.7, 93.1, 100.1, 96.7, 86.8, 76.2], RISE = [30, 41.5, 38.9, 25.7, 32.5, 37.2, 39, 40];
+class Tyres {
+  constructor(dice) { this.dice = dice; this.f = BANDS.map((hz) => new Filter(hz, 1.3)); /* The loud middle ones twice over, or they would spill into the top. */ this.f2 = [1000, 2000].map((hz) => new Filter(hz, 1.1)); this.g = new Float64Array(8); this.to = new Float64Array(8); this.gone = 0; this.next = 0.1; this.knocks = new Knocks(40); this.due = 0; this.cry = new Filter(900, 14); this.cry2 = new Filter(1800, 12); this.wild = new Drift(dice, 7); this.sg = 0; }
+  /** `rough`, `loose`, `soft`: 0 to 1, what the ground is like. `skid`: 0 to 1. `out`: a list of one channel. */
+  add(out, speed, rough, loose, soft, wet, skid, squeal, gain) {
+    const d = out[0], { f, g, to, dice } = this, v = Math.max(speed, 0.15), kmh = v * 3.6, on = smooth((speed - 0.12) / 1.6), log = Math.log10(kmh / 70);
+    for (let b = 0; b < 8; b++) {
+      // Rough ground shakes the tyre, which is the low end. Water flung up is all above 1 kHz, 8 to 15 dB of it (m). Soft ground takes the top off.
+      let db = ROLL[b] - 100 + RISE[b] * log; if (b < 4) db += rough * [15, 15, 13, 8][b]; else db += rough * 2 - soft * 5 * (b - 3); if (b > 2) db += loose * [3, 5, 7, 9, 9][b - 3];
+      let e = gainOf(db); if (wet > 0 && b > 3) { const splash = gainOf([-1, 4.5, 6, 3][b - 4] + 38 * log) * wet * (1 - 0.7 * soft); e = Math.sqrt(e * e + splash * splash); } to[b] = (e * gain * on * [44, 44, 44, 44, 47, 47, 40, 34][b]) / Math.sqrt(BANDS[b]);
+    }
+    for (let b = 0; b < 8; b++) { const F = f[b], step = (to[b] - g[b]) / 128; let x = g[b]; if (x < 1e-7 && to[b] < 1e-7) continue; const G = this.f2[b - 4]; for (let i = 0; i < 128; i++) { F.run(dice.white()); x += step; if (G) { G.run(F.band); d[i] += G.band * x; } else d[i] += F.band * x; } g[b] = to[b]; }
+    // Every sett is a knock under each axle in turn.
+    if (rough > 0.25 && on > 0) { this.gone += speed * (128 / sampleRate); if (this.gone > this.next) { this.gone = 0; this.next = dice.between(0.045, 0.085); const hard = gain * on * rough * gainOf(24 * log) * 2.6; this.knocks.hit(0, Math.floor(dice.any() * 128), dice.pitch(75, 170), 0.013, hard * dice.between(0.5, 1)); this.knocks.hit(0, Math.floor(dice.any() * 128), dice.pitch(320, 800), 0.005, hard * 0.4 * dice.any()); } }
+    if (loose > 0.2 && on > 0) { this.due -= (128 / sampleRate) * loose * Math.min(420, 30 + speed * 45); while (this.due < 0) { this.due -= Math.log(dice.any() + 1e-9); this.knocks.hit(0, Math.floor(dice.any() * 128), dice.pitch(900, 4800), dice.between(0.0007, 0.003), gain * on * loose * gainOf(20 * log) * dice.any() ** 3 * 1.5); } }
+    this.knocks.add(out, 1);
+    const cry = skid * gain, was = this.sg; if (cry > 1e-5 || was > 1e-5) { const at = 760 + 60 * this.wild.next() + 140 * skid; this.cry.set(at, 16); this.cry2.set(at * 2.02, 14); const step = (cry - was) / 128; let x = was; const tone = squeal * (1 - 0.8 * wet); for (let i = 0; i < 128; i++) { const w = dice.white(); this.cry.run(w); this.cry2.run(w); x += step; d[i] += x * ((this.cry.band * 7.5 + this.cry2.band * 3) * tone + w * 0.16 * (1 - 0.6 * tone)); } this.sg = cry; }
+  }
+}
+const ROAD = [k("speed", 0, 0, 80), k("rough", 0.06, 0, 1), k("loose", 0, 0, 1), k("soft", 0, 0, 1), k("wet", 0, 0, 1)], WORKS = [k("revs", 0, 0, 9000), k("load", 0, 0, 1)];
+/** The engine of the car you drive. */
+class Engine extends Live { static get parameterDescriptors() { return WORKS; } constructor() { super(); this.motor = new Motor(this.dice, true); } process(_, [out], p) { if (!this.on) return false; this.motor.add(out[0], p.revs[0], p.load[0], 1.15); return true; } }
+class Road extends Live {
+  static get parameterDescriptors() { return [...ROAD, k("skid", 0, 0, 1), k("squeal", 1, 0, 1), k("brake", 0, 0, 1)]; }
+  constructor() { super(); this.tyres = new Tyres(this.dice); this.rub = new Filter(1900, 0.8); this.g = 0; }
+  process(_, [out], p) {
+    if (!this.on) return false; const v = p.speed[0]; this.tyres.add(out, v, p.rough[0], p.loose[0], p.soft[0], p.wet[0], p.skid[0], p.squeal[0], 1);
+    // Pads on discs: a breath of friction, only heard once the rest has quietened.
+    const g = p.brake[0] * smooth(v / 3) * 0.045, step = (g - this.g) / 128; if (g > 1e-6 || this.g > 1e-6) { this.rub.set(1100 + 60 * Math.min(v, 25), 0.9); for (let i = 0; i < 128; i++) { this.rub.run(this.dice.white()); this.g += step; out[0][i] += this.rub.band * this.g; } this.g = g; }
+    return true;
+  }
+}
+/** Somebody else's car, all in one. `pitch` is what coming and going does to it. */
+class Passing extends Live {
+  static get parameterDescriptors() { return [...WORKS, ...ROAD, k("pitch", 1, 0.8, 1.25)]; }
+  constructor() { super(); this.motor = new Motor(this.dice, false); this.tyres = new Tyres(this.dice); }
+  process(_, [out], p) { if (!this.on) return false; const v = p.speed[0]; this.motor.add(out[0], p.revs[0] * p.pitch[0], p.load[0], 0.34); if (v > 0.1) this.tyres.add(out, v, p.rough[0], p.loose[0], p.soft[0], p.wet[0], 0, 0, 1); return true; }
+}
+/** Air going by: far steeper with speed than anything else about a car. */
+class Air extends Live {
+  static get parameterDescriptors() { return [k("speed", 0, 0, 80)]; }
+  constructor() { super(); const each = (f) => Array.from({ length: 4 }, f); this.rng = each(() => new Dice()); this.y = new Float64Array(4); this.z = new Float64Array(4); this.x = new Float64Array(4); this.was = new Float64Array(4); this.buffet = each(() => new Drift(this.dice, 3)); }
+  process(_, [out], p) {
+    if (!this.on) return false; const v = p.speed[0], base = v < 1 ? 0 : (v / 25) ** 2.7 * 1.65;
+    for (let c = 0; c < Math.min(4, out.length); c++) { const g = base * gainOf(this.buffet[c].next() * 0.9), step = (g - this.was[c]) / 128, a = slope(130 + 9 * v), b = slope(700 + 60 * v); let y = this.y[c], z = this.z[c], x = this.x[c], w = this.was[c]; const d = out[c], rng = this.rng[c]; if (!g && !w) continue; for (let i = 0; i < 128; i++) { y += (rng.white() - y) * a; z += (y - z) * b; x += (z - x) * 0.006; w += step; d[i] = (z - x) * w * 2; } this.y[c] = y; this.z[c] = z; this.x[c] = x; this.was[c] = g; }
+    return true;
+  }
+}
+for (const [name, made] of Object.entries({ Rain, Wind, Sea, Hum, Engine, Road, Passing, Air })) registerProcessor(`town-${name.toLowerCase()}`, made);

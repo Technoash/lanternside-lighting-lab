@@ -7,7 +7,7 @@ await page.goto(`${base}/package.json`); console.log(`Chrome ${version}`);
 await page.evaluate(async () => {
   const [{ play, measureCost, RATE }, { defaultMix, band, channel, cue, layer }, { testBank, testCues }] = await Promise.all(["bench", "model/defaults", "testSounds"].map((n) => import(`/src/audio/${n}.ts`)));
   /** A mix that changes nothing: level, EQ, sends, ducks, window and limiter all out of the way. */
-  const plain = (over = {}) => { const m = defaultMix(); m.output = "stereo"; m.ducks = []; m.hdr.on = false; m.limiter.ceiling = -0.1; for (const c of m.channels) { c.eq = []; c.sends = {}; if (!c.effect) c.level = 0; c.spatial.air = 0; } return Object.assign(m, over); };
+  const plain = (over = {}) => { const m = defaultMix(); m.output = "stereo"; m.ducks = []; m.hdr.on = false; m.hdr.top = 75; m.limiter.ceiling = -0.1; for (const c of m.channels) { c.eq = []; c.sends = {}; if (!c.effect) c.level = 0; c.spatial.air = 0; } return Object.assign(m, over); };
   const db = (x) => 20 * Math.log10(Math.max(x, 1e-9)), rms = (d, a, z) => { let s = 0; const i0 = Math.round(a * RATE), i1 = Math.round(z * RATE); for (let i = i0; i < i1; i++) s += d[i] * d[i]; return Math.sqrt(s / (i1 - i0)); }, ch = (p, i) => p.sound.getChannelData(i), of = (m, id) => m.channels.find((c) => c.id === id), peak = (d) => d.reduce((m, x) => Math.max(m, Math.abs(x)), 0);
   /** A pure 200 Hz tone, so that anything at the top end is a click. */
   const bank = () => testBank().samples("low", (r) => [Float32Array.from({ length: r }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 200 * i) / r))]), low = cue("low", { channel: "town", loud: 69, loop: true, fadeIn: 0.02, fadeOut: 0.05, max: 4, layers: [layer({ sounds: ["low"] })] }), cues = [...testCues(), low, { ...low, id: "low-direct", place: "direct" }];
@@ -69,7 +69,7 @@ await part("ducking and snapshots", async () => {
 });
 
 await part("loudness window", async () => {
-  const { play, plain, db, rms, ch, defaultMix } = lab, out = [], m = plain(); m.hdr = { ...defaultMix().hdr, on: true };
+  const { play, plain, db, rms, ch, defaultMix } = lab, out = [], m = plain(); m.hdr = { ...defaultMix().hdr, top: 75, on: true };
   const p = await play(5, { mix: m }, (t, e) => { if (!t) e.cue("test-tone", { at: { x: -3, y: 0, z: 0 } }); if (t >= 1 && !e.b) { e.b = 1; e.cue("test-blast", { at: { x: 3, y: 0, z: 0 } }); } e.low = Math.min(e.low ?? 0, ...e.view().filter((v) => v.cue === "test-tone").map((v) => v.windowDb)); }); const L = (a, z) => db(rms(ch(p, 0), a, z)); out.push(["a steady tone while a blast goes off", `pushed down ${(L(1.05, 1.15) - L(0.5, 0.9)).toFixed(1)} dB`, L(1.05, 1.15) - L(0.5, 0.9) < -8], ["and four seconds later", `${(L(4.7, 4.95) - L(0.5, 0.9)).toFixed(1)} dB`, Math.abs(L(4.7, 4.95) - L(0.5, 0.9)) < 0.3]); return out;
 });
 

@@ -4,7 +4,7 @@ import type { Cue, Layer, Param, Values, When } from "./types.js";
 
 export interface PlannedLayer { sound: string; db: number; pitch: number; delay: number; params: Param[] }
 export interface Plan { cue: Cue; db: number; pitch: number; layers: PlannedLayer[] }
-export interface Applied { db: number; pitch: number; lowpass: number; set: Record<string, number> }
+export interface Applied { db: number; /** dB that it has already taken off or put on by itself: for the loudness window, not for the sound. */ told: number; pitch: number; lowpass: number; set: Record<string, number> }
 
 export function matches(when: When, values: Values): boolean {
   return Object.entries(when).every(([name, want]) => {
@@ -14,11 +14,11 @@ export function matches(when: When, values: Values): boolean {
 }
 /** A value the game has not given changes nothing. */
 export function applyParams(params: Param[], values: Values): Applied {
-  const out: Applied = { db: 0, pitch: 0, lowpass: Infinity, set: {} };
+  const out: Applied = { db: 0, told: 0, pitch: 0, lowpass: Infinity, set: {} };
   for (const p of params) {
     const v = Object.hasOwn(values, p.from) ? values[p.from] : undefined; if (typeof v !== "number" || !Number.isFinite(v)) continue;
     const y = curveAt(p.curve, v);
-    if (p.to === "level") out.db += y; else if (p.to === "pitch") out.pitch += y; else if (p.to === "lowpass") out.lowpass = Math.min(out.lowpass, y); else out.set[p.to] = y;
+    if (p.to === "level") out.db += y; else if (p.to === "told") out.told += y; else if (p.to === "pitch") out.pitch += y; else if (p.to === "lowpass") out.lowpass = Math.min(out.lowpass, y); else out.set[p.to] = y;
   }
   return out;
 }

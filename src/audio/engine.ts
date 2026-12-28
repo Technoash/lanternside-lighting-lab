@@ -206,11 +206,11 @@ export class AudioEngine {
   }
   /** Sets the loudness window by the loudest thing heard, and each sound's level inside it. */
   private weigh(dt: number, hdr: Mix["hdr"], total: Map<string, number>): number {
-    const counted = this.voices.filter((v) => v.channel.hdr && total.get(v.channel.id)! > OFF), top = this.window.step(dt, counted.map((v) => ({ loud: v.loud + v.lost + v.wall, age: v.age })), hdr);
+    const counted = this.voices.filter((v) => v.channel.hdr && total.get(v.channel.id)! > OFF), top = this.window.step(dt, counted.map((v) => ({ loud: v.loud + v.applied.told + v.lost + v.wall, age: v.age })), hdr);
     for (const v of this.voices) {
-      const w = v.channel.hdr ? hdrDb(v.loud + v.lost + v.wall, top, hdr) : { db: 0, out: false }, base = v.loud - hdr.top + w.db;
+      const w = v.channel.hdr ? hdrDb(v.loud + v.applied.told + v.lost + v.wall, top, hdr) : { db: 0, out: false }, base = v.loud - hdr.top + w.db;
       v.window = w.db; v.dry = base + v.lost + v.wall; v.wet = base + v.lost * (1 - v.channel.spatial.farWet) + v.wall / 2;
-      v.out = w.out ? MUTED : v.dry + total.get(v.channel.id)!;
+      v.out = w.out ? MUTED : v.dry + v.applied.told + total.get(v.channel.id)!;
     }
     return top;
   }

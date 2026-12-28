@@ -34,6 +34,7 @@ The hour runs, clouds take the sun away and give it back, and rain wets the stre
 - `src/engine/gpu/fabric.wgsl.ts` denim, rib, linen and the rest: threads, seams and stitching worked out in the shader, with no pictures of clothes
 - `src/town/` the town, the people, their faces, how they move and how they talk
 - `tools/person/` how bodies, clothes, hair and recordings are packed
+- `src/audio/` the sound: made in code, placed in the town, mixed at `/desk.html` ([docs/SOUND.md](docs/SOUND.md))
 - `src/app/` the camera, the film crew, the controller and the panel
 - `scripts/film.mjs` and `scripts/clip.mjs` pictures and films without a screen; `scripts/walk.ts` tests walking without a graphics card; `camera.mjs`, `places.mjs`, `solid.mjs`, `crew.mjs`, `steps.mjs` and `clouds.mjs` each check one thing against a running server
 

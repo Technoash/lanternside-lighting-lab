@@ -4,6 +4,7 @@ import { AudioEngine, type Handle } from "../engine.js";
 import { defaultMix } from "../model/defaults.js";
 import type { Output, Values } from "../model/types.js";
 import { testBank, testCues } from "../testSounds.js";
+import { townBank, townCues } from "../town/cues.js";
 import { button, h, icon, meter, Page, PCT, range } from "./kit.js";
 import { mixPage } from "./mixPage.js";
 import { Pad } from "./pad.js";
@@ -13,7 +14,7 @@ import { Store } from "./store.js";
 const PAGES: [string, string, string, (d: Desk, p: Page) => HTMLElement[]][] = [["mix", "Mix", "mix", mixPage], ["all", "Overall", "all", overallPage], ["sounds", "Sounds", "sounds", soundsPage], ["scenes", "Situations", "scenes", scenesPage], ["duck", "Ducking", "duck", duckPage], ["now", "Playing", "now", nowPage], ["keep", "Presets", "keep", keepPage]];
 
 export class Desk {
-  readonly engine: AudioEngine; readonly store: Store; readonly pad: Pad; readonly values: Values = { surface: "rock", speed: 1.4, revs: 1800, rain: 0.6 };
+  readonly engine: AudioEngine; readonly store: Store; readonly pad: Pad; readonly values: Values = { surface: "rock", speed: 1.4, revs: 1800, rain: 0.6, shoe: "shoes", wet: 0, film: 0, blow: 4, howl: 0.4, load: 0.4, busy: 0.6, bright: 0.5, surf: 1, size: 0.5, shore: 10, fell: 4, q0: 1, q1: 1, q2: 1, q3: 1 };
   /** What is chosen on the pages. */ channel = "voice"; band = 0; scene = "";
   private tab = "mix"; private page = new Page(); private shape = ""; private readonly top = new Page(); private readonly on = new Map<string, Handle>(); private readonly view = h("section", { id: "page", role: "tabpanel", tabindex: -1 }); private readonly start: HTMLButtonElement; private readonly tabs: HTMLButtonElement[];
   constructor(engine: AudioEngine, hand: SetByHand, root: HTMLElement) {
@@ -50,4 +51,4 @@ export class Desk {
   play(id: string): void { const was = this.on.get(id); if (was?.alive && this.engine.cues.find((c) => c.id === id)?.loop) { was.stop(); return; } void this.engine.unlock().then(() => { this.header(); const hnd = this.engine.cue(id, { at: this.pad.spot }); if (hnd) this.on.set(id, hnd); }); }
 }
 
-export async function openDesk(root: HTMLElement): Promise<Desk> { const hand = new SetByHand(), engine = await AudioEngine.create({ mix: defaultMix(), cues: testCues(), bank: testBank(), acoustics: hand }); return new Desk(engine, hand, root); }
+export async function openDesk(root: HTMLElement): Promise<Desk> { const hand = new SetByHand(), engine = await AudioEngine.create({ mix: defaultMix(), cues: [...townCues(), ...testCues()], bank: townBank(testBank()), acoustics: hand }); return new Desk(engine, hand, root); }

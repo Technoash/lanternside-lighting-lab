@@ -30,7 +30,7 @@ test("four hundred broken mixes all come out whole", () => {
 });
 test("solo keeps what it holds, what holds it, and its reverb", () => {
   const m = defaultMix(); m.channels.push(channel("traffic", "Traffic", { parent: "cars", solo: true, sends: { reverb: -9 } })); assert.deepEqual([...new Tree(m.channels).heard()].sort(), ["cars", "master", "reverb", "traffic"]);
-  const l = new Tree(m.channels).levels(); assert.equal(l.get("voice"), -80); assert.equal(l.get("cars"), 0);
+  const l = new Tree(m.channels).levels(); assert.equal(l.get("voice"), -80); assert.equal(l.get("cars"), -3);
 });
 test("cues: a bad one is left out, a curve is sorted, a single number is a range", () => {
   const { value, notes } = checkCues([{ id: "none" }, { id: "a", loud: 999, pitch: 2, layers: [{ sounds: ["x"], params: [{ from: "speed", to: "level", curve: [[5, 0], [0, -20]] }] }] }]);

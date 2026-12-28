@@ -38,7 +38,7 @@ Moving them: each file under `gpu/` is one pass with the numbers it needs in `Fr
 ## Not ready
 
 - **Crowd and traffic.** Good enough to test light with. Cars jump lanes at the end of a street, nobody crosses a road, and the game has its own of both.
-- **Sound.** The mixer works; the town's own sounds are being made.
+- **Sound.** Built, measured and running at about 0.6 ms a frame on the processor ([SOUND.md](SOUND.md)), but nobody has listened to it yet.
 - **Skirts at a run on stairs.** Up to a tenth of the calf can show from behind.
 - **Tree crowns.** Their outlines are blocky, and that comes from their shapes in the map.
 - **A real controller.** Everything was tried with a pretend one.
