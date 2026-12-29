@@ -6,9 +6,9 @@ export interface LampSpec { at: number[]; n: number[]; area: number; c: number[]
 export interface Manifest { /** How this world is cut into tiles, if not as Lanternside is. */ grid?: { x0: number; z0: number; size: number; nx: number; nz: number };
   tile: number; tiles: TileSpec[]; far: TileSpec; props: { file: string; bytes: number; hash: string };
   protos: { name: string; near: PackSpec; far?: PackSpec; at: number[][] }[];
-  lamps: LampSpec[]; roads: { id: string; name: string; line: number[][]; /** For people on foot: no cars come this way. */ foot?: boolean }[]; /** Where somebody stands and stays: x, y, z, and the way they face. */ stood?: number[][]; /** Pans and pots that steam: x, y, z, and how much. */ steam?: number[][];
+  lamps: LampSpec[]; roads: { id: string; name: string; line: number[][]; /** For people on foot: no cars come this way. */ foot?: boolean }[]; /** Where somebody stands and stays: x, y, z, and the way they face. */ stood?: number[][]; /** Seats that are not benches: x, y, z of the floor under each, how high it is, and the way whoever sits there looks. */ seats?: number[][]; /** Pans and pots that steam: x, y, z, and how much. */ steam?: number[][];
   buildings: { name: string; type: string; rect?: number[]; baseY: number; storeys?: number }[];
-  water: { at: number[]; pts: number[]; /** How much mud it carries, 0 to 1. */ silt?: number }[]; start: { at: number[]; look: number[] };
+  water: { at: number[]; pts: number[]; /** How much mud it carries, 0 to 1. */ silt?: number; /** Built, not dug: sheltered and still, over a bed of tiles that is seen as it is. */ basin?: boolean }[]; start: { at: number[]; look: number[] };
 }
 /** A block someone drops into a tile: the "generated map changed" case. */
 export interface ExtraBox { min: number[]; max: number[] }
