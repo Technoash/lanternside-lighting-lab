@@ -90,13 +90,13 @@ export class Sheet {
 /** Milliseconds on the card for each named part of the frame, read back a few frames late. */
 export class Clock {
   readonly ms = new Map<string, number>(); private readonly set: GPUQuerySet | null; private readonly resolved: GPUBuffer | null; private readonly free: GPUBuffer[] = []; private names: string[] = []; private made = 0; smooth = true;
-  constructor(private readonly gpu: Gpu) { this.set = gpu.timed ? gpu.device.createQuerySet({ type: "timestamp", count: 48 }) : null; this.resolved = gpu.timed ? gpu.device.createBuffer({ size: 48 * 8, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }) : null; }
+  constructor(private readonly gpu: Gpu) { this.set = gpu.timed ? gpu.device.createQuerySet({ type: "timestamp", count: 80 }) : null; this.resolved = gpu.timed ? gpu.device.createBuffer({ size: 80 * 8, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }) : null; }
   get available(): boolean { return this.set !== null; }
   start(): void { this.names = []; }
-  part(name: string): { timestampWrites?: GPUComputePassTimestampWrites } { if (!this.set || this.names.length > 23) return {}; const i = this.names.push(name) - 1; return { timestampWrites: { querySet: this.set, beginningOfPassWriteIndex: i * 2, endOfPassWriteIndex: i * 2 + 1 } }; }
+  part(name: string): { timestampWrites?: GPUComputePassTimestampWrites } { if (!this.set || this.names.length > 39) return {}; const i = this.names.push(name) - 1; return { timestampWrites: { querySet: this.set, beginningOfPassWriteIndex: i * 2, endOfPassWriteIndex: i * 2 + 1 } }; }
   /** Before the frame is submitted: copy the times out. Call what it returns after. */
   end(encoder: GPUCommandEncoder): () => void {
-    if (!this.set || !this.names.length) return () => {}; let b = this.free.pop(); if (!b) { if (this.made >= 6) return () => {}; this.made++; b = this.gpu.device.createBuffer({ size: 48 * 8, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }); }
+    if (!this.set || !this.names.length) return () => {}; let b = this.free.pop(); if (!b) { if (this.made >= 6) return () => {}; this.made++; b = this.gpu.device.createBuffer({ size: 80 * 8, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }); }
     const n = this.names.length * 2, names = this.names, to = b; encoder.resolveQuerySet(this.set, 0, n, this.resolved!, 0); encoder.copyBufferToBuffer(this.resolved!, 0, to, 0, n * 8);
     return () => { void to.mapAsync(GPUMapMode.READ).then(() => { const t = new BigInt64Array(to.getMappedRange(0, n * 8)), sum = new Map<string, number>(); let was = t[0]!; names.forEach((k, i) => { /* Parts overlap on some cards (Apple's): count each from when the one before it ended. */ const from = t[i * 2]! > was ? t[i * 2]! : was, to = t[i * 2 + 1]!, d = Number(to - from) / 1e6; if (to > was) was = to; sum.set(k, (sum.get(k) ?? 0) + (d > 0 && d < 5000 ? d : 0)); }); to.unmap(); this.free.push(to); for (const k of this.ms.keys()) if (!sum.has(k)) this.ms.delete(k); for (const [k, v] of sum) { const was = this.ms.get(k); this.ms.set(k, was === undefined || !this.smooth ? v : was + (v - was) * 0.1); } }, () => {}); };
   }

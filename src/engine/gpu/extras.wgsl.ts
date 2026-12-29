@@ -26,7 +26,7 @@ ${PLAY_WGSL}
   var shift = vec3f(0.0); if (stiff) { let m = far + (id.x - u32(F.hair.w)) * 16u; for (var j = 0u; j < 16u; j++) { shift += rest[m + j].xyz * F.face[who * 6u + j / 4u][j & 3u] * uneven(j, rest[g].x, who); } }
   // A lash turns with its lid about the ball: down as the lid comes down.
   var lift = vec3f(0.0); var lean = 0.0; if (stiff && rest[g + 1u].w > 40.0) { let a = F.eyes[who * 2u].xyz; let b = F.eyes[who * 2u + 1u].xyz; let c = select(a, b, distance(rest[g].xyz, b) < distance(rest[g].xyz, a)); let u = normalize(rest[g].xyz - c); let w = normalize(rest[g].xyz + shift - c); lift = cross(u, w); lean = 1.0 / (1.0 + dot(u, w)); }
-  var prior = (H * vec4f(rest[g].xyz + shift, 1.0)).xyz; now[g] = vec4f(prior, 1.0); was[g] = now[g]; var before = rest[g].xyz;
+  var prior = (H * vec4f(rest[g].xyz + shift, 1.0)).xyz; now[g] = vec4f(prior, f32(who)); was[g] = now[g]; var before = rest[g].xyz;
   for (var i = 0u; i < ${POINTS}u; i++) { let o = away[g + i]; now[far + g + i] = vec4f((H * vec4f(o.xyz, 0.0)).xyz, o.w); }
   for (var i = 1u; i < ${POINTS}u; i++) {
     let k = g + i; var own0 = rest[k].xyz; if (lean > 0.0) { let d = own0 - rest[g].xyz; let t = cross(lift, d); own0 = rest[g].xyz + d + t + cross(lift, t) * lean; } let r = (H * vec4f(own0 + shift, 1.0)).xyz; if (again || stiff || rest[k].w > 20.0 /* tied or pinned: a bun goes where the head goes */) { now[k] = vec4f(r, 1.0); was[k] = now[k]; prior = r; before = own0; continue; } let s = f32(i) / ${POINTS - 1}.0; let x = now[k].xyz; var v = (x - was[k].xyz) / F.clock.y; let fast = length(v); if (fast > 8.0) { v *= 8.0 / fast; }
@@ -42,8 +42,8 @@ ${PLAY_WGSL}
 /** The light at each guide point: one ray at the sun, one at a lamp, and the probes, eased over a dozen frames. Hair shades hair because ribbons of it are in the ray structure. */
 export const HAIR_LIGHT = SURFACE_WGSL + RAYS_WGSL(256) + /* wgsl */ `
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
-  let k = id.x; let far = arrayLength(&now) / 2u; if (k >= far) { return; } seed(vec2u(k, 77u), u32(F.eye.w)); let o = now[far + k]; let a = rnd(); let b = rnd(); let c = rnd(); let P = now[k].xyz + (vec3f(a, b, c) - 0.5) * 0.012 + o.xyz * 0.004;
-  var key = vec3f(0.0); if (F.keyDir.y > -0.02) { let u = vec2f(rnd(), rnd()); key = cloudOver(P) * transmitted(P, coneDir(F.keyDir.xyz, u, 0.02), 3000.0); }
+  let k = id.x; let far = arrayLength(&now) / 2u; if (k >= far || ((u32(F.clock.w) >> u32(now[k - k % ${POINTS}u].w)) & 1u) == 1u) { return; } seed(vec2u(k, 77u), u32(F.eye.w)); let o = now[far + k]; let a = rnd(); let b = rnd(); let c = rnd(); let P = now[k].xyz + (vec3f(a, b, c) - 0.5) * 0.012 + o.xyz * 0.004;
+  var key = vec3f(0.0); if (F.keyDir.y > -0.02) { let u = vec2f(rnd(), rnd()); let open = cloudOver(P); if (open * (F.keyColour.r + F.keyColour.b) > 1e-4) { key = open * transmitted(P, coneDir(F.keyDir.xyz, u, 0.02), 3000.0); } }
   var lamp = vec3f(0.0); var way = vec3f(0.0); let l = pickLamp(P, vec3f(0.0), rnd()); if (l.ok) { let d = l.at - P; let r = length(d); way = d / r; lamp = l.e * transmitted(P, way, max(0.05, r - 0.3)); }
   // Deeper in, less of the sky: how far out this point stands says how deep it is.
   let sky = probeLight(P + o.xyz * 0.12, o.xyz, 0.667) * mix(0.5, 1.0, saturate(o.w / 0.03)); let e = select(0.08, 1.0, F.flags.x > 0.5 || F.clock.z > 0.5); let y = dot(lamp, vec3f(0.33));
@@ -92,7 +92,7 @@ fn scattered(L: vec3f, V: vec3f, T: vec3f, C: vec3f) -> vec3f { let n = normaliz
 // Light in 32 bits: three numbers of nine bits under one power of two.
 fn packed(c0: vec3f) -> u32 { let c = clamp(c0, vec3f(0.0), vec3f(6.0e4)); let top = max(c.r, max(c.g, c.b)); let e = clamp(i32(floor(log2(max(top, 1e-9)))) + 1, -15, 16); let q = vec3u(min(round(c * exp2(f32(9 - e))), vec3f(511.0))); return q.r | (q.g << 9u) | (q.b << 18u) | (u32(e + 15) << 27u); }
 @compute @workgroup_size(32) fn main(@builtin(global_invocation_id) id: vec3u) {
-  let n = id.x; let last = arrayLength(&hairs); if (n >= last) { return; } let h = hairs[n]; let brow = (h.ids.x & 0xffffu) >= u32(F.hair.w); if (!brow && fract(h.pad) > F.wind.w * 0.9 + 0.01 /* pad: whose it is, and how far down their list */) { return; }
+  let n = id.x; let last = arrayLength(&hairs); if (n >= last) { return; } let h = hairs[n]; if (((u32(F.clock.w) >> min(u32(h.pad), 1u)) & 1u) == 1u) { return; } let brow = (h.ids.x & 0xffffu) >= u32(F.hair.w); if (!brow && fract(h.pad) > F.wind.w * 0.9 + 0.01 /* pad: whose it is, and how far down their list */) { return; }
   damp = F.rain[2u + min(u32(h.pad), 1u)]; let end = select(0.80 + 0.20 * rand(n + 9u), 1.0, brow) * f32(h.ids.y >> 16u) / 65535.0; let own = rand(n + 101u); let made = F.folk[u32(h.pad) * ${FOLK_ROWS}u + 2u]; /* Grey comes a hair at a time. */ let dye = pow(select(F.face[u32(h.pad) * 6u + 5u].rgb, vec3f(0.25, 0.242, 0.228) * (0.40 + 0.85 * rand(n + 311u)), rand(n + 307u) < made.w * 0.80 /* the last dark ones never quite go */), vec3f(1.0 + 0.15 * damp)) * (1.0 - 0.38 * damp); deep = 1.0 - smoothstep(0.012, 0.075, dot(dye, vec3f(0.3, 0.6, 0.1))); var P: array<vec3f, ${STEPS + 1}>; for (var i = 0u; i <= ${STEPS}u; i++) { P[i] = point(h, n, f32(i) / ${STEPS}.0 * end, brow); }
   // Cropped hair points every way: its glints would be sparks, not a sheen.
   let shine = select(1.0, 0.30, h.pad >= 1.0) * mix(0.35, 1.0, smoothstep(0.25, 0.9, F.wind.w)) * (1.0 + 0.3 * damp); let key = F.keyColour.rgb * 3.1416;
@@ -158,10 +158,10 @@ fn searched(i: i32, d: vec3f, whole: f32, u: f32, thick: f32) -> vec3f {
   seed(vec2u(at) + vec2u(131u, 71u), u32(F.eye.w)); let thick = F.air.y; let g = dot(d, F.keyDir.xyz); let ahead = 0.75 * (0.35 + 0.65 * 0.51 / pow(1.49 - 1.4 * g, 1.5)); var S = vec3f(0.0); var most = 0.0; let turn = u32(F.eye.w); let u = fract(spread(vec2f(id.xy) + 0.5, 0.0) + f32(turn * 2654435769u) / 4294967296.0); let u2 = fract(spread(vec2f(id.yx) + 17.5, 0.0) + f32(turn * 3242174889u) / 4294967296.0); let open = F.ground.w;
   // Three places along the way, a different three each frame, closer together near the eye. At each: does the sun reach it, does a lamp?
   for (var i = 0; i < 3; i++) {
-    let a = (f32(i) + u) / 3.0; let t = far * a * a; let dt = far * 2.0 * a / 3.0; let P = F.eye.xyz + d * t; let low = exp(-max(0.0, P.y - F.eye.y) * 0.05); var L = probeLight(P, vec3f(0.0, 1.0, 0.0), 0.0) * 0.8; var could = dot(L, vec3f(0.33));
+    let a = (f32(i) + u) / 3.0; let t = far * a * a; let dt = far * 2.0 * a / 3.0; let P = F.eye.xyz + d * t; let low = exp(-max(0.0, P.y - F.eye.y) * 0.05); var L = probeAir(P) * 0.8; var could = dot(L, vec3f(0.33));
     // A ray is only fired as often as its light could show, and counts for the more when it is: the same on average, for a fraction of the rays. However seldom, one that is fired never shows as more than that fraction of white.
     let here = thick * low * exp(-thick * t) * dt; let seen = here * open * ${ONE_IN};
-    if (F.keyDir.y > -0.02) { let k = F.keyColour.rgb * ahead; could += dot(k, vec3f(0.33)); let p = clamp(dot(k, vec3f(0.33)) * seen, 0.1, 1.0); if (rnd() < p) { L += k / p * cloudOver(P) * transmitted(P, coneDir(F.keyDir.xyz, vec2f(rnd(), rnd()), F.horizon.w), 3000.0); } }
+    if (F.keyDir.y > -0.02) { let clear = F.keyColour.rgb * ahead; could += dot(clear, vec3f(0.33)); /* As from an open sky: this is only how much old light may be kept, and held any closer the haze round lamps goes dim. */ let k = clear * cloudOver(P); let w = dot(k, vec3f(0.33)); let p = clamp(w * seen, 0.1, 1.0); if (w > 1e-4 && rnd() < p) { L += k / p * transmitted(P, coneDir(F.keyDir.xyz, vec2f(rnd(), rnd()), F.horizon.w), 3000.0); } }
     let l = pickLamp(P, vec3f(0.0), fract(u2 + f32(i) * 0.61803)); if (l.ok && !searching(l.at)) { let e = l.at - P; let r = length(e); let k = min(l.e, vec3f(14.0)) * 0.32; could += dot(k, vec3f(0.33)); let p = clamp(dot(k, vec3f(0.33)) * seen, 0.1, 1.0); if (r > 0.3 && rnd() < p) { L += k / p * transmitted(P, e / r, r - 0.3); } }
     S += L * here; most += could * here;
   }

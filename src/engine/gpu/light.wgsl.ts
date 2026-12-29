@@ -40,7 +40,7 @@ struct Frame {
   eyes: array<vec4f, 4>, // each eyeball's middle on the body at rest, and its radius
   cloudy: vec4f,     // how old each map of the clouds is, how far between them, how cloudy
   drift: vec4f,      // how far the wind has carried them, and the wind
-  clock: vec4f,      // seconds this frame stands for, and the last one; whether somebody was moved by hand
+  clock: vec4f,      // seconds this frame stands for, and the last one; whether somebody was moved by hand; whose hair is out of sight, 1 the first's and 2 the second's
   rain: vec4f,       // how hard it falls, whether the sea lies at nought, how wet each of the two people is
   head: array<mat4x4f, 2>, // carries what is fixed to a head from the body at rest into the world
   probeOrigin: array<vec4f, 3>,
@@ -321,6 +321,17 @@ fn probeLight(P: vec3f, n: vec3f, lobe: f32) -> vec3f {
     sum += max(L, vec3f(0.0)) * w; total += w;
   }
   if (total > 1e-5) { return sum / total; } return vec3f(0.0);
+}
+/** The same for air, which faces no way: probeLight(P, up, 0), without reading what only a surface asks for. */
+fn probeAir(P: vec3f) -> vec3f {
+  let ring = probeRing(P); if (ring < 0) { return skyRadiance(vec3f(0.0, 1.0, 0.0)) * 0.6; }
+  let s = probeSpacing(ring); let g = P / s; let b = vec3i(floor(g)); let f = g - vec3f(b); var sum = vec3f(0.0); var total = 0.0;
+  for (var i = 0; i < 8; i++) {
+    let o = vec3i(i & 1, (i >> 1u) & 1, i >> 2u); let c = b + o; let at = probeSlot(c, ring); let c0 = halves(probes[at]); if (c0.a < 0.02) { continue; }
+    let w3 = mix(1.0 - f, f, vec3f(o)); let to = P - vec3f(c) * s; let d = length(to); let r = halves(probes[at + 4u]); let sees = max(0.15 * s, r.x + dot(r.yzw, to / max(d, 1e-3)));
+    let w = w3.x * w3.y * w3.z * c0.a * max(0.002, 1.0 - smoothstep(0.8, 1.6, d / sees)) * (0.2 + max(0.0, 0.4 - to.y / max(d, 1e-3))); sum += max(c0.rgb, vec3f(0.0)) * w; total += w;
+  }
+  if (total > 1e-5) { return sum / total; } return vec3f(0.0);
 }`;
 /** Needs \`lightTable\` and \`lightGrid\`. */
 export const LIGHTS_WGSL = /* wgsl */ `
@@ -367,7 +378,8 @@ fn emissionOf(h: Hit) -> vec3f { let a = f32(h.data >> 8u) / 255.0; let b = f32(
 fn indoors(h: Hit) -> bool { return h.kind == 0u && h.data > 6u; }
 fn keyLight(P: vec3f, N: vec3f, u: vec2f, reach: f32) -> vec3f {
   if (dot(N, F.keyDir.xyz) <= 0.0 || F.keyDir.y < -0.02 || F.keyColour.r + F.keyColour.b < 1e-4) { return vec3f(0.0); }
-  let d = coneDir(F.keyDir.xyz, u, F.horizon.w); return F.keyColour.rgb * max(0.0, dot(N, d)) * select(cloudOver(P), skyOpen(), reach == 300.0 /* a probe remembers for minutes: give it the day's share, not this moment's */) * transmitted(P, d, reach);
+  let d = coneDir(F.keyDir.xyz, u, F.horizon.w); let k = F.keyColour.rgb * max(0.0, dot(N, d)) * select(cloudOver(P), skyOpen(), reach == 300.0 /* a probe remembers for minutes: give it the day's share, not this moment's */);
+  /* Under a closed sky there is nothing left to ask a ray about. */ if (k.r + k.b < 1e-4) { return vec3f(0.0); } return k * transmitted(P, d, reach);
 }
 fn lampLight(P: vec3f, N: vec3f, u: vec3f) -> vec3f {
   let l = pickLamp(P, N, u.x); if (!l.ok) { return vec3f(0.0); }
