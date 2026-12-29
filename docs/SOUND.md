@@ -95,6 +95,10 @@ All made from numbers in `src/audio/town/`: no recordings, no loops. **Nobody ha
 
 Surf is driven by the waves in sight: `scene.ts` asks the sea how hard it is breaking at a few places off the shore in each quarter, sixty times a second. With your head under, the "Under water" snapshot shuts the town out and a bed of its own comes in, on the channel "In the water". `PORT=<port> node scripts/audio-sea.mjs` plays 40 seconds of the beach into memory: surf and waves are 0.96 alike, and under water everything above 2 kHz drops by 35 dB. A town with no `sea.bin` keeps the old surf, which has a time of its own.
 
+### What flies
+
+`Craft` in `live.js` is one instrument with five voices: propeller, rotor, drone, fighter, and the big fans of an airliner. Each is a push of air for every blade that passes, at the rate its real blades pass (90 a second for the propeller, 20 for the rotor, up to 400 for the drone), with roar, hiss and whine laid over by how hard it works. `Horn` is the stall reed, or the shaker of a bigger aircraft. The wind and the tyres are the car's instruments under cues of their own. All of it goes through the **Cars** channel. From its own cockpit an aircraft is 6 dB down with the top off; from outside its note bends as it comes and goes. **Nobody has listened to it either**, and the jets are far quieter than life.
+
 ### Choices worth knowing
 
 - **Rain on roofs, awnings and windows has its own channel, "Rain overhead".** Going indoors shuts out the weather channel, and these are what you should then hear.

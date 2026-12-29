@@ -222,9 +222,34 @@ from where a place is, and near an aircraft hedges, trees and houses stand up on
 - Every lamp in the lamp list is a point of light to an aircraft twenty kilometres off. Keep the list whole, lit signs and masts included; mark red ones on tall things.
 - A coarse copy of each tile, about a twentieth of its triangles in one mesh, would let a much bigger town be seen whole. Up to seventy-two tiles are held at once now, which is all of either town and will not be all of V3.
 
+## 14. Somewhere to land
+
+**Seen:** aircraft with nowhere to go. No road in the town is both straight and wide enough for a plane: wires, trees, lamp posts and bends come first.
+
+**Changed:** nothing in the map. Until it has an airfield, code lays one on a low flat island in the bay (`src/craft/field.ts`), south of the town. It is drawn, lit and traced, but nobody can walk on it, and the map's own files know nothing of it. Take it out when the real one comes.
+
+**What the game's map needs**
+
+| | Size | Why |
+|---|---|---|
+| Runway | 1,800 m by 45 m, flat to 1 in 100, asphalt, with 60 m of level ground past each end | The freighter uses 1,420 m to leave the ground and 1,700 m to clear a house. 600 m by 20 m is enough if only the light plane flies |
+| Clear way in, both ends | nothing above a slope of 1 in 50, starting 60 m past the end, 150 m wide there and spreading 15% each side, for 3 km | They come down 3 degrees, 1 in 19. The rest is room for getting it wrong |
+| Either side of the runway | 75 m of short grass with nothing standing in it | Wingtips, and running off |
+| Taxiway | 20 m wide, its middle 60 m or more from the runway's | The freighter spans 48 m |
+| Apron | 420 m by 160 m, concrete; stands of 15, 45 and 60 m | Six aircraft, and room to turn |
+| Buildings | two hangars with doors 45 m by 12 m, a hall, a tower 25 m tall that sees both ends | |
+| Helipads | flat, 16 m across, with a clear way in from two sides: the airfield, the hospital's roof, the pier, a park | The rotor is 10 m across, the whole of it 12 m |
+
+- Lay the runway along the usual wind, and so that neither end points at the tall buildings. Out over the sea is best.
+- Name the surfaces: `runway`, `taxiway`, `apron`, `helipad`. Say where the runway starts, which way it runs and how long it is as data, not only as triangles: lights, paint, the glide path and where a plane starts all come from it.
+- Wires, masts, cranes and chimneys within 3 km as data too, with their heights. Something thin cannot be seen in time from the air; anything over 45 m wants a red lamp.
+- Everything that can be hit must be solid to the whole of its height: roofs, water tanks, the far hills. Today the far hills are only drawn, and flying lays its own mesh over them to hit.
+- Ground is seen from 500 m up and at 200 m a second. Streets must stay loaded, or have a stand-in that matches in colour, for 3 km around and not only near the eye.
+
 ## What to do first in V3
 
 1. The overlap test and the closed-room test, in the build. They catch sections 1, 2 and 6.
 2. Materials chosen before colours, and a real shoreline: sections 4 and 5.
 3. Pavements, bays, doors and names written into the export: sections 7 and 8.
 4. A named material on every collision triangle: section 9. Sound, tyres and footsteps all wait on it.
+5. An airfield, or at least its ground kept clear: section 12. It is the largest flat thing in the map and hard to fit in later.

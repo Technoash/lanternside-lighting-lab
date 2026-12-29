@@ -4,6 +4,7 @@
 import { COUNTRY_WGSL, FAR_LAND } from "./country.wgsl.js";
 import { FABRIC_WGSL } from "./fabric.wgsl.js";
 import { CAR_SIDE, CAR_TOP, CAR_USE, CAR_WGSL } from "./car.wgsl.js";
+import { CRAFT_GLASS_FS, CRAFT_GLASS_VS, CRAFT_USE, CRAFT_WGSL } from "./craft.wgsl.js";
 import { GROWTH_WGSL, GUST_WGSL, LAWN } from "./grass.wgsl.js";
 import { HOLE, LEAFY, LETTERS, SEA, WEAR_WGSL, WORN } from "./surfaces.wgsl.js";
 import { EMISSION_WGSL, PROBES_WGSL, SKY_WGSL, SURFACE_WGSL } from "./light.wgsl.js";
@@ -61,7 +62,7 @@ struct Out { @builtin(position) clip: vec4f, @location(0) tint: vec3f, @location
 ${o.posed ? FABRIC_WGSL : ""}${o.detail ? GROWTH_WGSL + COUNTRY_WGSL : ""}
 const SHELL = ${(o.shell ?? 0).toFixed(1)};
 ${o.posed ? "" : WEAR_WGSL + WET_WGSL}
-${o.moves ? CAR_WGSL : ""}
+${o.moves ? CAR_WGSL + CRAFT_WGSL : ""}
 ${o.leaf ? GUST_WGSL : ""}
 /** Leaves in the wind: a crown leans over with the same gusts that cross the grass, its sprays nod a little out of step, and every leaf trembles. The rays' leaves stay still, so none goes further than they allow for. */
 ${o.leaf ? `fn swing(at: vec3f, l: vec2f, t: f32) -> vec3f { let blow = length(F.wind.xz); let d = F.wind.xz / max(blow, 0.01); let g = gustAt(at.xz, t); let ph = dot(at, vec3f(1.9, 1.3, 1.7)); let nod = sin(t * (1.5 + 0.3 * blow) + ph); let push = min(0.07, (0.008 + 0.06 * g * g) * (0.35 + blow * 0.62)); let shake = min(0.012, 0.0035 * blow) * (0.4 + g); return vec3f(d.x, -0.18, d.y) * push * (0.75 + 0.35 * nod) + vec3f(sin(t * 5.1 + ph * 3.0 + l.x * 9.0), sin(t * 4.3 + l.y * 9.0 + ph), sin(t * 4.7 + l.y * 7.0 - ph)) * shake; }` : ""}
@@ -77,7 +78,7 @@ struct Surface { @location(0) colour: vec4f, @location(1) motion: vec4f };
   ${o.posed ? "let Wx = dpdx(v.world); let Wy = dpdy(v.world); let Rx = dpdx(v.at); let Ry = dpdy(v.at);" : ""}
   let size = length(fwidth(v.at)); let m = materials[v.material]; let kind = i32(m.glow.w); var c = m.colour.rgb; var e = m.glow.rgb; if (kind == 2) { e = glowRadiance(v.tint.r, v.tint.b); } else if (kind == 3) { e = paneRadiance(v.tint.r, v.tint.g); } else { c *= v.tint * v.tint; }
   ${o.detail ? "let a = abs(v.n); let at = select(select(v.at.xy, v.at.zy, a.x > a.z), v.at.xz, a.y > a.x && a.y > a.z) * m.more.y; let gx = dpdx(at) * exp2(F.lens.w); let gy = dpdy(at) * exp2(F.lens.w); let grain = textureSampleBias(details, rich, at, i32(m.more.x), F.lens.w); c *= grain.rgb * 2.0;" : ""}
-  var rough_ = m.colour.a; let more = i32(m.more.z); ${o.moves ? CAR_USE : ""}
+  var rough_ = m.colour.a; let more = i32(m.more.z); ${o.moves ? CAR_USE + CRAFT_USE : ""}
   let g = max(e.r, max(e.g, e.b)); if (g > 0.004) { c = e / g; } var n = normalize(v.n)${o.leaf || o.both ? " * select(-1.0, 1.0, front)" : ""}; var rough = rough_; ${o.moves ? "n = normalize(n + vec3f(0.0, dent * 0.4, 0.0));" : ""}
   ${o.detail ? LAWN + FAR_LAND : ""}
   ${o.detail ? WORN : ""}
@@ -107,15 +108,20 @@ struct Surface { @location(0) colour: vec4f, @location(1) motion: vec4f };
   return Surface(vec4f(sqrt(clamp(c, vec3f(0.0), vec3f(1.0))), encodeSurface(rough, g)), vec4f(octEncode(n), (v.now.xy / v.now.w - v.was.xy / v.was.w) * 0.5));
 }`;
 export const GLASS = SKY_WGSL + PROBES_WGSL + NOISE_WGSL + WET_WGSL + /* wgsl */ `
-struct Out { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) n: vec3f };
-@vertex fn vs(@builtin(instance_index) i: u32, @location(0) pos: vec4f, @location(1) nrm: vec4f) -> Out { let M = matrices[i]; let w = M[0].xyz * pos.x + M[1].xyz * pos.y + M[2].xyz * pos.z + M[3].xyz; let c = F.drawVP * vec4f(w, 1.0); return Out(vec4f(c.x, -c.y, F.lens.x, c.w), w, nrm.xyz); }
+struct Out { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) n: vec3f, @location(2) own: vec3f, @location(3) @interpolate(flat) extra: vec4f };
+@vertex fn vs(@builtin(instance_index) i: u32, @location(0) pos: vec4f, @location(1) nrm: vec4f) -> Out { let M = matrices[i]; let kind = i32(M[0].w); var w = M[0].xyz * pos.x + M[1].xyz * pos.y + M[2].xyz * pos.z + M[3].xyz; var n = nrm.xyz; var own = vec3f(0.0); var extra = vec4f(0.0); ${CRAFT_GLASS_VS}
+  let c = F.drawVP * vec4f(w, 1.0); return Out(vec4f(c.x, -c.y, F.lens.x, c.w), w, n, own, extra); }
 @fragment fn fs(v: Out) -> @location(0) vec4f {
-  let size = length(fwidth(v.at)); let hidden = v.clip.z < textureLoad(gDepth, vec2i(v.clip.xy), 0); if (hidden) { discard; } let d = normalize(v.at - F.eye.xyz); let n = normalize(v.n); let k = 1.0 - abs(dot(d, n)); let r = reflect(d, n * -sign(dot(d, n)));
+  let size = length(fwidth(v.at)); let hidden = v.clip.z < textureLoad(gDepth, vec2i(v.clip.xy), 0); if (hidden) { discard; } let d = normalize(v.at - F.eye.xyz); ${CRAFT_GLASS_FS}
+  let n = normalize(v.n); let k = 1.0 - abs(dot(d, n)); let r = reflect(d, n * -sign(dot(d, n)));
   var o = vec4f(skyRadiance(r) * 0.8, 0.05 + 0.7 * k * k * k * k * k);
+  // On an aircraft the drops keep their places on the glass, cloud leaves a mist of them, and the air drives them back.
+  if (v.extra.x > 0.5) { let wet = max(v.extra.y, 0.0); if (wet > 0.0 && size < 0.02) { let px = size * 0.5; let lies = abs(n.y) > 0.75; let q = select(vec2f(v.own.z + v.own.x, v.own.y), vec2f(v.own.x, -v.own.z), lies); var w = beads(q, px, wet * 0.9); let run = runs(vec2f(v.own.x * 1.3 + v.own.y, v.own.z), px, wet, v.extra.z); if (run.z > w.z) { w = run; } if (w.z > 0.0) { let through = normalize(d - vec3f(w.x, w.y, w.x) * 0.55); let rim = smoothstep(0.5, 1.0, length(w.xy)); o = mix(o, vec4f(skyRadiance(through) * (0.75 - 0.35 * rim), 0.22 + 0.40 * rim), w.z); } } return o; }
   // Rain on whichever side of it is out of doors. A drop bends what is behind it upside down: its foot shows the sky, its top the ground, and its edge is dark.
   if (!hidden /* a card may work on after a discard */ && F.air.x > 0.0 && size < 0.024) {
     let px = size * 0.5; let lies = abs(n.y) > 0.8; let wide = abs(n.x) > abs(n.z); let one = reached(v.at + n * select(0.6, 0.0, lies), 0.3); let two = reached(v.at - n * select(0.6, 0.0, lies), 0.3); let wet = F.air.x * max(one, two); let q = select(vec2f(select(v.at.x, v.at.z, wide), v.at.y), v.at.xz, lies);
     var w = beads(q, px, wet * 0.8); if (!lies) { let run = runs(q, px, wet * smoothstep(0.0, 0.25, F.rain.x), F.air.w * 0.04); if (run.z > w.z) { w = run; } }
     if (w.z > 0.0) { let T = select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0), wide && !lies); let U = select(vec3f(0.0, 1.0, 0.0), vec3f(0.0, 0.0, 1.0), lies); let through = normalize(d - (T * w.x + U * w.y) * 0.9); let rim = smoothstep(0.5, 1.0, length(w.xy)); let L = probeLight(v.at + n * select(-0.5, 0.5, one >= two), through, 0.667); o = mix(o, vec4f(L * (1.0 - 0.5 * rim), 0.25 + 0.45 * rim), w.z); }
-  } return o;
+  }
+  return o;
 }`;

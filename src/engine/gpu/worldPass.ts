@@ -8,7 +8,7 @@ import { Binds, type Gpu } from "./device.js";
 import { HOLE, LEAFY, SHELLS } from "./surfaces.wgsl.js";
 import { GLASS, MATERIAL_FLOATS, worldWgsl } from "./world.wgsl.js";
 /** Matrices rewritten every frame, for whatever is not instanced; the instanced sets follow and stay. */
-const LOOSE = 8192, MATERIALS = 1024;
+const LOOSE = 8192, MATERIALS = 4096;
 interface Shape { buffers: { buffer: GPUBuffer; offset: number }[]; layouts: GPUVertexBufferLayout[]; key: string; index: GPUBuffer | null; wide: boolean; count: number }
 interface Draw { mesh: THREE.Mesh; shape: Shape; pipeline: GPURenderPipeline; first: number; copies: number; late: boolean; order: number }
 type Attribute = THREE.BufferAttribute | THREE.InterleavedBufferAttribute;
@@ -90,7 +90,7 @@ export class WorldPass {
   }
   private slot(m: THREE.Material): number { let i = this.slots.get(m); if (i === undefined) { i = this.slots.size; if (i >= MATERIALS) throw new Error("more materials than the table holds: raise MATERIALS"); this.slots.set(m, i); } return i; }
   /** A matrix's place in the table, with its material's number tucked into it. */
-  private put(m: THREE.Matrix4, material: number): number { const i = this.used++; if (i >= LOOSE) throw new Error("more meshes than the table holds: raise LOOSE"); this.loose.set(m.elements, i * 16); this.loose[i * 16 + 3] = material; return i; }
+  private put(m: THREE.Matrix4, material: number, a = 0, b = 0): number { const i = this.used++; if (i >= LOOSE) throw new Error("more meshes than the table holds: raise LOOSE"); this.loose.set(m.elements, i * 16); this.loose[i * 16 + 3] = material; this.loose[i * 16 + 7] = a; this.loose[i * 16 + 11] = b; return i; }
   private instanced(mesh: THREE.InstancedMesh, material: number): number {
     const room = mesh.instanceMatrix.count; let s = this.sets.get(mesh); if (!s) { this.sets.set(mesh, (s = { first: this.next, version: -1 })); this.next += room; }
     if (this.next > this.capacity) { while (this.next > this.capacity) this.capacity *= 2; this.matrices.destroy(); this.matrices = this.table_(this.capacity * 64); for (const x of this.sets.values()) x.version = -1; }
@@ -120,7 +120,7 @@ export class WorldPass {
     if (this.scheduleVersion !== this.scheduleTexture.version) { this.scheduleVersion = this.scheduleTexture.version; const s = this.scheduleTexture.image; q.writeTexture({ texture: this.schedule }, s.data as unknown as Uint8Array<ArrayBuffer>, { bytesPerRow: s.width * 4 }, [s.width, s.height]); }
   }
   /** The see-through panes in view: their draws, gathered after the rest so one upload serves both. */
-  gatherGlass(scene: THREE.Scene): void { this.panes.length = 0; for (const root of scene.children) for (const o of root.children) { const mesh = o as THREE.Mesh; if (mesh.visible && this.frustum.intersectsObject(mesh)) this.panes.push({ shape: this.shape(mesh.geometry), first: this.put(mesh.matrixWorld, 0) }); } this.device.queue.writeBuffer(this.matrices, 0, this.loose, 0, this.used * 16); }
+  gatherGlass(scene: THREE.Scene): void { this.panes.length = 0; for (const root of scene.children) for (const o of root.children) { const mesh = o as THREE.Mesh; const own = mesh.userData.pane as [number, number, number] | undefined; /* what kind it is, where it is not a town's window (craft.wgsl.ts) */ if (root.visible && mesh.visible && (!mesh.frustumCulled || this.frustum.intersectsObject(mesh))) this.panes.push({ shape: this.shape(mesh.geometry), first: this.put(mesh.matrixWorld, own?.[0] ?? 0, own?.[1], own?.[2]) }); } this.device.queue.writeBuffer(this.matrices, 0, this.loose, 0, this.used * 16); }
   private readonly panes: { shape: Shape; first: number }[] = [];
   get hasGlass(): boolean { return this.panes.length > 0; }
   private one(pass: GPURenderPassEncoder, s: Shape, first: number, copies: number, slots: number): void {
@@ -131,9 +131,9 @@ export class WorldPass {
     this.drawn.calls = this.drawn.triangles = 0; pass.setBindGroup(0, this.world.with({ F: this.frame, matrices: this.matrices, materials: this.materials, schedule: this.scheduleView, details: this.details, rich: this.rich, leafMap: this.leaf, repeated: this.repeated, letters: this.lettersView, top: this.top, lands: this.lands, clamped: this.clamped, ...this.sea })); let was: GPURenderPipeline | null = null;
     for (const d of this.draws) { if (d.pipeline !== was) pass.setPipeline((was = d.pipeline)); this.one(pass, d.shape, d.first, d.copies, d.shape.key === "posed" ? 4 : d.shape.buffers.length > 3 && surfaceOf(d.mesh.material as THREE.Material).leaf ? 4 : 3); }
   }
-  private glassPipeline: GPURenderPipeline | null = null;
+  private glassModule: GPUShaderModule | null = null; private readonly glassPipelines = new Map<string, GPURenderPipeline>();
+  private glassPipeline(shape: Shape): GPURenderPipeline { let p = this.glassPipelines.get(shape.key); if (p) return p; const module = (this.glassModule ??= this.device.createShaderModule({ label: "glass", code: this.glassBinds.wgsl + GLASS })), blend = { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" } as const; p = this.device.createRenderPipeline({ label: "glass", layout: this.glassBinds.layout, vertex: { module, buffers: shape.layouts.slice(0, 2) }, fragment: { module, targets: [{ format: "rgba16float", blend: { color: blend, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } } }] }, primitive: { topology: "triangle-list", cullMode: "none" } }); this.glassPipelines.set(shape.key, p); return p; }
   renderGlass(pass: GPURenderPassEncoder, depth: GPUTextureView, sky: Record<string, GPUTextureView | GPUSampler>, probes: GPUBuffer): void {
-    if (!this.glassPipeline) { const module = this.device.createShaderModule({ label: "glass", code: this.glassBinds.wgsl + GLASS }), blend = { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" } as const; this.glassPipeline = this.device.createRenderPipeline({ label: "glass", layout: this.glassBinds.layout, vertex: { module, buffers: this.panes[0]!.shape.layouts.slice(0, 2) }, fragment: { module, targets: [{ format: "rgba16float", blend: { color: blend, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } } }] }, primitive: { topology: "triangle-list", cullMode: "none" } }); }
-    pass.setPipeline(this.glassPipeline); pass.setBindGroup(0, this.glassBinds.with({ F: this.frame, matrices: this.matrices, gDepth: depth, skyMap: sky.skyMap!, skySamp: sky.skySamp!, probes, top: this.top })); for (const p of this.panes) this.one(pass, p.shape, p.first, 1, 2);
+    pass.setBindGroup(0, this.glassBinds.with({ F: this.frame, matrices: this.matrices, gDepth: depth, skyMap: sky.skyMap!, skySamp: sky.skySamp!, probes, top: this.top })); let was: GPURenderPipeline | null = null; for (const p of this.panes) { const q = this.glassPipeline(p.shape); if (q !== was) pass.setPipeline((was = q)); this.one(pass, p.shape, p.first, 1, 2); }
   }
 }

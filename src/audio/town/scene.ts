@@ -13,10 +13,12 @@ export interface Passer { at: Vec3; t: number; v: number; live: boolean; still: 
 /** A bicycle, as far as an ear cares. `coast`: pawls a second; `rings` and `knocks` count up. */
 export interface Cyclist { at: Vec3; speed: number; on: string; /** Turns of the cranks a second. */ pedal: number; coast: number; effort: number; brake: number; skid: number; rings: number; knocks: number }
 interface Ground { mu: number; rough: number; loose: number; drag: number; squeal: number }
+/** Something being flown, as it is heard. `horn`: which it has, and how loudly it is crying. `on`: what its wheels run on, by its name in the lab. */
+export interface Flown { of: "prop" | "rotor" | "quad" | "jet" | "fan"; at: Vec3; turn: number; load: number; speed: number; pitch?: number; inside: boolean; horn: "reed" | "shaker" | null; stall: number; on: string | null; roll: number; skid: number; brake: boolean; /** Metres a second down at a touch this frame. */ touched: number }
 /** What the lab hands over, once. Functions are asked again every frame. */
 export interface World {
   town: Walls & { here(x: number, z: number): boolean }; protos: Parameters<typeof treesOf>[0];
-  car: Car; traffic: Car[]; parked: Car[]; people: Someone[]; passers: () => Passer[]; bikes?: readonly Cyclist[]; driving: () => boolean; hour: () => number; /** The clock the wind blows by. */ clock: () => number;
+  car: Car; traffic: Car[]; parked: Car[]; people: Someone[]; passers: () => Passer[]; bikes?: readonly Cyclist[]; driving: () => boolean; flying?: () => Flown | null; hour: () => number; /** The clock the wind blows by. */ clock: () => number;
   /** The sea as it stands now, where there is one: how high it is, the ground under it, how much the wave there is breaking, and how tall it stands. */ sea?: { at(x: number, z: number): { height: number; bed: number; breaking: number; swell: number } } | null;
   /** A material's name in, what a foot meets out. */ made: (mat: string) => string; grip: Record<string, Ground>;
 }
@@ -45,7 +47,7 @@ export class Scene {
   frame(eye: Vec3, dt: number, s: { rain: number; wet: number; wind: number }): void {
     const { w, rays, around, audio } = this, hour = w.hour(); around.step(eye, dt);
     const over = rays.over.floors > 0, shut = over && rays.sky < 0.45 ? smoothstep((0.45 - rays.sky) / 0.2) : 0, k = towards(dt, 0.3); this.indoors += (shut - this.indoors) * k; this.covered += ((over ? 1 : 0) - this.covered) * k; const inside = this.indoors > (this.wasIn ? 0.35 : 0.6); if (inside !== this.wasIn) { this.wasIn = inside; audio.snapshot("indoors", inside); } const heavy = s.rain > (this.wasHeavy ? 0.6 : 0.72); if (heavy !== this.wasHeavy) { this.wasHeavy = heavy; audio.snapshot("heavy-rain", heavy); }
-    this.water(eye); this.rain(eye, s.rain, dt); this.air(eye, s.wind, dt, hour, s.rain); this.drive(dt, s); this.bicycles(s.wet); this.traffic(eye, dt, s.wet); this.crowd(eye, dt); this.falls(dt);
+    this.water(eye); this.rain(eye, s.rain, dt); this.air(eye, s.wind, dt, hour, s.rain); this.drive(dt, s); this.bicycles(s.wet); this.fly(eye, dt, s.wet); this.traffic(eye, dt, s.wet); this.crowd(eye, dt); this.falls(dt);
   }
 
   private rain(eye: Vec3, rain: number, dt: number): void {
@@ -65,8 +67,8 @@ export class Scene {
   private air(eye: Vec3, wind: number, dt: number, hour: number, rain: number): void {
     const { around: a, rays, audio, w, falling } = this, blow = wind * Math.max(0.08, gust(eye, this.w.clock())), open = 0.3 * rays.sky + 0.7 * Math.min(1, rays.reach.reduce((x, y) => x + y, 0) / 180), q = (v: number[]): Values => ({ q0: v[0], q1: v[1], q2: v[2], q3: v[3] });
     this.bed("wind-leaves", Math.max(...a.leaves) * Math.min(1, wind), { blow, ...q(a.leaves) }); this.bed("wind-air", wind, { blow: blow * (0.4 + 0.6 * open) * (1 - 0.6 * this.indoors), howl: clamp(1.1 - open, 0, 1) });
-    this.bed("sea", a.shore < 240 ? 1 : 0, { surf: a.beach, size: clamp(0.25 + wind * 0.11, 0, 1), shore: a.shore, seen: w.sea ? 1 : 0, c0: falling[0], c1: falling[1], c2: falling[2], c3: falling[3], ...q(a.sea) });
-    const shut = this.indoors, busy = curveAt(BUSY, hour); this.bed("town-far", 1, { busy: busy * (1 - 0.25 * rain) * (1 - 0.45 * shut), bright: clamp(busy * 0.8 + 0.15 - 0.6 * shut, 0, 1), indoors: shut });
+    this.bed("sea", Math.hypot(a.shore, Math.max(0, eye.y - 12)) < 240 ? 1 : 0, { surf: a.beach, size: clamp(0.25 + wind * 0.11, 0, 1), shore: Math.hypot(a.shore, Math.max(0, eye.y - 12)), seen: w.sea ? 1 : 0, c0: falling[0], c1: falling[1], c2: falling[2], c3: falling[3], ...q(a.sea) });
+    const shut = this.indoors, busy = curveAt(BUSY, hour) * clamp(1 - (eye.y - 60) / 500, 0, 1); this.bed("town-far", 1, { busy: busy * (1 - 0.25 * rain) * (1 - 0.45 * shut), bright: clamp(busy * 0.8 + 0.15 - 0.6 * shut, 0, 1), indoors: shut });
     // A bird in a real tree, when there is one, it is light enough and it is not pouring.
     const song = curveAt(SONG, hour) * clamp(1 - rain * 3, 0, 1) * clamp(1.6 - wind / 5, 0, 1); if (song > 0.01 && (this.sing -= dt * song) < 0) { this.sing = 1.2 + 5 * this.dice(); const { trees } = a, t = trees[Math.floor(this.dice() * trees.length)]; if (t) audio.cue("bird", { at: { x: t.x, y: t.y + t.tall * 0.75, z: t.z } }); }
   }
@@ -80,6 +82,15 @@ export class Scene {
   private bicycles(wet: number): void {
     const { w, audio } = this; for (const b of w.bikes ?? []) { let s = this.cycles.get(b); if (!s) this.cycles.set(b, (s = { h: null, rings: b.rings, knocks: b.knocks })); if (b.rings > s.rings) audio.cue("bike-bell", { follow: b.at }); if (b.knocks > s.knocks) audio.cue("bike-stand", { at: { ...b.at } }); s.rings = b.rings; s.knocks = b.knocks;
       const v = Math.abs(b.speed), g = w.grip[b.on]; if (v < 0.12 && b.pedal < 0.05 || !g) { if (s.h) { s.h.stop(); s.h = null; } continue; } const now = { speed: v, ...ground(g, b.on, wet), pedal: b.pedal, coast: b.coast, effort: b.effort, brake: b.brake, skid: b.skid }; if (s.h?.alive) s.h.set(now); else s.h = audio.cue("bike", { follow: b.at, values: now }); }
+  }
+  private flown: { of: string; far: number; pitch: number; wheels: number; crying: number } | null = null; private up: Handle | null = null; private wheels: Handle | null = null; private horn: Handle | null = null;
+  /** Whatever is being flown: its engine where it is, the air going by, its wheels, and the horn. */
+  private fly(eye: Vec3, dt: number, wet: number): void {
+    const { w, audio } = this, f = w.flying?.() ?? null; if (this.flown && this.flown.of !== f?.of) { this.up?.stop(); this.wheels?.stop(); this.horn?.stop(); this.up = this.wheels = this.horn = null; this.flown = null; } if (!f) { this.bed("craft-air", 0, {}); return; }
+    const d = away(f.at, eye), m = (this.flown ??= { of: f.of, far: d, pitch: 1, wheels: 0, crying: 0 }), going = dt > 0 ? (d - m.far) / dt : 0; m.far = d; m.pitch += ((Math.abs(going) > 300 ? m.pitch : 343 / (343 + Math.max(-170, going))) - m.pitch) * towards(dt, 0.15); const inside = f.inside ? 1 : 0, engine = { turn: f.turn, load: f.load, speed: f.speed, pitch: f.inside ? 1 : m.pitch, inside };
+    if (this.up?.alive) this.up.set(engine); else if (f.turn > 0.03) this.up = audio.cue(`craft-${f.of}`, { follow: f.at, values: engine }); const by = 34 * (1 - Math.exp(-f.speed / 75)) * (f.inside ? 0.8 : d < 60 ? 1 : 0); this.bed("craft-air", by > 3 ? 1 : 0, { speed: by });
+    m.wheels = f.on && f.roll > 0.3 ? 0 : m.wheels + dt; if (m.wheels < 0.4) { const g = w.grip[f.on ?? "asphalt"]!, road = { speed: f.on ? Math.min(80, f.roll) : 0, ...ground(g, f.on ?? "asphalt", wet), skid: f.skid, squeal: g.squeal, brake: f.brake ? 1 : 0, inside }; if (this.wheels?.alive) this.wheels.set(road); else if (f.on) this.wheels = audio.cue("craft-tyres", { follow: f.at, values: road }); } else if (this.wheels) { this.wheels.stop(); this.wheels = null; } if (f.touched > 0.3) audio.cue("craft-thud", { at: f.at, values: { fell: f.touched } });
+    m.crying = f.stall > 0.05 ? 0 : m.crying + dt; if (f.horn && m.crying < 0.25) { const much = { much: Math.max(0.2, f.stall) }; if (this.horn?.alive) this.horn.set(much); else this.horn = audio.cue(`stall-${f.horn}`, { values: much }); } else if (this.horn) { this.horn.stop(); this.horn = null; }
   }
   /** The nearest few, one sound each. The rest are in the hum of the town. */
   private traffic(eye: Vec3, dt: number, wet: number): void {

@@ -5,7 +5,7 @@ import { Pad } from "./pad.js";
 import type { Car } from "./vehicles.js";
 import type { Person } from "../town/person.js";
 import type { Bikes } from "./bike.js";
-export type Move = "drive" | "walk" | "fly" | "her" | "him";
+export type Move = "drive" | "walk" | "fly" | "her" | "him" | "air";
 const DOWN = new THREE.Vector3(0, -1, 0);
 export class Controls {
   readonly keys = new Set<string>(); /** A thumb's push, -1 to 1 each way; pushed right out it runs. */ readonly stick = { x: 0, y: 0 }; mode: Move = "drive"; readonly follow = new Follow(); readonly pad = new Pad(); yaw = 0; pitch = -0.08; private orbit = 0; private lift = 0; private idle = 9; private vy = 0; private readonly chase = new THREE.Vector3(); private snap = true;
@@ -27,7 +27,7 @@ export class Controls {
   update(dt: number, cam: THREE.PerspectiveCamera, car: Car, town: Town): void {
     const pad = this.pad; pad.poll(dt); const push = Math.hypot(pad.move.x, pad.move.y); if (pad.held.has("ls") && push > 0.3) this.dash = true; else if (push < 0.3) this.dash = false; if (this.mode !== "her" && this.mode !== "him") cam.fov = BASE;
     if (this.mode !== "drive" && (pad.look.x || pad.look.y)) { const t = pad.turn(dt); this.turn(t.x, t.y); }
-    const go = this.go(), side = this.side();
+    if (this.mode === "air") return; /* flying.ts */ const go = this.go(), side = this.side();
     if (this.mode === "drive") {
       if (pad.look.x || pad.look.y) { const t = pad.turn(dt); this.orbit += t.x; this.lift = Math.max(-0.25, Math.min(1.1, this.lift - t.y)); this.idle = 0; }
       car.drive(dt, Math.max(-1, Math.min(1, go - pad.move.y + pad.rt - pad.lt)), -side, this.keys.has("Space") || pad.held.has("a"), town); this.idle += dt; if (this.idle > 1.6 && Math.abs(car.speed) > 2) { this.orbit *= Math.exp(-dt * 2.2); this.lift *= Math.exp(-dt * 2.2); }

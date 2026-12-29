@@ -32,6 +32,33 @@ WebGPU needs a recent Chrome or Edge. Pick a place at the top, then drive, walk 
 | Swap between the two people | buttons at the top | X |
 | Hand the camera to a film crew, and take it back | C | left trigger, on foot |
 
+**Flying.** Pick one under *Move around*: a light plane, a helicopter, a camera drone, a military jet, an airliner or a freighter. Planes start on a runway out in the bay, the helicopter and the drone by whoever you are; each can also start on its way in to land, or high up. It is a real flight model with a computer between you and the controls: let go and it keeps to what it is doing, and it will not let you stall it.
+
+| | Keys | Controller |
+|---|---|---|
+| Plane: throttle | W, S | right and left triggers |
+| Plane: bank, and climb or dive | A D or ← →, ↓ and ↑ | left stick |
+| Plane: rudder, and steering on the ground | Q, E | left and right bumpers |
+| Plane: wheel brakes | Space | A |
+| Plane: wheels up and down | G | X |
+| Plane: flaps in and out | Z, X | up and down |
+| Plane: airbrakes | B | left |
+| Helicopter: up and down | W, S | right and left triggers |
+| Helicopter: lean, and turn round | arrows, A D | left stick, bumpers |
+| Drone: up, down and turn | W S, A D | left stick |
+| Drone: fly forward, back and sideways | arrows | right stick |
+| Drone: tip the camera | Z, X | triggers |
+| Drone: turn over and over, with nothing held | N | X |
+| Autopilot: hold this height, heading and speed | T | right |
+| Next view | V | B |
+| Look about | mouse | right stick |
+| Landing lights | L | |
+| How much help: full, some, none | P | click the right stick |
+| Start again | R | View |
+| Get out, back to whoever was flying | J | Y |
+
+To take off: hold W; at about 55 knots in the light plane, 135 in the jet and 150 in the big ones, pull back with ↓ until it climbs, then G. To land: *On its way in*, ease the throttle back and keep the four lamps beside the runway two white and two red. Let go near the ground and it sets itself down.
+
 The film crew picks its own shots, cuts between them and focuses its lens, while you go on steering. On a phone held sideways, the left thumb moves and the right one looks.
 
 Past the chest the people float, on waves that lift them, carry them and knock them about. Doing nothing they tread water. A breath lasts about twenty seconds, and then they come up by themselves.
@@ -41,6 +68,8 @@ The hour runs, clouds take the sun away and give it back, and rain wets the stre
 - `src/engine/gpu/` the WebGPU frame: rays, denoiser, FSR 3, hair, cloth, haze
 - `src/engine/rays/`, `src/engine/lighting/` what rays hit, the light probes, the WebGL2 passes
 - `src/engine/gpu/fabric.wgsl.ts` denim, rib, linen and the rest: threads, seams and stitching worked out in the shader, with no pictures of clothes
+- `src/air/` how aircraft fly, with nothing drawn: `node scripts/flight.mjs` holds each of the six against its class in twelve seconds
+- `src/craft/` how they look, all from code, and the runway they start on
 - `src/town/` the town, the people, their faces, how they move and how they talk
 - `src/town/bicycle.ts`, `cycle.ts` and `ride.ts` the bicycle, how it balances and what its rider does; `src/app/bike.ts` puts them in the town
 - `tools/person/` how bodies, clothes, hair and recordings are packed

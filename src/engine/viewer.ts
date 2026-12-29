@@ -47,7 +47,7 @@ export class Viewer {
     RawTexture.device = gpu?.device ?? null;
     const r = (this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance" }));
     r.shadowMap.enabled = true; r.shadowMap.autoUpdate = false; r.shadowMap.type = THREE.PCFSoftShadowMap; r.toneMapping = THREE.NoToneMapping; r.info.autoReset = false; this.scene.matrixWorldAutoUpdate = false; container.prepend(r.domElement);
-    this.pipeline = new FramePipeline(r); this.rays = new RayScene(r, { min: [-520, -40, -520], max: [520, 260, 520] }); this.lights = new LightField(r, lamps);
+    this.pipeline = new FramePipeline(r); this.rays = new RayScene(r, { min: [-2048, -60, -2048], max: [2048, 2400, 2048] }); this.lights = new LightField(r, lamps);
     this.surface = { schedule: this.lights.uniforms.schedule!, viewProj: { value: new THREE.Matrix4() }, prevViewProj: { value: new THREE.Matrix4() }, leafMap: { value: leafMap }, mipBias: { value: 0 } };
     const shared = { ...this.rays.uniforms, ...this.lights.uniforms, ...this.sky, sunRadius: { value: 0.00465 } };
     this.probes = new ProbeCache(shared); this.trace = new TracePass({ ...shared, ...this.probes.uniforms, invViewProj: this.cam.invViewProj, eye: this.cam.eye });

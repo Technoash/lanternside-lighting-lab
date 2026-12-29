@@ -227,4 +227,37 @@ class Bike extends Live {
     knocks.add(out, 1); return true;
   }
 }
-for (const [name, made] of Object.entries({ Bike, Rain, Wind, Sea, Under, Hum, Engine, Road, Passing, Air })) registerProcessor(`town-${name.toLowerCase()}`, made);
+/** What flies. `turn`: how fast it goes round, 1 for full. `load`: how hard it is pushed, past 1 with the burner lit. `pitch`: what coming and going does to it.
+ *  Blades are heard as one push of air each time one passes: how many, how fast and how sharp is nearly all of the difference between a propeller, a rotor and a drone. */
+class Craft extends Live {
+  static get parameterDescriptors() { return [k("turn", 0, 0, 1.3), k("load", 0, 0, 1.3), k("speed", 0, 0, 400), k("pitch", 1, 0.5, 2)]; }
+  constructor(o) { super(); this.of = o.processorOptions.of; this.roar = new Filter(300, 0.6); this.hiss = new Filter(1800, 0.6); this.slap = new Filter(420, 0.9); this.pink = new Pink(); this.wob = new Drift(this.dice, 0.7); this.wob2 = new Drift(this.dice, 5); this.at = new Float64Array(8); this.g = 0; this.dc = 0; this.crack = 0; this.motor = this.of === "prop" ? new Motor(this.dice, true) : null; this.one = new Float32Array(128); this.lp = 0; }
+  process(_, [out], p) {
+    if (!this.on) return false; const d = out[0], { of, dice, at, roar, hiss, slap, pink } = this, turn = p.turn[0], load = Math.min(1, p.load[0]), burn = clamp((p.load[0] - 1.02) * 6, 0, 1), w1 = this.wob.next(), w2 = this.wob2.next(), P = p.pitch[0], on = smooth(turn / 0.12), fast = clamp(p.speed[0] / 60, 0, 1), step = 1 / sampleRate, one = this.one;
+    if (of === "prop") {
+      // Four cylinders and two blades on one shaft, 45 turns a second: both beat 90 times a second, and that is the note of it.
+      const f = 45 * turn * (1 + 0.004 * w1) * P; one.fill(0); this.motor.add(one, f * 60, 0.25 + 0.75 * load, 0.8); roar.set(500 + 500 * load, 0.7); const g = on * (0.16 + 0.42 * load) * turn, dg = (g - this.g) / 128;
+      for (let i = 0; i < 128; i++) { this.g += dg; at[0] = (at[0] + f * 2 * step) % 1; const u = (at[0] - 0.5) * 2, x = u / 0.16, blade = -x * Math.exp(-x * x); roar.run(pink.run(dice.white())); d[i] = one[i] * 0.8 * on + this.g * (blade * 0.85 + roar.band * (0.35 + 1.1 * Math.exp(-u * u * 5))); }
+    } else if (of === "rotor") {
+      // Three blades, six and a half turns a second: a beat felt more than heard, sharper as they meet each other's wake; a small fast rotor behind, a turbine over all.
+      const f = 19.7 * turn * P, tail = 74 * turn * P * (1 + 0.002 * w1), whine = 2350 * (0.55 + 0.45 * turn) * P * (1 + 0.0015 * w2), sharp = mix(0.30, 0.15, clamp(load * 0.7 + fast * 0.4, 0, 1)), g = on * turn * turn * (0.30 + 0.55 * load), dg = (g - this.g) / 128; slap.set(330 + 260 * load, 0.8); roar.set(170, 0.7); hiss.set(2600, 0.8);
+      for (let i = 0; i < 128; i++) { this.g += dg; at[0] = (at[0] + f * step) % 1; at[1] = (at[1] + tail * step) % 1; at[2] = (at[2] + whine * step) % 1; const x = ((at[0] - 0.5) * 2) / sharp, e = Math.exp(-x * x), w = pink.run(dice.white()); slap.run(w); roar.run(w); hiss.run(dice.white()); const t = at[1] * TAU; d[i] = this.g * (-x * e * 1.05 + slap.band * (0.25 + 2.4 * e) + roar.low * 0.8 + 0.10 * (Math.sin(t) + 0.6 * Math.sin(2 * t) + 0.35 * Math.sin(3 * t))) + on * (hiss.band * 0.035 + 0.012 * Math.sin(at[2] * TAU)) * (0.4 + 0.6 * turn); }
+    } else if (of === "quad") {
+      // Four little motors, never quite together: two blades each at up to 200 turns a second, with their own magnets singing above.
+      const g = on * (0.10 + 0.5 * turn * turn), dg = (g - this.g) / 128; hiss.set(4200, 0.6);
+      for (let i = 0; i < 128; i++) { this.g += dg; let s = 0; for (let m = 0; m < 4; m++) { const f = 205 * turn * (1 + (m - 1.5) * 0.017 + 0.006 * (m & 1 ? w1 : w2)) * P; at[m] = (at[m] + f * step) % 1; const t = at[m] * TAU; s += Math.sin(t) + 0.8 * Math.sin(2 * t + m) + 0.42 * Math.sin(3 * t) + 0.36 * Math.sin(4 * t + 1) + 0.2 * Math.sin(6 * t) + 0.12 * Math.sin(14 * t); } hiss.run(dice.white()); d[i] = this.g * (s * 0.11 + hiss.band * 0.22); }
+    } else {
+      // A jet: the roar is the air torn behind it, low and wide, and grows far faster than the push; the whine is the fan in front. A big fan is mostly whine and a deep rush, a fighter mostly tearing.
+      const big = of === "fan", whine = (big ? 2050 : 3400) * (0.22 + 0.78 * turn) * P * (1 + 0.001 * w1), saw = (big ? 78 : 160) * turn * P, push = 0.03 + 0.97 * load ** 1.8, g = on * push * (big ? 0.8 : 0.95) * (1 + burn * 0.9), dg = (g - this.g) / 128, tone = on * (big ? 0.085 : 0.05) * (0.35 + 0.65 * turn), buzz = big ? smooth((turn - 0.82) / 0.15) * 0.10 : 0; roar.set((big ? 170 : 330) * (0.6 + 0.6 * load) * (1 - 0.35 * burn), 0.55); hiss.set((big ? 1500 : 2300) * (0.5 + 0.6 * load), 0.55);
+      for (let i = 0; i < 128; i++) { this.g += dg; at[0] = (at[0] + whine * step) % 1; at[1] = (at[1] + saw * step) % 1; const w = dice.white(), q = pink.run(w); roar.run(q); hiss.run(w); if (burn > 0 && dice.any() < burn * 0.0022) this.crack = 0.5 + 0.9 * dice.any(); this.crack *= 0.982; const t = at[0] * TAU, r = roar.low * 1.5 + roar.band * 0.6; d[i] = this.g * (r * (1 + 0.10 * w2) + hiss.band * (big ? 0.20 : 0.34) - this.crack * 0.55) + tone * (0.6 * Math.sin(t) + 0.3 * Math.sin(t * 2.01) + hiss.band * 0.5) + buzz * (at[1] - 0.5); }
+    } this.g = g_(this.g); for (let i = 0; i < 128; i++) { this.dc += (d[i] - this.dc) * 0.0022; const y = d[i] - this.dc; d[i] = y / (1 + Math.abs(y) * 0.35); } return true;
+  }
+}
+const g_ = (x) => (Number.isFinite(x) ? x : 0);
+/** The reed in a light plane's wing that cries when the air starts to leave it; `beep` is the clacker of a bigger one, the wheel itself shaking. */
+class Horn extends Live {
+  static get parameterDescriptors() { return [k("much", 0, 0, 1)]; }
+  constructor(o) { super(); this.reed = o.processorOptions.of === "reed"; this.at = 0; this.beat = 0; this.g = 0; this.pipe = new Filter(this.reed ? 1250 : 260, 2.2); this.wob = new Drift(this.dice, 6); }
+  process(_, [out], p) { if (!this.on) return false; const d = out[0], much = p.much[0], f = this.reed ? 415 + 45 * much + 5 * this.wob.next() : 30; for (let i = 0; i < 128; i++) { this.beat = (this.beat + 7.5 / sampleRate) % 1; const want = this.reed ? smooth(much * 3) : much > 0.05 ? 1 : 0; this.g += (want - this.g) * 0.0012; this.at = (this.at + f / sampleRate) % 1; const x = this.reed ? (this.at < 0.3 ? 1 : -0.43) : Math.exp(-this.at * 14) * this.dice.white() * 2.2; this.pipe.run(x + this.dice.white() * 0.05); d[i] = this.g * (this.pipe.band * 0.32 + this.pipe.low * 0.10); } return true; }
+}
+for (const [name, made] of Object.entries({ Bike, Craft, Horn, Rain, Wind, Sea, Under, Hum, Engine, Road, Passing, Air })) registerProcessor(`town-${name.toLowerCase()}`, made);
