@@ -40,7 +40,7 @@ struct Frame {
   rain: vec4f,       // how hard it falls, whether the sea lies at nought, how wet each of the two people is
   head: array<mat4x4f, 2>, // carries what is fixed to a head from the body at rest into the world
   probeOrigin: array<vec4f, 3>,
-  aloft: array<vec4f, 3>, // where the eye was when each map of the clouds was begun; how much of the clouds is drawn as a volume and not from the maps; the middles of the two squares of their shade
+  aloft: array<vec4f, 3>, // where the eye was when each map of the clouds was begun; how much of the clouds is drawn as a volume and not from the maps, and how far the eye is inside one; the middles of the two squares of their shade
   shot: vec4f,       // what is in focus: one over how far off it is (0, whatever is in the middle), how wide the lens is open; how much of the held picture shows; how dark
   sea: vec4f,        // how big the waves are, whether there is a sea, how far under it the camera is, and whether to forget what it carried
   seaAt: array<vec4f, 3>, seaWas: array<vec4f, 3>, // the three squares of water round the camera: corner, spacing, how far the sea is drawn; and a frame ago
