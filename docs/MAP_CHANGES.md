@@ -188,6 +188,8 @@ the beach and break by that depth, so the shape of the bed decides what the sea 
 **Faults of the map that now show**
 - A step of about 0.4 m across the beach where `sand` meets `land`. A wave runs up to it and stops along a straight line.
 - A strip under the pier that dips below the beach on either side of it.
+- The ground turns up in a bank along the end of the map, to meet land beyond, also where there is only sea: a green wall out in the water. The last 10 m are now pushed
+  down to the bed as a tile is unpacked (`drowned` in `src/town/tile.worker.ts`), but `sea.bin` still has the bank in it. A new map should let its bed run on level.
 - Saw-toothed edges between sand and grass, and a dip behind the top of the beach where water would stand.
 
 **Rule for the terrain**
