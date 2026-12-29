@@ -9,31 +9,33 @@ import type { Craft } from "../town/boats/craft.js";
 import type { Afloat } from "../town/boats/float.js";
 import type { Hands, Mountable } from "./mounts.js";
 import type { Car } from "./vehicles.js";
+import { aside, inTheWay, STAND } from "./doorway.js";
 import { clench, closing, grasp, handsOf } from "../arms/fingers.js";
 type V = [number, number, number];
 const HALF = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI), V1 = new THREE.Vector3(), V2 = new THREE.Vector3(), V3 = new THREE.Vector3(), S1 = new THREE.Vector3(), Q1 = new THREE.Quaternion(), CALM = { height: -99, bed: -99, breaking: 0, x: 0, z: 0 }, /** How far the front wheels turn at most. */ LOCK = 0.58, smooth = THREE.MathUtils.smoothstep, lerp = THREE.MathUtils.lerp, clamp = THREE.MathUtils.clamp, turnTo = (a: number, b: number, t: number): number => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t;
 /** Says that the hands are in use, so that they are traced finger by finger. */ const shut = (): void => {};
-/** Where they stand to open it, in the car's own axes: right of the middle, and behind the door's edge. */ export const STAND = { x: 1.30, z: 0.52 } as const;
-/** Seconds from the hand on the handle to the hand on the wheel. */ const LONG = 1.6;
+/** Seconds from the hand on the handle to the hand on the wheel. */ const LONG = 1.6, /** With a hand on the handle and the door still shut: this far in, coming and going. */ SHUT = 0.085, READY = 0.905, /** Seconds they wait there for others to make way. */ PATIENCE = 3;
 class Seat extends Crew {
-  car: Car | null = null; /** Somebody is in a hurry to drive, or to walk away. */ hurry = false; /** The car was still going when they got out: nobody holds on to its door. */ rolling = false; private end = 1; private short = 0; private closest = 9;
+  car: Car | null = null; /** Somebody is in a hurry to drive, or to walk away. */ hurry = false; /** The car was still going when they got out: nobody holds on to its door. */ rolling = false; /** Somebody is where the door swings. */ crowded = false; /** Why they gave it up, once. */ no: string | null = null; private waits = 0; private tried = 0; private end = 1; private short = 0; private closest = 9; get from(): number { return this.end; }
   protected override get long(): number { return this.hurry ? LONG / 4 : this.rolling ? LONG * 0.75 : LONG; }
   /** A place in the car's own axes, in the world. */ private c(x: number, y: number, z: number): THREE.Vector3 { return this.world([-x, y, -z], new THREE.Vector3()); }
   /** How far open the door is for how far in they are. */ get door(): number { return smooth(this.u, 0.09, 0.27) * (1 - smooth(this.u, 0.70, 0.90)); }
   private get facing(): number { return this.body.yaw + 0.62; }
-  override take(p: Person, spot: THREE.Vector3): void { super.take(p, spot); this.hurry = this.rolling = false; const z = this.car!.root.worldToLocal(V1.copy(p.at)).z; this.end = z > 0 ? 1 : -1; this.short = 0; this.closest = 9; }
-  override leave(spot: THREE.Vector3): void { if (!this.aboard) return; const v = this.car!.speed; super.leave(spot); this.who!.walker.place(spot, this.facing); this.hurry = false; this.rolling = Math.abs(v) > 0.8; }
-  /** The other way about, from wherever they have got to. */ back(): void { if (this.phase === "out") this.phase = "in"; else if (this.phase === "in") this.phase = "out"; this.hurry = false; }
+  override take(p: Person, spot: THREE.Vector3): void { super.take(p, spot); this.hurry = this.rolling = this.crowded = false; this.waits = this.tried = 0; const z = this.car!.root.worldToLocal(V1.copy(p.at)).z; this.end = z > 0 ? 1 : -1; this.short = 0; this.closest = 9; }
+  override leave(spot: THREE.Vector3): void { if (!this.aboard) return; const v = this.car!.speed; super.leave(spot); this.who!.walker.place(spot, this.facing); this.hurry = this.crowded = false; this.waits = 0; this.rolling = Math.abs(v) > 0.8; }
+  /** The other way about, from wherever they have got to. */ back(): void { if (this.phase === "out") this.phase = "in"; else if (this.phase === "in") this.phase = "out"; this.hurry = this.crowded = false; this.waits = 0; }
   /** Walks to the door, round the car if need be; after the player's own hands have been asked, which would stand them still. */
   come(dt: number): void {
-    const p = this.who; if (!p || this.phase !== "coming" || dt <= 0) return; const w = p.walker, l = this.car!.root.worldToLocal(V1.copy(w.at)); if (this.hurry) { this.begin(); this.u = 0.5; return; }
+    const p = this.who; if (!p || this.phase !== "coming" || dt <= 0) return; const w = p.walker, l = this.car!.root.worldToLocal(V1.copy(w.at)); if (this.hurry && !this.crowded) { this.begin(); this.u = 0.5; return; }
     const [x, z] = l.x > 1.05 ? [STAND.x, STAND.z] : Math.abs(l.z) < 2.55 ? [l.x < 0 ? -1.45 : 1.45, this.end * 2.85] : [1.5, this.end * 2.8], to = V2.set(x, 0, z).applyMatrix4(this.car!.root.matrixWorld), last = l.x > 1.05, dx = to.x - w.at.x, dz = to.z - w.at.z, d = Math.hypot(dx, dz), left = d + (last ? 0 : 3) + (Math.abs(l.z) < 2.55 && !last ? 3 : 0);
-    if (left < this.closest - 0.3 * dt) { this.closest = left; this.short = 0; } else this.short += dt; if (last && (d < 0.22 || (d < 0.7 && this.short > 0.15))) { this.begin(); return; } if (this.short > 0.7) { /* Something is in the way: nobody is kept waiting for it. */ this.begin(); this.u = 0.3; return; }
+    if (left < this.closest - 0.3 * dt) { this.closest = left; this.short = 0; } else this.short += dt; if (last && (d < 0.22 || (d < 0.7 && this.short > 0.15))) { this.begin(); return; } if (last && this.crowded && d < 0.9) { /* A step short of it, for whoever is to move aside. */ w.want.set(0, 0, 0); this.short = 0; if ((this.waits += dt) > PATIENCE) this.no = "Somebody is in the way of the door"; return; }
+    if (this.short > 0.7) { /* Something is in the way: round the other end, or not at all. */ if (!last && !this.tried++) { this.end = -this.end; this.short = 0; this.closest = 99; return; } this.no = "No way round to the driver's door"; w.want.set(0, 0, 0); return; }
     const v = last ? clamp(d * 4, 0.9, 2.4) : 2.6; w.want.set((dx / d) * v, 0, (dz / d) * v);
   }
   override step(dt: number, k: Work): void {
     const p = this.who, w = p?.walker; if (this.phase === "coming") { this.place(); return; }
     if (w && dt > 0 && (this.phase === "in" || this.phase === "out")) { this.place(); /* Where their feet are on the street goes with the car until they have stepped off it. */ if (this.phase === "in" || !this.rolling || this.u > 0.35) { const y = this.spot.y; this.spot.copy(this.c(STAND.x, 0, STAND.z)); this.spot.y = this.rolling ? this.c(STAND.x, 0, STAND.z).y : y; } const t = this.u > 0.3 ? 1 : 1 - Math.exp(-dt * 11); w.at.lerp(this.spot, t); w.goal.copy(w.at); w.yaw = turnTo(w.yaw, this.facing, t); }
+    /* The hand waits on the handle until nobody is where the door goes. */ if (dt > 0 && this.crowded && !this.rolling && ((this.phase === "in" && this.u <= SHUT) || (this.phase === "out" && this.u >= READY))) { this.u = this.phase === "in" ? Math.min(this.u, Math.max(0, SHUT - dt / this.long)) : Math.max(this.u, READY + dt / (this.long * 0.92)); if ((this.waits += dt) > PATIENCE) { this.back(); this.no = "Somebody is in the way of the door"; } }
     const rolled = this.phase === "out" && this.rolling, v = this.body.vel; super.step(dt, k); if (rolled && !this.who && w) w.vel.set(v.x, 0, v.z).clampLength(0, 3);
   }
   /** Between standing by the door (`a`) and sitting at the wheel (`b`). */
@@ -91,9 +93,16 @@ export class AtWheel implements Mountable {
     const p = this.who, car = this.car; if (!p || !car) return; if (this.phase === "aboard") this.close(p); this.follow(dt); this.crew.floor = this.phase === "coming" ? null : this.body.at.y + lerp(0, car.cockpit.floor, smooth(this.crew.u, 0.3, 0.6)); this.crew.step(dt, { go: 0, turn: Math.max(-1, Math.min(1, -car.steered / LOCK)), look: 0, level: () => -99 });
     if (!this.who) { /* Out, and on their own feet. */ this.left = car; this.car = null; } else car.ajar = this.phase === "in" || this.phase === "out" ? this.crew.door : Math.max(0, car.ajar - dt * 4);
   }
-  /** After the player's hands: the walk to the door. Whoever else stands where the door swings steps back from it. */
-  come(dt: number, others: readonly Person[]): void {
-    this.crew.come(dt); const c = this.car; if (!c || !this.who || this.phase === "aboard") return;
-    for (const p of others) { if (p === this.who || p.ride || p.walker.swim?.on) continue; const l = c.root.worldToLocal(V1.copy(p.at)); if (l.x > 0.8 && l.x < 2.3 && Math.abs(l.z) < 1.5 && Math.abs(l.y) < 0.6) p.walker.want.set(Math.cos(c.heading), 0, -Math.sin(c.heading)).multiplyScalar(1.5); }
+  /** Why whoever was on the way in or out is not going to be, asked once. */ refused(): string | null { const n = this.crew.no; this.crew.no = null; return n; }
+  /** After the player's hands: the walk to the door. Whoever else is where it swings steps clear, from the moment somebody makes for it, and it opens when they have. `bodies`: everybody in the street. */
+  come(dt: number, others: readonly Person[], bodies: readonly { at: THREE.Vector3; who: unknown }[], shut: (from: THREE.Vector3, to: THREE.Vector3) => boolean): void {
+    const c = this.car, me = this.who, s = this.crew; s.crowded = false; if (c && me && this.phase !== "aboard" && !s.rolling) {
+      const mine = (at: THREE.Vector3): THREE.Vector3 | null => { const l = c.root.worldToLocal(V1.copy(at)); return Math.abs(l.y) < 0.6 ? l : null; };
+      for (const b of bodies) { if (b.who === me) continue; const l = mine(b.at); if (l && inTheWay(l.x, l.z)) s.crowded = true; }
+      for (const p of others) { if (p === me || p.ride || p.walker.swim?.on) continue; const l = mine(p.at); if (!l || !inTheWay(l.x, l.z, 0.12)) continue; if (inTheWay(l.x, l.z)) s.crowded = true; const { x, y, z } = l, world = (a: number, b: number): THREE.Vector3 => c.root.localToWorld(new THREE.Vector3(a, y, b)), to = aside(x, z, s.from, (a, b) => shut(p.at, world(a, b))); if (!to) continue; p.walker.want.copy(world(to[0], to[1])).sub(p.at).setY(0).setLength(s.hurry ? 2.6 : 1.7); }
+    }
+    s.come(dt);
   }
+  /** The ground by the door while it is wanted, for passers to go round, and for those who stand there to walk on from. */
+  kept(): { at: THREE.Vector3; vel: THREE.Vector3; keep: number }[] { const c = this.car; return c && this.who && this.phase !== "aboard" && !this.crew.rolling ? [{ at: c.root.localToWorld(new THREE.Vector3(1.45, 0, 0.05)), vel: new THREE.Vector3(), keep: 1.3 }] : []; }
 }

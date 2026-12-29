@@ -207,12 +207,14 @@ export class Town {
   }
   /** How far back a camera may stay without its eye being in a post it has gone past. */
   past(o: THREE.Vector3, d: THREE.Vector3, far: number, room: number): number {
-    const x = o.x + d.x * far, z = o.z + d.z * far, y = o.y + d.y * far, l = Math.hypot(d.x, d.z); let best = far; if (l < 0.2) return far; for (const q of this.solids.near(x, z, 1)) { if (!q.thin || y > q.top + room || y < q.y) continue; const r = (q.r || q.far) + room, px = o.x - q.x, pz = o.z - q.z, e = (px * d.x + pz * d.z) / l, c = px * px + pz * pz - r * r, h = e * e - c; if (c <= 0 || h <= 0 || e >= 0) continue; const s = Math.sqrt(h); if (far * l > -e - s && far * l < -e + s) best = Math.min(best, (-e - s) / l); } return best;
+    const x = o.x + d.x * far, z = o.z + d.z * far, y = o.y + d.y * far, l = Math.hypot(d.x, d.z); let best = far; if (l < 0.2) return far; for (const q of this.solids.near(x, z, 1)) { if (!q.thin || y > q.top + room || y < q.y) continue; const r = (q.r || q.far) + room, px = o.x - q.x, pz = o.z - q.z, e = (px * d.x + pz * d.z) / l, c = px * px + pz * pz - r * r, h = e * e - c; if (c <= 0 || h <= 0 || e >= 0) continue; const s = Math.sqrt(h); if (far * l > -e - s && far * l < -e + s) best = Math.min(best, (-e - s) / l); }
+    // Nor in the shoulder of whoever was left standing there: from that close it is a dark curve over a corner of the picture.
+    for (const b of this.bodies) { if (!b.stays || y < b.at.y - 0.1 || y > b.at.y + 2.05) continue; const r = b.r + 0.30, px = o.x - b.at.x, pz = o.z - b.at.z, e = (px * d.x + pz * d.z) / l, c = px * px + pz * pz - r * r, h = e * e - c; if (c <= 0 || h <= 0 || e >= 0) continue; const s = Math.sqrt(h); if (far * l > -e - s && far * l < -e + s) best = Math.min(best, (-e - s) / l); } return best;
   }
 }
 /** From the middle of somebody walking to the side of a thing. */ const REACH = 0.28;
 const DOWN = new THREE.Vector3(0, -1, 0), OUT = new THREE.Vector3(), WAY = new THREE.Vector3();
 /** Somebody afoot, as a post as thick as they are. */
-export interface Body { at: THREE.Vector3; r: number; who: unknown; /** The left hand, for whoever has something in it. */ hand?: THREE.Vector3; /** Something hit them, going this way. */ struck?: (m: { way: THREE.Vector3; gave: number }) => "hit"; /** A loud noise from there. */ hear?: (from: THREE.Vector3, far: number) => void }
+export interface Body { at: THREE.Vector3; r: number; who: unknown; /** Not one going by: somebody who stands where they were left, for a camera to keep out of. */ stays?: true; /** On a bench: nobody who could make way. */ sits?: boolean; /** The left hand, for whoever has something in it. */ hand?: THREE.Vector3; /** Something hit them, going this way. */ struck?: (m: { way: THREE.Vector3; gave: number }) => "hit"; /** A loud noise from there. */ hear?: (from: THREE.Vector3, far: number) => void }
 /** Something that moves and is solid, as boxes in its own frame (its front is -z). */
 export interface Block { root: THREE.Object3D; heading: number; speed: number; boxes: [number[], number[]][]; /** Too thin to keep a camera away. */ readonly thin?: boolean; /** Who has hold of it: they don't bump into each other. */ readonly own?: unknown; /** What this stands for, when it is only asking. */ self?: Block }

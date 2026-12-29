@@ -80,7 +80,7 @@ All made from numbers in `src/audio/town/`: no recordings, no loops. **Nobody ha
 | File | What |
 | --- | --- |
 | `live.js` | Everything that lasts, worked out on the audio thread as it plays: rain, wind, sea, the far-off town, engine, tyres, other cars, air, and a bicycle: its tyres, chain, free wheel and brakes. |
-| `made.ts`, `made.worker.ts` | 261 short sounds, made once on another thread at the first press: heels, toes, grit, scuffs, splashes, cloth, birds, a bicycle's bell and stand. About half a second, 16 MB. |
+| `made.ts`, `made.worker.ts` | 267 short sounds, made once on another thread at the first press: heels, toes, grit, scuffs, splashes, cloth, birds, a bicycle's bell and stand, a car's door. About half a second, 16 MB. |
 | `cues.ts` | What each is called, its channel, how loud, and what steers it. Start here to tune. |
 | `scene.ts` | Reads the town every frame and says what is on. |
 | `around.ts` | What rain lands on near you, where the leaves are, where the sea is. |
