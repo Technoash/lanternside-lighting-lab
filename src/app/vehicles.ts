@@ -34,7 +34,9 @@ export class Car {
   /** A place on the driver's door, given for when it is shut, in the car's own axes. */ onDoor(x: number, y: number, z: number, out: THREE.Vector3): THREE.Vector3 { const a = this.ajar * AJAR, c = Math.cos(a), s = Math.sin(a), X = x - HINGE[0], Z = z - HINGE[2]; return out.set(HINGE[0] + X * c + Z * s, y, HINGE[2] - X * s + Z * c); }
   protected readonly steering = new THREE.Group();
   /** The steering wheel, in the car's own axes, for whoever puts hands on it: its middle, how far its top leans away (about x), how far it is turned from straight ahead (to the left is more), and its rim. */
-  rim(): { centre: readonly [number, number, number]; tilt: number; angle: number; radius: number; thick: number } { return { centre: this.cockpit.wheel, tilt: this.cockpit.rake, angle: this.steer * 7, radius: RIM.radius, thick: RIM.thick }; }
+  /** How far the steering wheel is wanted round, and how far it is: hands turn it (app/wheel.ts), or without any it turns itself. */ get wants(): number { return this.steer * 5; } private turned = 0; /** Somebody's hands are on it. */ handed = false;
+  turnTo(angle: number): void { this.turned = angle; const r = this.rim(); this.steering.rotation.set(-r.tilt, 0, r.angle, "XYZ"); }
+  rim(): { centre: readonly [number, number, number]; tilt: number; angle: number; radius: number; thick: number } { return { centre: this.cockpit.wheel, tilt: this.cockpit.rake, angle: this.turned, radius: RIM.radius, thick: RIM.thick }; }
   /** Somebody gets in: they come once the bodies have loaded. */
   board(who: { parts: CarPart[]; placed: Placed }): void { if (this.driver) return; this.driver = who.placed; this.board_.position.y = this.raised; this.root.add(this.board_); this.seat(who.parts); this.board_.updateMatrixWorld(true); this.movers[this.movers.length - 1]!.prev.value.copy(this.board_.matrixWorld); }
   /** What of it is in the way: the body, and the cabin above the waist. */ readonly boxes: [number[], number[]][] = [];
@@ -60,7 +62,7 @@ export class Car {
   pose(dt: number): void {
     this.roll -= (this.speed / 0.31) * dt; const f = this.forward(new THREE.Vector3()).projectOnPlane(this.up).normalize(), s = new THREE.Vector3().crossVectors(f, this.up); this.root.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(s, this.up, f.clone().negate()));
     this.wheels.forEach((w, i) => w.rotation.set(this.roll, i < 2 ? this.steer : 0, 0, "YXZ"));
-    { const r = this.rim(); this.steering.rotation.set(-r.tilt, 0, r.angle, "XYZ"); this.leaf.rotation.y = this.ajar * AJAR; this.onDoor(0, 0, 0, this.leaf.position); }
+    { if (!this.handed) this.turnTo(this.turned + Math.max(-6 * dt, Math.min(6 * dt, this.wants - this.turned))); this.leaf.rotation.y = this.ajar * AJAR; this.onDoor(0, 0, 0, this.leaf.position); }
     /* How far the air has pushed the rain back over it. */ this.slip = (this.slip + Math.max(0, Math.abs(this.speed) - 2) * 0.05 * dt) % 900; for (const m of this.skin) { m.emissive.setRGB(this.lit, this.braking ? 1 : 0, this.speed < -0.15 ? 1 : 0); m.userData.slip = this.slip; }
   }
   /** Remember where everything was, then move it: the motion buffer is the difference. */

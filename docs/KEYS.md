@@ -1,6 +1,6 @@
 # Keys and buttons
 
-Written by `npm run keys` from the one table the game itself reads, `src/app/hud/keys.ts`: change that, not this. Buttons go by the names A, B, X, Y, LB, RB and so on. "Click L stick + B" is to hold the first and press the second.
+Written by `npm run keys` from the one table the game itself reads, `src/app/hud/keys.ts`: change that, not this. Buttons go by their Xbox names. "Click L stick + B" is to hold the first and press the second.
 
 ## Drone, acrobatic
 

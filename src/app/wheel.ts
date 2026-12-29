@@ -69,7 +69,7 @@ export class AtWheel implements Mountable {
   /** Whoever drives is wanted at the wheel now. */ hurry(): void { this.crew.hurry = true; }
   private fit(car: Car, who: Person): void {
     this.car = this.crew.car = car; const c = car.cockpit, s = this.craft.seats[0]!, turned = (a: Readonly<V>): V => [-a[0], a[1], -a[2]]; s.hip = turned(c.hip); s.lean = -c.lean; if (who.sex === "m") { /* Longer arms: he sits further into the seat, and leans back more. */ s.hip[2] -= 0.035; s.lean -= 0.09; } s.feet = [[-c.hip[0] + 0.11, c.floor + 0.03, -c.pedals], [-c.hip[0] - 0.09, c.floor + 0.03, -c.pedals + 0.03]]; this.craft.pieces.wheel.at = turned(c.wheel); this.craft.rake = Math.PI / 2 - c.rake;
-    this.was = car.speed; this.body.felt.set(0, 0, 0); this.follow(0);
+    this.crew.steer.angle = car.rim().angle; this.was = car.speed; this.body.felt.set(0, 0, 0); this.follow(0);
   }
   /** Put there at once. */
   sit(p: Person, car: Car): void { if (this.who === p && this.car === car && this.phase === "aboard") return; this.out(); this.fit(car, p); /* Put there, not dragged there: nothing smears or swings. */ p.place(this.body.at, this.body.yaw); this.crew.sit(p); }
@@ -78,12 +78,12 @@ export class AtWheel implements Mountable {
   /** Gets out by the door, and lets go of the car once out. */
   alight(spot: THREE.Vector3): void { const p = this.who; if (!p) return; this.open(p); if (this.phase === "in") this.crew.back(); else if (this.phase === "aboard") this.crew.leave(spot); else if (this.phase === "coming") this.out(); }
   /** All of the way in, or out, without waiting: for tests. */ finish(): void { const p = this.who, c = this.car; if (p && c && this.coming) this.sit(p, c); }
-  out(): void { const p = this.who; if (p) { this.open(p); this.crew.free(); } if (this.car) this.left = this.car; this.car = null; }
+  out(): void { const p = this.who; if (p) { this.open(p); this.crew.free(); } if (this.car) { this.left = this.car; this.car.handed = false; } this.car = null; }
   private open(p: Person): void { if (p.holding === shut) { p.holding = null; for (const m of p.fingers) m.identity(); } }
-  /** Fingers closed on the rim, once whatever was in the hands has been put away. */
-  private close(p: Person): void { if (p.holding) return; p.holding = shut; const at = Array.from({ length: 15 }, () => new THREE.Matrix4()); handsOf(p.body).forEach((h, k) => { const c = h.wrist.clone().addScaledVector(h.along, 0.072).addScaledVector(h.palm, 0.030); const f = grasp(h, (q) => { V1.copy(q).sub(c); return V1.addScaledVector(h.across, -V1.dot(h.across)).length() - 0.014; }, [0, 0.9, 0.9, 0.9, 0.9], [0, 0, 0, 0, 0]); /* The thumb lies along the rim. */ closing(0, 0.45, f.bend); clench(h, f, at); at.forEach((m, i) => p.fingers[k * 15 + i]!.copy(m)); }); }
+  /** Whatever was in the hands has been put away: they are the wheel's now (town/hands.ts closes them on it). */
+  private close(p: Person): void { if (!p.holding) p.holding = shut; }
   private follow(dt: number): void {
-    const c = this.car!, b = this.body; b.at.copy(c.root.position); b.q.copy(c.root.quaternion).multiply(HALF); b.yaw = c.heading + Math.PI; b.speed = c.speed; b.steer = -c.steered; /* Round with it as far as the arms go; from there it runs through the hands. */ this.craft.turned = 1.2 * Math.tanh(c.rim().angle / 1.2); c.forward(b.vel).multiplyScalar(c.speed);
+    const c = this.car!, b = this.body; b.at.copy(c.root.position); b.q.copy(c.root.quaternion).multiply(HALF); b.yaw = c.heading + Math.PI; b.speed = c.speed; b.steer = -c.steered; /* Hands go round with it, and over one another (town/steer.ts). */ this.craft.turned = c.wants; c.forward(b.vel).multiplyScalar(c.speed);
     // Pressed back, thrown forward, and leaning out of a bend.
     if (dt > 0) { const turn = (-Math.tan(c.steered) * c.speed * c.speed) / 2.62, ahead = (c.speed - this.was) / dt; this.was = c.speed; V1.set(Math.sin(b.yaw) * ahead - Math.cos(b.yaw) * turn, 0, Math.cos(b.yaw) * ahead + Math.sin(b.yaw) * turn).clampLength(0, 12); b.felt.lerp(V1, 1 - Math.exp(-dt * 8)); }
   }
@@ -91,7 +91,8 @@ export class AtWheel implements Mountable {
   step(dt: number): void {
     const l = this.left; if (l && l !== this.car) { l.ajar = Math.max(0, l.ajar - dt * 3); if (!l.ajar) this.left = null; }
     const p = this.who, car = this.car; if (!p || !car) return; if (this.phase === "aboard") this.close(p); this.follow(dt); this.crew.floor = this.phase === "coming" ? null : this.body.at.y + lerp(0, car.cockpit.floor, smooth(this.crew.u, 0.3, 0.6)); this.crew.step(dt, { go: 0, turn: Math.max(-1, Math.min(1, -car.steered / LOCK)), look: 0, level: () => -99 });
-    if (!this.who) { /* Out, and on their own feet. */ this.left = car; this.car = null; } else car.ajar = this.phase === "in" || this.phase === "out" ? this.crew.door : Math.max(0, car.ajar - dt * 4);
+    car.handed = this.phase === "aboard"; if (car.handed) car.turnTo(this.crew.steer.angle); else this.crew.steer.angle = car.rim().angle;
+    if (!this.who) { /* Out, and on their own feet. */ this.left = car; car.handed = false; this.car = null; } else car.ajar = this.phase === "in" || this.phase === "out" ? this.crew.door : Math.max(0, car.ajar - dt * 4);
   }
   /** Why whoever was on the way in or out is not going to be, asked once. */ refused(): string | null { const n = this.crew.no; this.crew.no = null; return n; }
   /** After the player's hands: the walk to the door. Whoever else is where it swings steps clear, from the moment somebody makes for it, and it opens when they have. `bodies`: everybody in the street. */

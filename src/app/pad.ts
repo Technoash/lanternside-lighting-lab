@@ -1,4 +1,4 @@
-/** A game controller, in the standard layout (A, B, X, Y). Read once a frame, just before it is used, and not smoothed: what a stick says now is what happens now.
+/** A game controller, in the standard layout (Xbox names). Read once a frame, just before it is used, and not smoothed: what a stick says now is what happens now.
  * The feel is the game's: its dead zones, its curves and how fast it looks about. */
 /** Where a stick or trigger starts to count, where it is already full, how much finer it is near the start, and how much of a plain straight answer is mixed in. */
 interface Curve { from: number; full: number; bend: number; straight: number }

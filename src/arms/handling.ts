@@ -24,7 +24,7 @@ export class Handling {
   }
   play(name: string, speed = 1): void { const c = this.moves[name]; if (!c) return; this.clip = c; this.name = name; this.clipT = 0; this.speed = speed; }
   stop(): void { this.clip = null; this.name = ""; for (const k of Object.keys(this.loose)) delete this.loose[k]; }
-  /** How far it is let down for a run. */ get running(): number { return this.runs.x; } get busy(): boolean { return this.clip !== null; } get free(): boolean { return !this.clip || this.clipT >= (this.clip.hold ?? this.clip.long); }
+  /** How far it is let down for a run. */ get running(): number { return this.runs.x; } /** How far it is let down for want of any need of it. */ get resting(): number { return this.eased.x; } get busy(): boolean { return this.clip !== null; } get free(): boolean { return !this.clip || this.clipT >= (this.clip.hold ?? this.clip.long); }
   /** A round has gone: `up` and `side` in radians, already out of the pattern. */
   shot(up: number, side: number, soft: () => number): void {
     const s = this.spec, a = this.up.x, k = 1 - 0.52 * a; this.kickP.kick(soft() * 0.10 * k, s.back * 0.10 * k, s.back * (1 - 0.35 * a)); this.kickR.kick(s.flip * k * (1 + soft() * 0.2), (side * 60 + soft() * 0.35) * k * 0.6, s.roll * soft() * k); this.boltT = 0;

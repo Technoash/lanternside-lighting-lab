@@ -9,6 +9,7 @@ import * as THREE from "three";
 import { DIM, seatAt } from "./bicycle.js";
 import { Cycle, type Air, type Ask, type Terrain } from "./cycle.js";
 import type { Person } from "./person.js";
+import type { Held } from "./reach.js";
 type V = THREE.Vector3; type Q = THREE.Quaternion; const vec = (x = 0, y = 0, z = 0): V => new THREE.Vector3(x, y, z), quat = (): Q => new THREE.Quaternion();
 const clamp = THREE.MathUtils.clamp, smooth = THREE.MathUtils.smoothstep, lerp = THREE.MathUtils.lerp, TAU = Math.PI * 2, wrap = (a: number): number => a - TAU * Math.round(a / TAU);
 interface Limb { /** Wrist or ankle. */ p: V; q: Q; /** The way the elbow or knee bends out. */ pole: V }
@@ -99,6 +100,9 @@ export class Ride {
   /** Hands on the bars: the palm over the grip, the fingers out along the lever, the thumb inside. */
   private hold(k: number, out: Limb): void {
     const s = k ? -1 : 1, f = this.fit, axis = V1.set(DIM.along[0] * s, DIM.along[1], DIM.along[2]).normalize(), along = V2.set(-axis.z * s, 0, axis.x * s).normalize(); along.applyAxisAngle(UP, -0.36 * s).setY(-0.36 - 0.10 * this.squeeze).normalize(); const palm = V3.copy(axis).cross(along).multiplyScalar(s).normalize(); along.crossVectors(V4.copy(palm).cross(along), palm).normalize(); hand(f, k, along, palm, out.q); out.p.set(DIM.grip[0] * s, DIM.grip[1], DIM.grip[2]).addScaledVector(axis, 0.014).addScaledVector(along, -PALM.along).addScaledVector(palm, -PALM.deep); out.p.applyMatrix4(this.bars); out.q.premultiply(Q1.setFromRotationMatrix(this.bars)); }
+  /** What each hand has hold of while they ride, as every hand is told it (reach.ts): the palm comes to it from above and behind, as far round as the wrist likes. */
+  private bar(k: 0 | 1): void { const h = this.held[k]!, s = k ? -1 : 1, axis = V1.set(DIM.along[0] * s, DIM.along[1], DIM.along[2]).normalize(), along = V2.set(-axis.z * s, 0, axis.x * s).normalize().applyAxisAngle(UP, -0.36 * s).setY(-0.36 - 0.10 * this.squeeze).normalize(); h.face.copy(axis).cross(along).multiplyScalar(s).normalize(); h.axis.copy(axis).multiplyScalar(Math.sign(V3.crossVectors(h.face, along).multiplyScalar(s).dot(axis)) || 1); h.at.set(DIM.grip[0] * s, DIM.grip[1], DIM.grip[2]).addScaledVector(axis, 0.014).applyMatrix4(this.bars); h.axis.transformDirection(this.bars); h.face.transformDirection(this.bars); this.who!.hands.ask(k, h); }
+  private readonly held = [0, 1].map((): Held => ({ name: "bars", grasp: "bar", at: new THREE.Vector3(), axis: new THREE.Vector3(), face: new THREE.Vector3(), r: 0.0155, spin: [-0.5, 0.5], slow: 0.3 }));
   /** The right hand on the saddle, to steady it from beside. */
   private onSaddle(out: Limb): void { const p = seatAt(this.seat.x, V1), along = V2.set(-0.72, -0.34, 0.42).normalize(), palm = V3.set(-0.25, -1, 0.05); palm.addScaledVector(along, -palm.dot(along)).normalize(); hand(this.fit, 1, along, palm, out.q); p.x += 0.012; p.y += 0.004; p.z += 0.030; out.p.copy(p).addScaledVector(along, -PALM.along).addScaledVector(palm, -0.016); out.p.applyMatrix4(this.frame); out.q.premultiply(this.fq); }
   /** The ball of a foot on its pedal. Ankles work: toes lead up the back and level off in front; and when a leg would not reach, the heel comes up. */
@@ -151,6 +155,7 @@ export class Ride {
   pose(dt: number, J: V[], Qs: Q[], gaze: { x: number; y: number }): void {
     const f = this.fit; if (!f || !this.who) return; this.Qs = Qs; this.nod.x += (clamp(gaze.x, -0.9, 0.9) * 0.3 * (this.phase === "ride" && this.cycle.speed > 1 ? 0.35 : 1) - this.nod.x) * (1 - Math.exp(-3.4 * dt)); this.nod.y += (-gaze.y * 0.3 - this.nod.y) * (1 - Math.exp(-3.4 * dt));
     if (this.phase === "tumble") { this.melting(dt, J, Qs); return; } if (this.phase === "coming" || this.phase === "parked") return; const w = this.was, o = this.out; read(f, J, Qs, w);
+    for (const k of [0, 1] as const) if (this.phase === "ride" || (k ? (this.phase === "on" || this.phase === "off") && this.u > 0.78 : this.grip.x > 0.6)) this.bar(k);
     if (this.phase === "ride") { this.ridden(dt, o); solve(f, o, J, Qs, 1, 1); copy(o, this.now); return; }
     // Beside it, the walk goes on and only the arms are ours.
     const g = this.grip.u, reach = smooth(g, 0, 1); for (const k of [0, 1]) { const H = LIMB; if (k) this.onSaddle(H); else this.hold(0, H); H.pole.set(k ? -0.5 : 0.5, -1, -0.7).applyAxisAngle(UP, this.cycle.yaw).normalize(); const I = w.hand[k]!; I.p.lerp(H.p, reach); I.p.y += 0.05 * Math.sin(Math.PI * reach); I.q.slerp(H.q, reach); I.pole.lerp(H.pole, reach).normalize(); }
@@ -159,7 +164,7 @@ export class Ride {
   }
   private melting(dt: number, J: V[], Qs: Q[]): void { this.melt = Math.min(1, this.melt + dt / 0.55); const s = 1 - smooth(this.melt, 0, 1); if (this.had.length) { const mid = V1.copy(J[13]!).add(J[16]!).multiplyScalar(0.5), by = V2.copy(this.hadHip).sub(mid).multiplyScalar(s); J[0]!.add(by); for (let b = 0; b < 19; b++) Qs[b]!.slerp(this.had[b]!, s); for (let b = 1; b < 19; b++) { const p = this.fit.parent[b]!; J[b]!.copy(this.fit.at[b]!).sub(this.fit.at[p]!).applyQuaternion(Qs[p]!).add(J[p]!); } } if (this.melt >= 1) { this.phase = "parked"; this.release(); } }
 }
-const REST: Ask = { go: 0, back: 0, turn: 0, hard: true, stand: false }; /** From a wrist to the middle of what the palm closes on, along the hand and out of it. */ export const PALM = { along: 0.072, deep: 0.030 } as const;
+const REST: Ask = { go: 0, back: 0, turn: 0, hard: true, stand: false }; /** From a wrist to the middle of what the palm closes on, along the hand and out of it. */ export const PALM = { along: 0.072, deep: 0.030 } as const; /** A grip as a hand has it: the first finger lies easy, near the lever. */ const BAR = { r: 0.0155, deep: 0.030, most: [1, 0.5, 1, 1, 1] };
 /** The front of it turned by the bars, round the steering axis. */
 export function steering(a: number, out: THREE.Matrix4): THREE.Matrix4 { const h = DIM.head, u = V1.set(...DIM.up); return out.makeTranslation(h[0], h[1], h[2]).multiply(M2.makeRotationAxis(u, a)).multiply(M2.makeTranslation(-h[0], -h[1], -h[2])); }
 /** Turns a hand from rest so that it points `along` with its palm facing `palm`. */

@@ -8,7 +8,7 @@ export interface HandFile { head: { meshes: { name: string; mat: string; first: 
 /** Joints a hand has beyond the wrist: thumb, first, middle, ring and little finger, three each, from the palm out. */ export const JOINTS = 15;
 export interface Hand {
   /** Where each joint is at rest, then each tip. */ joint: THREE.Vector3[]; tip: THREE.Vector3[]; /** What each joint turns about, to close. */ hinge: THREE.Vector3[]; wrist: THREE.Vector3; /** From the wrist to the middle knuckle; the way the palm faces; from the little finger's side to the thumb's. */ along: THREE.Vector3; palm: THREE.Vector3; across: THREE.Vector3; /** The skin in the middle of the palm. */ centre: THREE.Vector3;
-  /** For each vertex of the file that a finger moves: its number, four joints (15 is the hand itself) and their shares, adding to 255. */ skin: { v: number; j: V4; w: V4 }[]; /** Which joint a vertex mostly goes with. */ main: Map<number, number>; /** Pads: points on the skin that touch things, by joint. */ pads: THREE.Vector3[][];
+  /** For each vertex of the file that a finger moves: its number, four joints (15 is the hand itself) and their shares, adding to 255. */ skin: { v: number; j: V4; w: V4 }[]; /** Which joint a vertex mostly goes with. */ main: Map<number, number>; /** Pads: points on the skin that touch things, by joint. */ pads: THREE.Vector3[][]; /** The skin of the palm itself. */ palmSkin: THREE.Vector3[]; /** All that may run into something as a finger shuts, its very end too, by joint. */ skinOf: THREE.Vector3[][];
 }
 type V4 = [number, number, number, number];
 const smooth = (x: number, a: number, b: number): number => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }, kept = new WeakMap<object, [Hand, Hand]>();
@@ -43,17 +43,35 @@ function find(f: HandFile, k: 0 | 1): Hand {
   }
   // A handful of points for each pad is enough to feel with.
   for (let j = 0; j < 15; j++) { const l = pads[j]!, few: THREE.Vector3[] = []; for (const q of l) if (few.every((x) => x.distanceTo(q) > 0.0055)) few.push(q); pads[j] = few; }
-  return { joint, tip, hinge, wrist, along, palm, across, centre, skin, main, pads };
+  const skinOf: THREE.Vector3[][] = Array.from({ length: JOINTS }, () => []); { const of1 = new Map<number, number>(); for (const [v, j] of main) of1.set(of.get(v)!, j); for (const [i, j] of of1) if (j < 15 && skinOf[j]!.every((x) => x.distanceTo(pos[i]!) > 0.0045)) skinOf[j]!.push(pos[i]!); }
+  const palmSkin = [...new Set([...main].filter(([, j]) => j === 15 || j % 3 === 0).map(([v]) => of.get(v)!))].map((i) => pos[i]!).filter((q) => { const r = q.clone().sub(wrist); return r.dot(palm) > 0.002 && r.dot(across) < 0.028; });
+  return { joint, tip, hinge, wrist, along, palm, across, centre, skin, main, pads, palmSkin, skinOf };
 }
+/** What a hand is called where things fitted to it beforehand are kept. */
+export const nameOf = (h: Hand): string => `${Math.round(h.joint[6]!.distanceTo(h.wrist) * 1e5)}${h.wrist.x > 0 ? "l" : "r"}`;
 /** How bent each joint is past rest, and how far the thumb and the fingers are spread: five closings, five spreads, the thumb's roll. */
-export interface Fist { /** Three joints a finger, in radians past how they hang at rest. */ bend: Float32Array; spread: Float32Array }
+export interface Fist { /** Three joints a finger, in radians past how they hang at rest. */ bend: Float32Array; spread: Float32Array; /** The thumb brought in to the side of the hand, out of the palm's way. */ lift?: number }
 export const fist = (): Fist => ({ bend: new Float32Array(15), spread: new Float32Array(5) });
 /** A finger as it closes: the joints do not go together. `u` from -1, straight, by 0, at rest, to 1, shut. */
 export const closing = (f: number, u: number, out: Float32Array): void => { const shut = f ? [0.62, 1.36, 0.95] : [0.5, 0.75, 0.95], open = f ? [-0.92, -0.3, -0.2] : [-0.55, -0.3, -0.3]; for (let j = 0; j < 3; j++) out[f * 3 + j] = u < 0 ? -u * open[j]! : shut[j]! * (j === 0 ? u : u ** (j === 1 ? 0.9 : 1.15)); };
 const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), Q2 = new THREE.Quaternion(), V = new THREE.Vector3();
 /** Each joint's matrix, carrying the skin at rest to where it is with this fist, still in the body's place at rest. */
-export function clench(h: Hand, p: Fist, out: THREE.Matrix4[]): void {
-  for (let f = 0; f < 5; f++) for (let j = 0; j < 3; j++) { const i = f * 3 + j, a = h.joint[i]!, m = out[i]!; Q.setFromAxisAngle(h.hinge[i]!, p.bend[i]!); if (j === 0 && p.spread[f]) Q.premultiply(Q2.setFromAxisAngle(f ? h.palm : h.along, p.spread[f]!)); m.makeRotationFromQuaternion(Q); V.copy(a).applyQuaternion(Q); m.setPosition(a.x - V.x, a.y - V.y, a.z - V.z); if (j) m.premultiply(M.copy(out[i - 1]!)); }
+export function clench(h: Hand, p: Fist, out: THREE.Matrix4[]): void { for (let f = 0; f < 5; f++) curl(h, p, out, f); }
+/** The same for one finger. */
+function curl(h: Hand, p: Fist, out: THREE.Matrix4[], f: number): void {
+  for (let j = 0; j < 3; j++) { const i = f * 3 + j, a = h.joint[i]!, m = out[i]!; Q.setFromAxisAngle(h.hinge[i]!, p.bend[i]!); if (j === 0 && p.spread[f]) Q.premultiply(Q2.setFromAxisAngle(f ? h.palm : h.along, p.spread[f]!)); if (i < 2 && p.lift) /* Shared, or the ball of the thumb folds over the back of the hand. */ Q.premultiply(Q2.setFromAxisAngle(h.across, p.lift * (i ? 0.6 : 0.4))); m.makeRotationFromQuaternion(Q); V.copy(a).applyQuaternion(Q); m.setPosition(a.x - V.x, a.y - V.y, a.z - V.z); if (j) m.premultiply(M.copy(out[i - 1]!)); }
+}
+/** Goes downhill, one number at a time and in smaller and smaller steps: a finger has few enough of them. */
+function settle(x: number[], lo: ArrayLike<number>, hi: ArrayLike<number>, cost: () => number, first: number): void { let least = cost(); for (let step = first; step > 0.006; step *= 0.6) for (let n = 0; n < 5; n++) { let better = false; for (let j = 0; j < x.length; j++) for (const d of [step, -step]) { const was = x[j]!; x[j] = Math.min(hi[j]!, Math.max(lo[j]!, was + d)); const c = cost(); if (c < least - 1e-9) { least = c; better = true; } else x[j] = was; } if (!better) break; } cost(); }
+const SPARE = Array.from({ length: JOINTS }, () => new THREE.Matrix4());
+/** The end of a finger to a place, no joint further than it need be. The thumb may also swing in and out. */
+export function reachTo(h: Hand, p: Fist, f: number, goal: THREE.Vector3): void {
+  const o = f * 3, x = f ? [p.bend[o]!, p.bend[o + 1]!, p.bend[o + 2]!, p.spread[f]!] : [0, 0, 0.12, 0, 0], q = new THREE.Vector3(), like = f ? [-0.6, 0.4, 0.2, 0, 0] : [0, 0, 0.12, 0, 0], how = f ? [0.04, 0.02, 0.04, 0.3] : [0.12, 0.12, 0.12, 0.084, 0.072], lo = f ? [-1.1, -0.15, -0.2, -0.3] : [-0.7, -0.45, -0.1, -0.6, -0.9], hi = f ? [0.6, 1.7, 1.1, 0.3] : [0.7, 0.6, 0.8, 0.6, 0.9];
+  settle(x, lo, hi, () => { for (let j = 0; j < 3; j++) p.bend[o + j] = x[j]!; p.spread[f] = x[3]!; if (!f) p.lift = x[4]!; curl(h, p, SPARE, f); let c = q.copy(h.tip[f]!).applyMatrix4(SPARE[o + 2]!).distanceToSquared(goal) * 1e4; for (let j = 0; j < x.length; j++) c += how[j]! * (x[j]! - like[j]!) ** 2; return c; }, 0.3);
+}
+/** A finger already round something that is laid against it by all three joints, as fingers round a grip are: `grasp` only closes until the first of them touches. */
+export function wrapped(h: Hand, p: Fist, f: number, gap: (p: THREE.Vector3) => number, /** Shut nearly so already: it stays the same way of holding. */ like?: Fist): void {
+  const o = f * 3, l = like ? [0, 1, 2].map((j) => like.bend[o + j]!) : null, x = l ? [...l] : [-0.3, 1.35, 0.55], q = new THREE.Vector3(), n = [0, 1, 2].reduce((a, j) => a + h.pads[o + j]!.length, 0) || 1, rest = restOf(h), next = l || f === 2 ? 0 : f === 1 ? 3 : -3, like_ = (x: number[]): number => { const a = x[0]! + rest[o]!, b = x[1]! + rest[o + 1]!; let c = 45 * Math.max(0, a - 0.85 * b) ** 2; if (next) c += 30 * ((a - p.bend[o + next]! - rest[o + next]!) ** 2 + (b - p.bend[o + next + 1]! - rest[o + next + 1]!) ** 2); return c; }; settle(x, [-1.05, -0.15, -0.2], [0.55, 1.75, 1.15], () => { for (let j = 0; j < 3; j++) p.bend[o + j] = x[j]!; curl(h, p, SPARE, f); let c = 0, least = 25; for (let j = 0; j < 3; j++) for (const a of h.pads[o + j]!) { const g = (gap(q.copy(a).applyMatrix4(SPARE[o + j]!)) - 0.0004) * 1000; least = Math.min(least, g); if (g > 0) c += Math.min(g, 25) ** 2 * [0.35, 1, 1.4][j]!; } let cut = 0; for (let j = 0; j < 3; j++) for (const a of h.skinOf[o + j]!) { const g = gap(q.copy(a).applyMatrix4(SPARE[o + j]!)) * 1000 + 1; if (g < 0) cut += g * g; } return c / n + /* Some of it has to touch. */ 3 * Math.max(0, least - 1.5) ** 2 + 1.5 * cut + 1.5 * (x[2]! - 0.45 * x[1]!) ** 2 + (l ? 6 * ((x[0]! - l[0]!) ** 2 + (x[1]! - l[1]!) ** 2 + (x[2]! - l[2]!) ** 2) : 0) + /* Fingers side by side bend alike, and no knuckle more than the joint beyond it. */ like_(x); }, l ? 0.12 : 0.35);
 }
 /** Close the fingers on something, each joint as far as it goes: `gap` says how far a point (in the body's place at rest) is from it, below nought inside. */
 export function grasp(h: Hand, gap: (p: THREE.Vector3) => number, most: ArrayLike<number>, spread: ArrayLike<number>, skin = 0.0006): Fist {
@@ -65,3 +83,20 @@ export function grasp(h: Hand, gap: (p: THREE.Vector3) => number, most: ArrayLik
     for (let j = 1; j < 3; j++) { const i = f * 3 + j, end = f ? [0, 1.75, 1.25][j]! : [0, 0.9, 1.2][j]!; if (cap < 0.98 && lo >= cap - 1e-3) break; for (let s = 0; s < 40 && p.bend[i]! < (j === 2 ? Math.min(end, 0.3 + Math.max(0, p.bend[i - 1]!) * 0.75) : end); s++) { const was = p.bend[i]!; p.bend[i] = was + 0.045; if (touches(f, j)) { p.bend[i] = was; break; } } }
   } return p;
 }
+
+/** The thumb laid against something: its end toward `goal`, its own pads touching, and none of it inside. */
+export function laid(h: Hand, p: Fist, goal: THREE.Vector3, gap: (p: THREE.Vector3) => number, near?: Fist): void {
+  const like = near ? [near.bend[0]!, near.bend[1]!, near.bend[2]!, near.spread[0]!, near.lift ?? 0] : [0, 0, 0.15, 0, 0], x = [...like], q = new THREE.Vector3();
+  settle(x, [-0.7, -0.45, -0.1, -0.6, -0.9], [0.7, 0.7, 1.0, 0.6, 0.9], () => { for (let j = 0; j < 3; j++) p.bend[j] = x[j]!; p.spread[0] = x[3]!; p.lift = x[4]!; curl(h, p, SPARE, 0); let c = q.copy(h.tip[0]!).applyMatrix4(SPARE[2]!).distanceToSquared(goal) * 4e3, least = 9; for (let j = 1; j < 3; j++) for (const a of h.pads[j]!) { const g = (gap(q.copy(a).applyMatrix4(SPARE[j]!)) - 0.0003) * 1000; if (j === 2) least = Math.min(least, Math.abs(g)); } for (let j = 0; j < 3; j++) for (const a of h.skinOf[j]!) { const g = gap(q.copy(a).applyMatrix4(SPARE[j]!)) * 1000 + 1; if (g < 0) c += 1.5 * g * g; } c += 2 * least * least; for (let j = 0; j < 5; j++) c += (near ? 0.5 : 0.10) * (x[j]! - like[j]!) ** 2; return c; }, near ? 0.12 : 0.3);
+}
+/** How a hand shut like this lies on something: the furthest any finger's pads are from it, and the deepest any of its skin is in it, metres. `rest` is the body at rest. */
+export function touching(h: Hand, p: Fist, rest: Float32Array, gap: (p: THREE.Vector3) => number): { gap: number; cut: number; each: number[]; /** The deepest of each joint's skin; the palm last. */ cuts: number[] } {
+  const at = SPARE, q = new THREE.Vector3(); clench(h, p, at); const each = [0, 1, 2, 3, 4].map((f) => { let least = 9; for (let j = 0; j < 3; j++) for (const a of h.pads[f * 3 + j]!) least = Math.min(least, gap(q.copy(a).applyMatrix4(at[f * 3 + j]!))); return least; }); let cut = 0; const cuts = Array.from({ length: 16 }, () => 0);
+  const skin = new Map(h.skin.map((x) => [x.v, x])), V2 = new THREE.Vector3(); for (const v of h.main.keys()) { const w = skin.get(v); q.fromArray(rest, v * 3); if (w) { const o = q.clone(); q.set(0, 0, 0); for (let i = 0; i < 4; i++) if (w.w[i]) q.addScaledVector(w.j[i] === 15 ? o : V2.copy(o).applyMatrix4(at[w.j[i]!]!), w.w[i]! / 255); } const c = -gap(q), j = h.main.get(v)!; cut = Math.max(cut, c); cuts[j] = Math.max(cuts[j]!, c); } return { gap: Math.max(...each), cut, each, cuts };
+}
+/** How each finger is bent at rest, from straight, in degrees: three joints a finger, the thumb first. */
+export function resting(h: Hand, fingers?: THREE.Matrix4[], from = 0): number[] {
+  const out: number[] = [], put = (q: THREE.Vector3, j: number): THREE.Vector3 => (fingers && j >= 0 ? q.clone().applyMatrix4(fingers[from + j]!) : q.clone());
+  for (let f = 0; f < 5; f++) { const P = [0, 1, 2].map((j) => put(h.joint[f * 3 + j]!, j ? f * 3 + j - 1 : -1)), tip = put(h.tip[f]!, f * 3 + 2), d = [f ? h.along.clone() : P[0]!.clone().sub(h.wrist), P[1]!.clone().sub(P[0]!), P[2]!.clone().sub(P[1]!), tip.sub(P[2]!)]; for (let j = 0; j < 3; j++) { const n = h.hinge[f * 3 + j]!, x = d[j]!.clone().addScaledVector(n, -d[j]!.dot(n)).normalize(), y = d[j + 1]!.clone().addScaledVector(n, -d[j + 1]!.dot(n)).normalize(); out.push(Math.atan2(x.clone().cross(y).dot(n), x.dot(y)) * 57.29578); } } return out;
+}
+const rests = new WeakMap<Hand, number[]>(), restOf = (h: Hand): number[] => { let r = rests.get(h); if (!r) rests.set(h, (r = resting(h).map((x) => x / 57.29578))); return r; };
