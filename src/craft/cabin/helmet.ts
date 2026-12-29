@@ -5,8 +5,8 @@ const D = Math.PI / 180;
 /** A place on the shell: how high, how far round from dead ahead (degrees), and how far off it. */
 function on(y: number, a: number, off = 0): P3 { const up = (y - 30) / 133, k = up > 0 ? Math.sqrt(Math.max(0, 1 - up * up)) : 1 - 0.20 * up * up, r = 1 + off / 130, s = Math.sin(a * D), c = Math.cos(a * D); return [s * 122 * k * r, y + (up > 0 ? up * off : 0), 85 - c * 142 * k * r]; }
 /** How far round the shell stands open at a height: shut over the brow, open for the face. */ const open = (y: number): number => { const t = Math.min(1, Math.max(0, (66 - y) / 26)); return 64 * Math.sqrt(t * (2 - t)); };
-export function helmet(eyes: P3): Fit {
-  const p = new Fit("helmet"); p.with(eyes, [0, 0, 0], (h) => {
+export function helmet(eyes: P3, /** With those already there. */ p = new Fit("helmet")): Fit {
+  p.with(eyes, [0, 0, 0], (h) => {
     const Y = [161.5, 158, 151, 141, 128, 112, 96, 82, 72, 66, 65, 63, 59, 54, 48, 40, 28, 10, -10, -30, -50, -68], n = 44, arc = (y: number, off: number): P3[] => /* Only what is near the opening moves with it, or the shell would be creased all round where it opens. */ Array.from({ length: n + 1 }, (_, i) => { const a = open(y) + 0.4, k = Math.min(i, n - i), at = k < 8 ? a + ((72 - a) * k) / 8 : 72 + (216 * (k - 8)) / (n - 16); return on(y, i <= n / 2 ? at : 360 - at, off); });
     h.as("grey").loft(Y.map((y) => [...arc(y, 0), ...arc(y, -9).reverse()]).reverse(), 0.6);
     // Rubber along every edge of it.

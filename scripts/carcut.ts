@@ -1,0 +1,12 @@
+// The holes the rays have for a car's windows are the windows that are drawn: a tooth of skin left standing in one throws a black spike on the seats.
+//   npx esbuild scripts/carcut.ts --bundle --platform=node --format=esm --packages=external --outfile=node_modules/.cache/carcut.mjs && node node_modules/.cache/carcut.mjs
+import { cut, makeCar, paneAt, type CarPart } from "../src/town/car.js";
+let bad = 0;
+for (const kind of ["saloon", "hatch", "tall"] as const) for (const police of [false, true]) {
+  const car = makeCar(kind, police, police), all = [...car.body, ...(car.door?.parts ?? []), ...(car.lid?.parts ?? [])]; let left = 0, tooth = 0, lost = 0, tris = 0;
+  // Points spread over every triangle: how far a piece of skin reaches into a pane, and what there is of skin outside one, before and after.
+  const spread = (parts: CarPart[], f: (d: number, area: number) => void): void => { for (const p of parts) { if (!/^car\.(side|top|lining)$/.test(p.mat)) continue; const P = p.geometry.getAttribute("position").array, T = p.geometry.getAttribute("tint").array; tris += P.length / 9; for (let i = 0; i < P.length / 3; i += 3) { const c = [0, 1, 2].map((k) => [P[(i + k) * 3]!, P[(i + k) * 3 + 1]!, P[(i + k) * 3 + 2]!, T[(i + k) * 4]! / 255, T[(i + k) * 4 + 1]! / 255, T[(i + k) * 4 + 2]! / 255]), u = [0, 1, 2].map((k) => c[1]![k]! - c[0]![k]!), v = [0, 1, 2].map((k) => c[2]![k]! - c[0]![k]!), area = Math.hypot(u[1]! * v[2]! - u[2]! * v[1]!, u[2]! * v[0]! - u[0]! * v[2]!, u[0]! * v[1]! - u[1]! * v[0]!) / 2, n = 6; for (let a = 0; a < n; a++) for (let b = 0; b < n - a; b++) { const x = (a + 1 / 3) / n, y = (b + 1 / 3) / n, m = c[0]!.map((w, k) => w * (1 - x - y) + c[1]![k]! * x + c[2]![k]! * y); f(paneAt(p.mat === "car.top" || (p.mat === "car.lining" && m[5]! > 0.5), m[0]!, m[2]!, m[3]!, m[4]!, car.glass as never), area / 21); } } } };
+  let whole = 0, skin = 0; spread(all, (d, a) => { if (d <= 0) whole += a; }); tris = 0; spread(cut(all, car.glass as never), (d, a) => { if (d > 0.004) left += a; if (d > 0) tooth = Math.max(tooth, d); else skin += a; }); lost = whole - skin;
+  const ok = left < 0.0025 && tooth < 0.015 && Math.abs(lost) < 0.01 * whole; if (!ok) bad++; console.log(ok ? "  ok " : "  NO ", police ? "police" : "town", kind, `skin reaches ${(tooth * 1000).toFixed(0)} mm into a pane, ${(left * 1e4).toFixed(0)} cm2 of it more than 4 mm; ${(lost * 1e4).toFixed(0)} cm2 of ${(whole * 1e4).toFixed(0)} lost; ${tris} triangles`);
+}
+process.exit(bad ? 1 : 0);

@@ -197,7 +197,7 @@ fn moving(uv: vec2f) -> vec3f { // how far this place went since the last frame,
   let w = normalize(rayAt(uv)); let a = F.stillVP * vec4f(w, 0.0); let b = F.prevVP * vec4f(w, 0.0); return vec3f((a.xy / a.w - b.xy / max(b.w, 1e-4)) * 0.5 * zoomAt(uv), 4000.0);
 }
 // With somebody behind the camera (Frame.shot) the lens is a real one, at any distance; without, only what is held up close goes soft.
-fn coc(z: f32) -> f32 { if (F.shot.y > 0.0) { return min(abs(1.0 / z - F.shot.x) * F.shot.y, 0.018); } let f = max(eye4.y, 0.02); let z0 = 1.0 / f; return min(abs(1.0 / z - f) * 0.0055 * (1.0 - F.shot.x) /* a small camera keeps more of it sharp */ * smoothstep(4.5, 1.1, z0), 0.012); }
+fn coc(z: f32) -> f32 { if (F.shot.y > 0.0) { return min(abs(1.0 / z - F.shot.x) * F.shot.y, 0.018); } let f = max(eye4.y, 0.02); let z0 = 1.0 / f; return min(abs(1.0 / z - f) * 0.0055 * mix(1.0, 0.25, F.craft.w) * (1.0 - F.shot.x) /* a small camera keeps more of it sharp */ * smoothstep(4.5, 1.1, z0), 0.012); }
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
   let size = vec2f(textureDimensions(oBlur)); if (any(vec2f(id.xy) >= size)) { return; } let uv = (vec2f(id.xy) + 0.5) / size; let me = moving(uv); var v = me.xy; var near = me.z; var far = 0.0;
   // Something fast close by smears over this place too.

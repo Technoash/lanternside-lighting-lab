@@ -15,7 +15,8 @@ export const CABIN = {
 export type Made = keyof typeof CABIN; export const MADE = Object.keys(CABIN) as Made[];
 /** The pencil's own names, by number: a fitting borrows the number, and the paint reads it as one of the above. */ const LENT = Object.keys(STUFF) as (keyof typeof STUFF)[];
 /** What a ray takes a triangle for, by its tint. */
-export const cabinTone = (t: number): readonly [number, number, number] => CABIN[MADE[Math.round(t * 32)] ?? "dark"];
+/** How much paler than a fighter's its panels, frames and walls are painted, by what they are made of (the paint's own numbers are in gpu/cabin.wgsl.ts). */ const PALER: Partial<Record<Made, number>> = { panel: 3.4, grey: 1.9, bezel: 4.5, black: 1.7, quilt: 1.7 };
+export const cabinTone = (t: number, cloth?: readonly [number, number, number], pale = 0): readonly [number, number, number] => { const m = MADE[Math.round(t * 32)] ?? "dark", c = CABIN[m], k = 1 + ((PALER[m] ?? 1) - 1) * pale; return m === "cushion" && cloth ? cloth : [c[0] * k, c[1] * k, c[2] * k]; };
 /** The pencil's bare triangle, which it keeps to itself. */ interface Raw { tri(a: P3, b: P3, c: P3, q: unknown[], soft: number): void; group: number }
 const T = Math.PI * 2;
 export class Fit extends Piece {
@@ -36,6 +37,8 @@ export class Fit extends Piece {
   quad2(a: P3, b: P3, c: P3, d: P3): this { const t = this as unknown as Raw, k = { stuff: this.stuff, worn: 0, open: 1 }; t.group++; t.tri(a, b, c, [k, k, k], 0.9); t.tri(a, c, d, [k, k, k], 0.9); return this; }
   /** A round face that is painted by where on it a place lies, each side of nought: a dial. */
   dialface(r: number, z: number, n = 32): this { for (let i = 0; i < n; i++) { const a = (i / n) * T, b = ((i + 1) / n) * T, from = this.triangles, t = this as unknown as Raw, k = { stuff: this.stuff, worn: 0, open: 1 }; t.group++; t.tri([0, 0, z], [Math.cos(a) * r, Math.sin(a) * r, z], [Math.cos(b) * r, Math.sin(b) * r, z], [k, k, k], 0.9); this.face.push({ from, uv: [0.5, 0.5, 0.5 + Math.cos(a) / 2, 0.5 + Math.sin(a) / 2, 0.5 + Math.cos(b) / 2, 0.5 + Math.sin(b) / 2] }); } return this; }
+  /** Upholstery: as `prism`, but its front rolls over in a quarter turn and is a little full in the middle. */
+  cushion(line: readonly P2[], z0: number, z1: number, roll: number): this { const xs = line.map((p) => p[0]), ys = line.map((p) => p[1]), cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2, hx = (Math.max(...xs) - Math.min(...xs)) / 2, hy = (Math.max(...ys) - Math.min(...ys)) / 2, at = (d: number, z: number): P3[] => line.map(([x, y]): P3 => [cx + (x - cx) * Math.max(0.1, 1 - d / hx), cy + (y - cy) * Math.max(0.1, 1 - d / hy), z]), m = Math.min(hx, hy), n = Fit.fine ? 5 : 2; return this.loft([at(0, z0), ...Array.from({ length: n + 1 }, (_, i) => { const a = (i / n) * Math.PI / 2; return at(roll * (1 - Math.cos(a)), z1 - roll * (1 - Math.sin(a))); }), at(roll + (m - roll) * 0.45, z1 + roll * 0.16)], 0.5); }
   /** The same on a face with corners. */
   window(w: number, h: number, z: number): this { const from = this.triangles; this.quad2([-w / 2, -h / 2, z], [w / 2, -h / 2, z], [w / 2, h / 2, z], [-w / 2, h / 2, z]); this.face.push({ from, uv: [0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1] }); return this; }
   override shape(): THREE.BufferGeometry {

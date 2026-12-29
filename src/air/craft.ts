@@ -59,7 +59,7 @@ const airliner = (): Plane => ({
 /** Wide, with no windows: two very big engines and parcels where the seats would be. Class at a middle weight: 130 to 160 t, 260 to 290 m2, 45 to 48 m, two of 260 to 270 kN. */
 const freighter = (): Plane => ({
   type: "plane", name: "Freighter", mass: 142000, inertia: gy(142000, 10.4, 11.8, 6.2), skin: [1.75, 250, 225], centre: [0, 0, 2], bulk: 900, wall: [0.79, 0.045], legsDrag: 4.4, brakeDrag: 2.4, retracts: true, gearTime: 11, flapTime: 22, stages: [0, 0.2, 0.45, 0.75, 1], reverse: true, burner: false,
-  wing: { area: 278, span: 47.5, y: -1.4 }, size: 54, eyes: [-0.6, 1.55, -22.0], hurt: 5, floats: 3.4,
+  wing: { area: 278, span: 47.5, y: -1.4 }, size: 54, eyes: [-0.6, 1.25, -22], hurt: 5, floats: 3.4,
   pieces: [...wings("wing", { y: -1.5, z: -5.45, area: 278, span: 47.5, taper: 0.26, sweep: 30, dihedral: 6, set: 2.6, twist: -3.6, body: 2.6 }, { main: true, zero: -2.6 * DEG, stall: 14.6 * DEG, sharp: 28, rub: 0.0060, even: 0.80, flap: 1.55, slat: 1, spoil: 1 }, { moves: { ail: 0.37 }, works: 0.42, slat: 1, spoil: 0.25 }),
     ...wings("tail", { y: 1.1, z: 21.0, area: 70, span: 18.6, taper: 0.34, sweep: 33, dihedral: 6, set: -1.6, twist: 0, body: 1.2 }, { moves: { elev: -0.42 }, works: 0.66, washed: 1, rub: 0.007, stall: 16 * DEG, under: -18 * DEG }).map((p) => ({ ...p, side: 2 as const })), fin("fin", [0, 6.8, 21.3], 47, 8.3, 38, { moves: { rud: -0.44 }, works: 0.52, rub: 0.007 })],
   engines: [-8.0, 8.0].map((x) => ({ kind: "jet" as const, at: [x, -2.7, -6.9] as V, dry: 246000, wet: 246000, bypass: 5.2, slow: 5.4, reverse: true })),

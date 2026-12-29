@@ -49,7 +49,7 @@ struct Frame {
   sea: vec4f,        // how big the waves are, whether there is a sea, how far under it the camera is, and whether to forget what it carried
   seaAt: array<vec4f, 3>, seaWas: array<vec4f, 3>, // the three squares of water round the camera: corner, spacing, how far the sea is drawn; and a frame ago
   ride: mat4x4f, // for whatever the camera goes along with: from where a point of it is to where that point was a frame ago
-  craft: vec4f, // how brightly its screens and its cabin's lamps shine; how blue and green a grey sky is, 0 as anywhere
+  craft: vec4f, // how brightly its screens and its cabin's lamps shine; how blue and green a grey sky is, 0 as anywhere; 1: seen from a pilot's own eyes, which read a dial and the sky beyond it by turns: the lens blurs little
   flash: array<vec4f, 4>, // two lights that last a frame or two (gpu/fx.wgsl.ts): where, and how far they reach; how bright, and how soft close to
   optic: array<vec4f, 3>, // a scope's lens (gpu/optic.ts): its middle in the picture, half its width in heights of it; where it looks, now and a frame ago; how much it magnifies, now and then, 0, and whether this is the view through it
   bathers: array<vec4f, 2>, // whoever stands or swims in the water: their middle in the picture, in pixels, and how far round it is theirs, squared

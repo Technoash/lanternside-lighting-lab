@@ -441,7 +441,7 @@ fn finish(c0: vec3f, uv: vec2f) -> vec3f {
 fn eyeOpen() -> f32 { return eye4.w * clamp(F.ground.w * pow(F.meter.x / max(exp(eye4.x) * F.ground.w, 1e-4), F.meter.y), F.ground.w * F.meter.z, max(F.meter.w, F.ground.w)); }
 // Hair is laid on after the lens, so a head that is out of focus has its hair softened here.
 /** How far a point spreads, as the lens pass has it (coc in extras.wgsl.ts). */
-fn spread(z: f32) -> f32 { if (F.shot.y > 0.0) { return min(abs(1.0 / z - F.shot.x) * F.shot.y, 0.018); } if (F.camera.x <= 0.0) { return 0.0; } let f = max(eye4.y, 0.02); return min(abs(1.0 / z - f) * 0.0055 * smoothstep(4.5, 1.1, 1.0 / f), 0.012); }
+fn spread(z: f32) -> f32 { if (F.shot.y > 0.0) { return min(abs(1.0 / z - F.shot.x) * F.shot.y, 0.018); } if (F.camera.x <= 0.0) { return 0.0; } let f = max(eye4.y, 0.02); return min(abs(1.0 / z - f) * 0.0055 * mix(1.0, 0.25, F.craft.w) * smoothstep(4.5, 1.1, 1.0 / f), 0.012); }
 fn hairAt(q: vec2f) -> vec4f {
   let h = textureSampleLevel(hair, linear, q, 0.0); if (F.shot.y <= 0.0 && (F.camera.x <= 0.0 || eye4.y < 0.23)) { return h; } let uv = F.crop.xy + q * F.crop.zw; var z = 1.0; var best = 1e9;
   for (var k = 0; k < 2; k++) { let s = F.stillVP * (F.head[k] * vec4f(0.0, 1.6, 0.0, 1.0)); if (s.w < 0.1) { continue; } let d = distance((s.xy / s.w * 0.5 + 0.5 - uv) * s.w, vec2f(0.0)); if (d < best) { best = d; z = s.w; } }

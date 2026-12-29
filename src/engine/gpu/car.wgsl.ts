@@ -13,7 +13,7 @@ fn plate(p: vec2f, side: f32, car: f32) -> f32 {
 }
 /** How far inside a pane a place on the skin is, in metres: what is more than nothing is a hole, with a pane of its own in it (town/car.ts says the same in paneAt). */
 fn carPane(top: bool, l: vec3f, t: vec3f, glass: vec4f) -> f32 {
-  if (top) { let front = l.z < 0.5 * (glass.y + glass.z); let a = select(glass.z, glass.x, front); let b = select(glass.w, glass.y, front); return min(min(l.z - a, b - l.z), 0.62 - abs(l.x) + select(0.0, 0.08, l.z < glass.x + 0.4)) - 0.035; }
+  if (top) { let front = l.z < 0.5 * (glass.y + glass.z); let a = select(glass.z, glass.x, front); let b = select(glass.w, glass.y, front); return min(min(l.z - a, b - l.z), 0.62 - abs(l.x) + 0.2 * clamp(glass.x + 0.4 - l.z, 0.0, 0.4)) - 0.035; }
   if (t.y <= 0.075) { return -1.0; } let up = t.x * t.y; let down = (1.0 - t.x) * t.y; let e = min(min(up - 0.010, down - 0.020), min(glass.w - 0.30 - up * 0.95 - l.z, l.z - glass.x - 0.16)); let post = min(abs(l.z - 0.30 + up * 0.10), abs(l.z - glass.w + 0.78 + up * 0.55)); return min(e, post - 0.022) - 0.014;
 }
 struct Skin { c: vec3f, rough: f32, e: vec3f, dent: f32 };
