@@ -102,7 +102,7 @@ export class Crew {
     const h = this.rod[k]!, x = k ? 1 : -1, away = Math.sin(Math.PI * t), n = t; h.name = "paddle"; h.r = t > 0.5 ? 0.019 : 0.0145 /* the two in grips.ts */; h.slow = 0.35; h.at.set(0, lerp(-0.62, -0.004, t), 0).applyMatrix4(m);
     h.axis.copy(up).multiplyScalar(1 - n).addScaledVector(V4.set(x, 0, 0).applyQuaternion(q), n).normalize();
     h.face.set(x * 0.9, -0.10, -0.4).applyQuaternion(q).multiplyScalar(1 - n); h.face.addScaledVector(up, -0.5 * w * n).addScaledVector(fwd, 0.85 * n).addScaledVector(V4.set(0, 1, 0), -(1 - w) * n).normalize();
-    h.off = 0.03 * away; h.open = Math.min(1, away * 1.3); this.who!.hands.ask(k, h);
+    h.off = 0.03 * away; h.open = Math.min(1, away * 1.3); h.gives = 0.85; this.who!.hands.ask(k, h);
   }
   private readonly rod = [0, 1].map((): Held => ({ name: "", grasp: "bar", at: vec(), axis: vec(), face: vec(), r: 0.0168, spin: [-0.5, 0.5], slow: 0.3 }));
   private grip(k: number, g: Grip, out: Limb): void {

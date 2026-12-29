@@ -27,13 +27,16 @@ export interface Part { mat: string; geometry: THREE.BufferGeometry }
 type Pick = string | ((i: number, j: number) => string | null);
 type Tint = (i: number, j: number) => V;
 /** One joint and all that is fixed to it. Points are given in the aircraft's own axes; the joint is taken off as they are written down. */
+const GHOST = "~";
 export class Joint {
   private readonly by = new Map<string, { p: number[]; t: number[] }>(); /** Panes seen through, drawn after all else. */ readonly clear: number[] = [];
-  /** What moves it: a control's name, how far it turns for all of it, and how far it slides. */ moves: { by: string; turn: number; slide?: V }[] = [];
+  /** What moves it: a control's name, how far it turns for all of it, how far it slides, and how far off that line it is at both ends. */ moves: { by: string; turn: number; slide?: V; arc?: V }[] = [];
   by_(by: string, turn: number, slide?: V): this { this.moves.push({ by, turn, ...(slide && { slide }) }); return this; }
   /** What is drawn with the finer pencil (cabin/kit.ts), in millimetres in the aircraft's axes. */ fit: { shape(): THREE.BufferGeometry } | null = null; /** Drawn only by whoever is near its cabin, or only by whoever is not. */ seen: "near" | "plain" | null = null;
   /** What is laid down meanwhile is drawn in to where this says: furniture inside a skin. */ within: ((p: V) => V) | null = null;
+  /** What whoever flies it has a hand on, left and right: for the check (scripts/pilots.ts). */ holds: readonly ({ at: V; axis: V; r: number; on?: unknown } | null)[] = [];
   constructor(readonly name: string, readonly at: V = [0, 0, 0], /** What it turns about. */ readonly axis: V = [1, 0, 0], readonly parent: Joint | null = null) {}
+  /** Counted when the skin is smoothed, and not drawn: what goes on over a seam to another joint. */ ghost(a: V, b: V, c: V): void { this.tri(GHOST, a, b, c); }
   tri(mat: string, a: V, b: V, c: V, ta: V = [1, 1, 1], tb: V = ta, tc: V = ta): void { const o = this.at; if (this.within) { a = this.within(a); b = this.within(b); c = this.within(c); } if (mat === "glass") { for (const p of [a, b, c]) this.clear.push(p[0] - o[0], p[1] - o[1], p[2] - o[2]); return; } let l = this.by.get(mat); if (!l) this.by.set(mat, (l = { p: [], t: [] })); for (const p of [a, b, c]) l.p.push(p[0] - o[0], p[1] - o[1], p[2] - o[2]); l.t.push(...ta, ...tb, ...tc); }
   quad(mat: string, a: V, b: V, c: V, d: V, t?: [V, V, V, V]): void { const same = (p: V, q: V): boolean => Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) + Math.abs(p[2] - q[2]) < 1e-6; if (!same(a, b) && !same(b, c) && !same(a, c)) this.tri(mat, a, b, c, t?.[0], t?.[1], t?.[2]); if (!same(a, c) && !same(c, d) && !same(a, d)) this.tri(mat, a, c, d, t?.[0], t?.[2], t?.[3]); }
   /** A triangle that faces a given way, whichever way round it was given. */
@@ -54,13 +57,14 @@ export class Joint {
   pebble(mat: string, c: V, r: V, n = 14, square_ = 1): void { const q = (v: number): number => Math.sign(v) * Math.abs(v) ** square_, k = Math.max(6, n >> 1); this.loft(Array.from({ length: k + 1 }, (_, i) => { const b = (i / k - 0.5) * Math.PI, e = Math.max(1e-3, Math.cos(b)); return Array.from({ length: n }, (_, j): V => { const a = (j / n) * Math.PI * 2; return [c[0] + q(Math.cos(a)) * q(e) * r[0], c[1] + q(Math.sin(a)) * q(e) * r[1], c[2] + q(Math.sin(b)) * r[2]]; }); }), mat); }
   /** How far off the last thing made of `mats` is that a line from a place meets, going one way: where a strap over somebody lies. */
   last(mats: readonly string[], from: V, way: V): number | null { let far: number | null = null; for (const m of mats) { const p = this.by.get(m)?.p ?? []; for (let i = 0; i < p.length; i += 9) { const o = this.at, a: V = [p[i]! + o[0], p[i + 1]! + o[1], p[i + 2]! + o[2]], u: V = [p[i + 3]! - p[i]!, p[i + 4]! - p[i + 1]!, p[i + 5]! - p[i + 2]!], v: V = [p[i + 6]! - p[i]!, p[i + 7]! - p[i + 1]!, p[i + 8]! - p[i + 2]!], h = cross(way, v), d = dot(u, h); if (Math.abs(d) < 1e-12) continue; const s = sub(from, a), b = dot(s, h) / d; if (b < 0 || b > 1) continue; const q = cross(s, u), c = dot(way, q) / d; if (c < 0 || b + c > 1) continue; const t = dot(v, q) / d; if (t > 0 && (far === null || t > far)) far = t; } } return far; }
-  get empty(): boolean { return !this.by.size && !this.fit; }
+  get empty(): boolean { return ![...this.by.keys()].some((k) => k !== GHOST) && !this.fit; }
   /** Smooth across the whole skin, whichever part of it a triangle is in, or its seams would show. */
   parts(smooth = 0.72): Part[] {
     const all = [...this.by], face: V[][] = [], at = new Map<string, number[]>(), key = (p: number[], i: number): string => `${Math.round(p[i * 3]! * 2e3)},${Math.round(p[i * 3 + 1]! * 2e3)},${Math.round(p[i * 3 + 2]! * 2e3)}`;
     all.forEach(([, { p }], m) => { const f: V[] = []; for (let i = 0; i < p.length / 3; i += 3) { const o = i * 3, n = cross([p[o + 3]! - p[o]!, p[o + 4]! - p[o + 1]!, p[o + 5]! - p[o + 2]!], [p[o + 6]! - p[o]!, p[o + 7]! - p[o + 1]!, p[o + 8]! - p[o + 2]!]); f.push(n); for (let k = 0; k < 3; k++) { const s = key(p, i + k); let l = at.get(s); if (!l) at.set(s, (l = [])); l.push(m, i / 3); } } face.push(f); });
     const fine: Part[] = []; if (this.fit) { const g = this.fit.shape(), p = g.getAttribute("position").array as Float32Array, was = g.getAttribute("normal").array, n = new Int8Array((p.length / 3) * 4); for (let i = 0; i < p.length; i++) { p[i] = p[i]! - this.at[i % 3]!; n[Math.floor(i / 3) * 4 + (i % 3)] = Math.round(was[i]! * 127); } g.setAttribute("normal", new THREE.BufferAttribute(n, 4, true)); g.computeBoundingSphere(); fine.push({ mat: "cabin", geometry: g }); }
-    return fine.concat(all.map(([mat, { p, t }], m) => {
+    return fine.concat(all.flatMap(([mat, { p, t }], m) => {
+      if (mat === GHOST) return [];
       const n = p.length / 3, nrm = new Int8Array(n * 4), tint = new Uint8Array(n * 4); for (let i = 0; i < n; i++) { const f = face[m]![Math.floor(i / 3)]!, fl = Math.hypot(...f) || 1, l = at.get(key(p, i))!; let x = 0, y = 0, z = 0; for (let q = 0; q < l.length; q += 2) { const g = face[l[q]!]![l[q + 1]!]!, gl = Math.hypot(...g); if (dot(g, f) > smooth * fl * gl) { x += g[0]; y += g[1]; z += g[2]; } } const s = Math.hypot(x, y, z) || 1; nrm[i * 4] = (x / s) * 127; nrm[i * 4 + 1] = (y / s) * 127; nrm[i * 4 + 2] = (z / s) * 127; for (let k = 0; k < 3; k++) tint[i * 4 + k] = Math.round(Math.min(1, Math.max(0, t[i * 3 + k]!)) * 255); tint[i * 4 + 3] = 255; }
       const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(p), 3)); g.setAttribute("normal", new THREE.BufferAttribute(nrm, 4, true)); g.setAttribute("tint", new THREE.BufferAttribute(tint, 4, true)); return { mat, geometry: g };
     }));

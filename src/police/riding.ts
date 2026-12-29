@@ -4,6 +4,7 @@
 import * as THREE from "three";
 import type { Air, Ask, Terrain } from "../town/cycle.js";
 import type { Person } from "../town/person.js";
+import type { Held } from "../town/reach.js";
 import { Build, copy, Ease, hand, limb, PALM, pose, read, solve, turned, way, type Limb, type Pose } from "../town/ride.js";
 import { LAID, Machine } from "./machine.js";
 import { fingers, loosen, shut, slack } from "./grip.js";
@@ -21,7 +22,7 @@ export class Rider {
   lean: number = MOTOR.rest; private readonly prop = new Ease(MOTOR.rest, 7); readonly stand = new Ease(1, 13); private readonly steer = new Ease(0.42, 9);
   /** Both feet up. */ private readonly feet = new Ease(0, 7.5); private readonly corner = new Ease(0, 5); private readonly glance = new Ease(0, 5); private readonly tuck = new Ease(0, 2.2); private readonly surge = new Ease(0, 7); private readonly nod = new THREE.Vector2(); squeeze = 0;
   private readonly plant = vec(); private readonly from = vec(); private stepping = 1; private planted = false; onTouch: (what: "foot" | "stand", at: V) => void = () => {}; private readonly now: Pose = pose(); private readonly was: Pose = pose(); /** How they stand beside it, followed softly: a foot that is set down anew under them does not jump. */ private readonly near: Pose = pose(); private stood = false; private readonly out: Pose = pose();
-  get full(): boolean { return this.phase === "ride"; } /** Hands and fingers are said here (hands.ts keeps out). */ get own(): boolean { return this.riding; } get riding(): boolean { return this.phase === "ride" || this.phase === "on" || this.phase === "off"; }
+  get full(): boolean { return this.phase === "ride"; } /** Hands and fingers are said here (hands.ts keeps out). */ get own(): boolean { return this.riding && this.phase !== "ride"; } get riding(): boolean { return this.phase === "ride" || this.phase === "on" || this.phase === "off"; }
   place(at: V, yaw: number, ground: Terrain): void { this.release(); this.ground = ground; this.phase = "parked"; this.cycle.place(at, yaw, ground); this.steer.set(0.42); this.stand.set(1); this.prop.set(MOTOR.rest); this.u = 0; this.shape(); }
   private release(): void { this.stood = false; if (this.who) { loosen(this.who); this.who.ride = null; this.who = null; } }
   private local(x: number, z: number): V { const c = this.cycle, s = Math.sin(c.yaw), k = Math.cos(c.yaw); return vec(c.at.x + k * x + s * z, c.at.y, c.at.z - s * x + k * z); }
@@ -55,6 +56,9 @@ export class Rider {
   // ---- Poses ----
   /** A palm over its grip, two fingers out over the lever; the right one rolls back as it asks for more. */
   private hold(k: number, o: Limb): void { const s = k ? -1 : 1, axis = V1.set(MOTOR.along[0] * s, MOTOR.along[1], MOTOR.along[2]).normalize(), on = V2.set(-axis.z * s, 0, axis.x * s).normalize(); on.applyAxisAngle(UP, -0.30 * s).setY(-0.30 - 0.10 * this.squeeze).normalize(); if (k) on.applyAxisAngle(axis, 0.42 * this.cycle.throttle); const palm = V3.copy(axis).cross(on).multiplyScalar(s).normalize(); on.crossVectors(V4.copy(palm).cross(on), palm).normalize(); hand(this.f, k, on, palm, o.q); o.p.set(MOTOR.grip[0] * s, MOTOR.grip[1], MOTOR.grip[2]).addScaledVector(on, -PALM.along).addScaledVector(palm, -PALM.deep - 0.004); o.p.applyMatrix4(this.bars); o.q.premultiply(Q1.setFromRotationMatrix(this.bars)); }
+  /** The same for hands.ts while they ride: the palm from above and behind, as far round the grip as the wrist likes, and two fingers over the lever. */
+  private readonly held = [0, 1].map((): Held => ({ name: "motorbike", grasp: "bar", at: vec(), axis: vec(), face: vec(), r: 0.0168, spin: [-0.45, 0.45], slow: 0.3 }));
+  private bar(k: 0 | 1): void { const h = this.held[k]!, s = k ? -1 : 1, axis = V1.set(MOTOR.along[0] * s, MOTOR.along[1], MOTOR.along[2]).normalize(), on = V2.set(-axis.z * s, 0, axis.x * s).normalize().applyAxisAngle(UP, -0.30 * s).setY(-0.30 - 0.10 * this.squeeze).normalize(); if (k) on.applyAxisAngle(axis, 0.42 * this.cycle.throttle); h.face.copy(axis).cross(on).multiplyScalar(s).normalize(); h.axis.copy(axis).multiplyScalar(Math.sign(V3.crossVectors(h.face, on).multiplyScalar(s).dot(axis)) || 1).transformDirection(this.bars); h.face.transformDirection(this.bars); h.at.set(MOTOR.grip[0] * s, MOTOR.grip[1], MOTOR.grip[2]).applyMatrix4(this.bars); h.lever = this.squeeze; this.who!.hands.ask(k, h); }
   /** A sole on its peg; the right toes press the brake. */
   private onPeg(k: number, o: Limb): void { const s = k ? -1 : 1, t = 0.10 + (k ? 0.16 * this.squeeze : 0); o.q.copy(this.fq).multiply(Q1.setFromEuler(E.set(t, s * 0.10, 0, "YXZ"))); o.p.copy(this.f.ball[k]!).negate().applyQuaternion(Q1.setFromEuler(E.set(t, s * 0.10, 0, "YXZ"))).add(V1.set(MOTOR.peg[0] * s, MOTOR.peg[1] + 0.004, MOTOR.peg[2] + 0.02)).applyMatrix4(this.frame); o.pole.set(s * 0.20, 0.25, 1).applyQuaternion(this.fq); }
   /** On the ground, flat, or up on its toes if that is all that reaches. */
@@ -95,7 +99,7 @@ export class Rider {
   /** Called by person.ts once the walk has been worked out. */
   pose(dt: number, J: V[], Qs: Q[], gaze: { x: number; y: number }): void {
     if (!this.f || !this.who || this.phase === "coming" || this.phase === "parked") return; this.nod.x += (clamp(gaze.x, -0.9, 0.9) * 0.25 - this.nod.x) * (1 - Math.exp(-3.4 * dt)); this.nod.y += (-gaze.y * 0.25 - this.nod.y) * (1 - Math.exp(-3.4 * dt)); const f = this.f, o = this.out; read(f, J, Qs, this.was);
-    this.ridden(dt, this.now); this.shutHands(); if (this.phase === "ride") { this.stood = false; solve(f, this.now, J, Qs, 1, 1); return; } if (!this.stood) { copy(this.was, this.near); this.stood = true; } else ease(this.near, this.was, 1 - Math.exp(-7 * dt)); this.across(this.near, this.now, this.u, o); solve(f, o, J, Qs, smooth(this.u, 0, 0.10), smooth(this.u, 0, 0.08)); copy(o, this.now);
+    this.ridden(dt, this.now); if (this.phase === "ride") { this.stood = false; solve(f, this.now, J, Qs, 1, 1); this.bar(0); this.bar(1); return; } this.shutHands(); if (!this.stood) { copy(this.was, this.near); this.stood = true; } else ease(this.near, this.was, 1 - Math.exp(-7 * dt)); this.across(this.near, this.now, this.u, o); solve(f, o, J, Qs, smooth(this.u, 0, 0.10), smooth(this.u, 0, 0.08)); copy(o, this.now);
   }
   /** Fingers: round the grips, two of them out over the lever, and closed on it when it is pulled; the right hand lies flat on the tank on the way over. */
   private shutHands(): void { const p = this.who!, u = after(this.u), on = this.phase !== "ride"; for (const k of [0, 1]) { const over = shut(p, k, 0.0168, [1, 0.10, 0.10, 1, 1], AT_GRIP), pulled = shut(p, k, 0.0168, [1, 0.42, 0.42, 1, 1], AT_GRIP), there = !on ? 1 : k ? smooth(u, 0.66, 0.76) : smooth(this.u, FIRST - 0.08, FIRST); fingers(p, k, there < 1 && k ? FLAT : there < 1 ? null : over, there < 1 ? over : pulled, there < 1 ? there : this.squeeze); } }

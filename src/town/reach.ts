@@ -13,7 +13,7 @@ export interface Held {
   /** The middle of it, where the hand is. */ at: V; /** The way it runs, to the thumb's side. */ axis: V; /** The way the palm looks, near enough: for a ring, to the ring's middle. */ face: V;
   /** Half its thickness, metres; and how big the ring is, if it is one. */ r: number; ring?: number;
   /** How far round it the palm may go from there, radians: more is on toward where the fingers point. */ spin: [number, number];
-  /** How far the hand is off it (along `lift`) and how open, 0 to 1: on its way from one place on it to another. */ off?: number; lift?: V; open?: number; /** Seconds to come to it from something else, and to go from it. */ slow?: number;
+  /** How far the hand is off it (along `lift`) and how open, 0 to 1: on its way from one place on it to another. */ off?: number; lift?: V; open?: number; /** Two fingers out over a lever beside it, and how far they have pulled it. */ lever?: number; /** 0 to 1: how far it may turn on it, as it was not fitted there, rather than bend the wrist past its ordinary way. */ gives?: number; /** Seconds to come to it from something else, and to go from it. */ slow?: number;
 }
 /** What is easy for a wrist and what is still ordinary, in degrees: middle, how soon it is minded, and where it is minded a lot. The numbers are from measured people. */
 export const EASE = { flex: [-12, 22, -35, 25], side: [-5, 9, -18, 10], turn: [10, 38, -45, 60] } as const;
@@ -56,16 +56,24 @@ export class Reach {
     const s = this.side[k], { J, Q } = this.p, a = k ? 10 : 6, on = s.now && s.held !== null; if (!on && s.name === "" ) { this.note(k); return false; } const h = s.held!, wrist = J[a + 2]!;
     const name = on ? h.name : "-"; if (name !== s.name) { /* From where the hand really was: nothing jumps. */ s.t = s.been ? 0 : 1; s.fromP.copy(s.lastP); s.fromQ.copy(s.lastQ); if (s.name === "") { this.body(k); s.x[2] = this.swivel(k, m); } s.name = name; }
     this.body(k); if (s.t < 1) s.t = Math.min(1, s.t + dt / (h.slow ?? 0.34));
-    if (on) { s.fits = fitted(m.hand, GRASPS[h.grasp], h.r, h.ring ?? 0); const fresh = s.t === 0 || !s.been; this.choose(k, m, s, fresh || s.least > 14); if (fresh) { s.x[0] = s.want[0]!; s.x[1] = s.want[1]!; if (!s.been) s.x[2] = s.want[2]!; } const e = dt > 0 ? 1 - Math.exp(-13 * dt) : 0; for (let i = 0; i < 3; i++) { const most = (h.open || s.t < 1 ? (i === 2 ? 5 : 7) : i === 2 ? 3.2 : 2.4) * dt; s.x[i]! += clamp((s.want[i]! - s.x[i]!) * e, -most, most); } this.hand(m, h, s.fits, s.x[0]!, s.x[1]!); between(s.fits, s.x[1]!, s.x[0]!, X1, s.fist); }
+    if (on) { s.fits = fitted(m.hand, GRASPS[h.grasp], h.r, h.ring ?? 0); const fresh = s.t === 0 || !s.been; this.choose(k, m, s, fresh || s.least > 14); if (fresh) { s.x[0] = s.want[0]!; s.x[1] = s.want[1]!; if (!s.been) s.x[2] = s.want[2]!; } const e = dt > 0 ? 1 - Math.exp(-13 * dt) : 0; for (let i = 0; i < 3; i++) { const most = (h.open || s.t < 1 ? (i === 2 ? 5 : 7) : i === 2 ? 3.2 : 2.4) * dt; s.x[i]! += clamp((s.want[i]! - s.x[i]!) * e, -most, most); } this.hand(m, h, s.fits, s.x[0]!, s.x[1]!); between(s.fits, s.x[1]!, s.x[0]!, X1, s.fist); if (h.lever !== undefined) for (let i = 3; i < 9; i++) s.fist.bend[i]! *= 0.12 + 0.34 * h.lever; }
     else { q1.copy(Q[a + 2]!); C.copy(wrist); /* The short way round, and never in a jump: an arm that points where elbows hang says its elbow is anywhere. */ const w = this.swivel(k, m) - s.x[2]!; s.x[2]! += clamp((w - 2 * Math.PI * Math.round(w / (2 * Math.PI))) * (1 - Math.exp(-13 * dt)), -5 * dt, 5 * dt); }
     if (s.t < 1) { const t = s.t * s.t * (3 - 2 * s.t); A1.copy(s.fromP).applyQuaternion(Q[2]!).add(J[2]!); const bow = Math.sin(Math.PI * t) * Math.min(1, C.distanceTo(A1) / 0.15); C.lerp(A1, 1 - t); q1.slerp(q3.copy(Q[2]!).multiply(s.fromQ), 1 - t); /* Round and not through, the more the further it goes. */ C.addScaledVector(AH, -0.05 * bow).addScaledVector(UP, 0.02 * bow); } else if (!on) { s.name = ""; s.now = false; this.note(k); return false; }
     // A wrist that cannot go that far holds the hand back; the thing slips in it rather than the skin wringing.
-    this.arm(k, m, C, q1, s.x[2]!); this.place(k, m, q1); this.note(k); s.now = false; return true;
+    this.arm(k, m, C, q1, s.x[2]!); /* An open hand on its way goes as its forearm does. */ { const far = Math.max(on ? Math.min(1, h.open ?? 0) : 0, s.t < 1 ? Math.sin(Math.PI * s.t) : 0), on_ = on ? (h.gives ?? 0) : 0; this.easy(k, m, s.x[2]!, Math.max(far, on_), 30 + 30 * far); } this.place(k, m, q1); this.note(k); s.now = false; return true;
   }
   /** A hand that somebody else has put where it is, on a weapon: it stays exactly there, and the elbow goes where the wrist minds least, in no hurry. */
-  settle(k: 0 | 1, m: Arm, dt: number, fresh: boolean): void {
+  /** The hand turned about the middle of its palm toward what the wrist can do, `most` degrees at the most: askew on what it holds, and round it. Turning it moves the wrist, and that the forearm: a few times over. */
+  private easy(k: 0 | 1, m: Arm, by: number, gives: number, most: number): void {
+    if (gives < 0.001) return; const w = m.hand, mid = PA.copy(w.along).multiplyScalar(0.072).addScaledVector(w.palm, 0.03).applyQuaternion(q1).add(C); let side = 0, bend = 0;
+    for (let n = 0; n < 4; n++) { const da = (clamp(side + this.dev - clamp(this.dev, -22, 13), -most, most) - side) * gives, db = (clamp(bend + this.flex - clamp(this.flex, -42, 40), -most, most) - bend) * gives; if (Math.abs(da) + Math.abs(db) < 0.2) break; side += da; bend += db; q1.multiply(q3.setFromAxisAngle(w.palm, (-da / DEG) * m.s)).multiply(q3.setFromAxisAngle(w.across, (db / DEG) * m.s)); C.copy(w.along).multiplyScalar(-0.072).addScaledVector(w.palm, -0.03).applyQuaternion(q1).add(mid); this.arm(k, m, C, q1, by); }
+  }
+  /* `gives`: how far (0 to 1) the hand may turn on what it holds, about the middle of its palm: askew on it, and round it. */
+  settle(k: 0 | 1, m: Arm, dt: number, fresh: boolean, gives = 0): void {
     const s = this.side[k], { J, Q } = this.p, a = k ? 10 : 6; this.body(k); C.copy(J[a + 2]!); q1.copy(Q[a + 2]!); let best = 0, least = Infinity; const now = s.x[2]!; for (let i = 0; i <= 20; i++) { const by = -0.7 + i * 0.1, u = this.arm(k, m, C, q1, by) + (fresh ? 0 : 0.8 * (by - now) ** 2); if (u < least) { least = u; best = by; } }
-    s.x[2] = fresh || dt <= 0 ? best : now + clamp((best - now) * (1 - Math.exp(-9 * dt)), -2.6 * dt, 2.6 * dt); this.arm(k, m, C, q1, s.x[2]!); this.place(k, m, q1); this.note(k);
+    s.x[2] = fresh || dt <= 0 ? best : now + clamp((best - now) * (1 - Math.exp(-9 * dt)), -2.6 * dt, 2.6 * dt); this.arm(k, m, C, q1, s.x[2]!);
+    this.easy(k, m, s.x[2]!, gives, 30);
+    this.place(k, m, q1); this.note(k);
   }
   /** For fitting a hold: what the wrist and arm mind with the hand just there, and the wrist's angles. */
   settled(k: 0 | 1, m: Arm, at: V, q: Q): { much: number; angles: [number, number, number]; short: number } { this.body(k); q1.copy(q); C.copy(at); let best = 0, least = Infinity; for (let i = 0; i <= 20; i++) { const by = -0.7 + i * 0.1, u = this.arm(k, m, C, q1, by); if (u < least) { least = u; best = by; } } this.arm(k, m, C, q1, best); return { much: least, angles: [this.flex, this.dev, this.turn], short: Math.max(0, at.distanceTo(SH) - this.l1 - this.l2) }; }
