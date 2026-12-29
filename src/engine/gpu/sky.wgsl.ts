@@ -101,12 +101,12 @@ export const CLOUD_MAP = DOME_WGSL + SETUP + density("NOW.build.x") + LIGHT("NOW
   if (NOW.build.x > 0.0 && t0 < 60000.0 && E.y < ${TOP}.0) {
     // Long steps through clear air, asking only whether there is cloud; at the first sign of it back to where the last step left off, and on in short ones, shorter the thicker it is. A cloud hides itself within
     // twenty metres, so an edge found to the nearest long step comes out as a comb.
-    const STEPS = 56; let long = (t1 - t0) / f32(STEPS); let off = fract(52.9829189 * fract(dot(vec2f(at), vec2f(0.06711056, 0.00583715))) + NOW.strip.w); var t = t0 + off * long; var was = t0; var near = 0.0; let short = clamp(long / 4.0, 12.0, 40.0);
+    const STEPS = 56; let long = (t1 - t0) / f32(STEPS); let off = fract(52.9829189 * fract(dot(vec2f(at), vec2f(0.06711056, 0.00583715))) + NOW.strip.w); var t = t0 + off * long; var was = t0; var near = 0.0; let short = clamp(long / 3.0, 16.0, 54.0); var S = vec3f(0.0); var lookedAt = 0u;
     for (var i = 0; i < 200 && t < t1; i++) {
       let h = E.y + t * d.y + t * t * (1.0 - d.y * d.y) / (2.0 * EARTH); let q = bent(E.xz + d.xz * t - NOW.build.yz);
       if (near <= 0.0) { if (thick(q, h, false) <= 0.0) { was = t; t += long; continue; } near = t; t = was + short * off; continue; }
-      let n = thick(q, h, true); let dt = clamp(10.0 / max(n, 0.02), 6.0, short); if (n <= 0.001) { was = t; t += dt; if (t > near && thick(q, h, false) <= 0.0) { near = 0.0; t = was + long; } continue; }
-      let S = glowAt(q, h, n, lit, 5); let gone = exp(-0.055 * n * dt); C += T * S * (1.0 - gone); far += t * T * (1.0 - gone); weight += T * (1.0 - gone); T *= gone; t += dt; if (T < 0.012) { T = 0.0; break; }
+      let n = thick(q, h, true); let dt = clamp(18.0 / max(n, 0.02), 10.0, short); if (n <= 0.001) { was = t; t += dt; if (t > near && thick(q, h, false) <= 0.0) { near = 0.0; t = was + long; } continue; }
+      if ((lookedAt & 1u) == 0u) { S = glowAt(q, h, n, lit, 5); /* dear, and much the same a few metres on */ } lookedAt += 1u; let gone = exp(-0.055 * n * dt); C += T * S * (1.0 - gone); far += t * T * (1.0 - gone); weight += T * (1.0 - gone); T *= gone; t += dt; if (T < 0.02) { T = 0.0; break; }
     }
   }
   // Air in front of them: the far ones fade into the sky they stand in.
