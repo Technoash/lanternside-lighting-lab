@@ -1,5 +1,6 @@
 // Grass, a blade at a time. What is agreed on here by the blades and by the lawn they stand on: how it grows from place
 // to place, and its colours, so that where the blades thin out the lawn carries on looking like them.
+import { TROD_WGSL } from "./tracks.wgsl.js";
 import { SURFACE_WGSL } from "./light.wgsl.js";
 export const REACH = 38, NEAR = 4, CELL = 4;
 /** Blades standing in a whole cell close by. Each is one instance, and close up an instance is three blades on one root. */
@@ -64,7 +65,7 @@ struct Foot { @builtin(position) clip: vec4f, @location(0) out: f32, @location(1
 }
 @fragment fn beside(v: Foot) -> @location(0) vec4f { if (v.lost > 0.02) { discard; } return vec4f(0.0, 1.0 - v.out, 0.0, 0.0); }`;
 /** rows: how many pairs of points up a blade: 8 close by (three blades of two each), 3, 1. */
-export const bladeWgsl = (noise: string, rows: number): string => SURFACE_WGSL + noise + GUST_WGSL + GROWTH_WGSL + /* wgsl */ `
+export const bladeWgsl = (noise: string, rows: number): string => SURFACE_WGSL + TROD_WGSL.replaceAll("clamped", "smoothly") + noise + GUST_WGSL + GROWTH_WGSL + /* wgsl */ `
 struct Out { @builtin(position) clip: vec4f, @location(0) colour: vec4f, @location(1) n: vec3f, @location(2) now: vec4f, @location(3) was: vec4f };
 fn dice(p: vec2f) -> vec2f { var v = bitcast<vec2u>(p); v = v * 1664525u + 1013904223u; v.x += v.y * 1664525u; v.y += v.x * 1664525u; v ^= v >> vec2u(16u); v.x += v.y * 1664525u; v.y += v.x * 1664525u; v ^= v >> vec2u(16u); return vec2f(v) / 4294967296.0; }
 fn turned(v: vec3f, k: vec3f, a: f32) -> vec3f { let c = cos(a); let s = sin(a); return v * c + cross(k, v) * s + k * dot(k, v) * (1.0 - c); }
@@ -92,9 +93,8 @@ fn swayAt(xz: vec2f, h: f32, own: f32, t: f32) -> f32 { let blow = length(F.wind
   var w = vec3f(-leanTo.y, 0.0, leanTo.x); let view = normalize(away.xz + 1e-4); let on = abs(dot(w.xz, view)); let face = vec3f(-view.y, 0.0, view.x); w = normalize(mix(w, face * select(-1.0, 1.0, dot(w, face) >= 0.0), 0.5 * on * on)); var lean = vec3f(w.z, 0.0, -w.x); lean *= select(-1.0, 1.0, dot(lean.xz, leanTo) >= 0.0);
   let pixel = 2.0 / (abs(F.drawVP[1][1]) + abs(F.drawVP[0][1]) + abs(F.drawVP[2][1])) / F.size.y; let width = max(0.0016 * mix(0.8, 1.25, q.y) * (1.0 + 0.9 * g.broad + 0.4 * beside) * select(1.0, 0.6, stalk) * min(4.0, inverseSqrt(share)), 0.45 * far * pixel);
   let up = vec3f(0.0, 1.0, 0.0); let root = tilt * (1.0 - 0.7 * r.w); let tip = min(tilt * (1.0 + 0.8 * r.w) + (0.5 * smoothstep(0.12, 0.3, h) + 0.55 * wet * r.w) * select(1.0, 0.4, stalk), 1.9); var p1 = 0.5 * h * (cos(root) * up + sin(root) * lean); var p2 = p1 + 0.5 * h * (cos(tip) * up + sin(tip) * lean);
-  // Trodden: away from each foot and wheel, and flat under it.
-  var trod = vec2f(0.0); for (var i = 0; i < 8; i++) { let f = push[i]; if (f.w <= 0.0) { continue; } let d = xz - f.xz; let l = length(d); if (abs(y - f.y) < 0.8 && l < f.w * 1.6) { trod += d / max(l, 0.001) * (1.0 - smoothstep(f.w * 0.5, f.w * 1.6, l)); } }
-  let press = min(1.0, length(trod)); if (press > 0.0) { let k = normalize(cross(up, vec3f(trod.x, 0.0, trod.y) / max(length(trod), 1e-4))); p1 = turned(p1, k, press * 1.1); p2 = turned(p2, k, press * 1.45); }
+  // Trodden: flat in the shape of the foot, the way each blade already leaned, and out from under its edge.
+  let press = saturate(trodAt(vec3f(xz.x, y, xz.y)).x * 1.15); if (press > 0.01) { let e = 0.02; let out_ = vec2f(press - trodAt(vec3f(xz.x + e, y, xz.y)).x * 1.15, press - trodAt(vec3f(xz.x, y, xz.y + e)).x * 1.15); let k = normalize(cross(up, vec3f(out_.x, 0.0, out_.y) * 2.0 + lean * 0.5 + vec3f(1e-4, 0.0, 0.0))); p1 = turned(p1, k, press * 1.1); p2 = turned(p2, k, press * 1.45); }
   half *= width * select(0.9 * (1.0 - t) / 0.34, 1.0 - 0.15 * t, t < 0.66); var up_ = t;
   ${rows === 8 ? "if (stalk && nth > 0.5) { up_ = mix(0.72, 1.05, t); half *= 3.2; w = select(w, lean, nth > 1.5); }" : "if (stalk) { half *= select(0.7, 2.2, t > 0.6 && t < 0.9); }"}
   let axis = normalize(cross(up, vec3f(F.wind.x, 0.0, F.wind.z) + vec3f(1e-3, 0.0, 0.0))); let s0 = swayAt(xz, h, r.x, F.air.w) * (1.0 - press); let s1 = swayAt(xz, h, r.x, F.air.w - F.clock.x) * (1.0 - press); let foot = vec3f(xz.x, y - 0.01, xz.y) + aside;

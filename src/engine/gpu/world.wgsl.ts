@@ -1,6 +1,7 @@
 // The town drawn into the surface buffer: render/surface.ts's two patches, written out.
 // A mesh's matrix comes from one long table; the last row of its first column, which a
 // matrix never needs, holds the number of its material.
+import { TROD_WGSL } from "./tracks.wgsl.js";
 import { COUNTRY_WGSL, FAR_LAND } from "./country.wgsl.js";
 import { FABRIC_WGSL } from "./fabric.wgsl.js";
 import { CAR_SIDE, CAR_TOP, CAR_USE, CAR_WGSL } from "./car.wgsl.js";
@@ -55,7 +56,7 @@ const SOAKED = /* wgsl */ `if (F.rain.z + F.rain.w > 0.0 && (more == 2 || more =
   }`;
 export const worldWgsl = (o: { leaf: boolean; detail: boolean; moves: boolean; both?: boolean; posed?: boolean; over?: boolean; /** Which layer of a hedge's leaves this is, out from its shape. */ shell?: number }): string => SURFACE_WGSL + EMISSION_WGSL + /* wgsl */ `
 struct Material { colour: vec4f, glow: vec4f, more: vec4f, car: vec4f }; // rgb, roughness; what it gives off, class; detail layer, repeats a metre, what rain or closeness does to it (1 wets, 2 skin, 3 cloth)
-${NOISE_WGSL}${o.detail ? seaLook("repeated") : ""}
+${NOISE_WGSL}${o.detail ? seaLook("repeated") + TROD_WGSL : ""}
 fn hash3(p: vec3f) -> f32 { return hash2(p.xy + p.z * vec2f(37.0, 17.0)); }
 fn smooth3(p: vec3f) -> f32 { let i = floor(p); let f = fract(p); let u = f * f * (3.0 - 2.0 * f); let a = mix(mix(hash3(i), hash3(i + vec3f(1.0, 0.0, 0.0)), u.x), mix(hash3(i + vec3f(0.0, 1.0, 0.0)), hash3(i + vec3f(1.0, 1.0, 0.0)), u.x), u.y); let b = mix(mix(hash3(i + vec3f(0.0, 0.0, 1.0)), hash3(i + vec3f(1.0, 0.0, 1.0)), u.x), mix(hash3(i + vec3f(0.0, 1.0, 1.0)), hash3(i + vec3f(1.0)), u.x), u.y); return mix(a, b, u.z); }
 struct Out { @builtin(position) clip: vec4f, @location(0) tint: vec3f, @location(1) at: vec3f, @location(2) n: vec3f, @location(3) now: vec4f, @location(4) was: vec4f, @location(5) @interpolate(flat) material: u32${o.leaf ? ", @location(6) leaf: vec2f" : ""}${o.posed ? ", @location(6) world: vec3f, @location(7) rim: f32" : ""}${o.moves ? ", @location(6) own: vec3f, @location(7) ownN: vec3f, @location(8) @interpolate(flat) mine: u32, @location(9) @interpolate(flat) fast: f32" : ""} };
@@ -84,6 +85,8 @@ struct Surface { @location(0) colour: vec4f, @location(1) motion: vec4f };
   ${o.detail ? WORN : ""}
   // Where the town stands by the sea at nought: grass gives way to sand as the ground comes down to it, and what the waves reach is dark.
   ${o.detail ? "if (F.rain.y > 0.5 && v.at.y < 2.0 && v.n.y > 0.5) { let q = v.at.xz; if (more == 5 || more == 9) { let bare = 1.0 - smoothstep(0.80, 1.15, v.at.y + (smooth2(q * 0.7) - 0.5) * 0.7); c = mix(c, vec3f(0.33, 0.275, 0.19) * (0.70 + 0.35 * smooth2(q * 8.0) + 0.15 * smooth2(q * 41.0)), bare); } if (more != 1) { /* Grains, and the little hollows wind and feet leave. */ let fine = saturate(1.4 - size * 55.0); let e = 0.02; let dents = saturate(1.4 - size * 9.0); let h0 = smooth2(q * 5.3) * 0.6 + smooth2(q * 13.0) * 0.4; let hx = smooth2((q + vec2f(e, 0.0)) * 5.3) * 0.6 + smooth2((q + vec2f(e, 0.0)) * 13.0) * 0.4; let hy = smooth2((q + vec2f(0.0, e)) * 5.3) * 0.6 + smooth2((q + vec2f(0.0, e)) * 13.0) * 0.4; n = normalize(n - vec3f(hx - h0, 0.0, hy - h0) / e * 0.045 * dents); c *= mix(1.0, 0.90 + 0.2 * h0, dents) * mix(1.0, 0.74 + 0.30 * smooth2(q * 130.0) + 0.22 * hash2(floor(q * 340.0)), fine); } var damp = 1.0 - smoothstep(0.16, 0.34, v.at.y + (smooth2(q * 0.5 + F.air.w * 0.03) - 0.5) * 0.16); if (F.sea.y > 0.5) { /* As far up as the last waves came, drying since. */ let left = waterAt(q, 0.0).shore.y; damp = smoothstep(0.02, 0.5, left); rough = mix(rough, 0.19, smoothstep(0.72, 0.97, left)); } c *= mix(1.0, 0.58, damp); rough = mix(rough, min(rough, 0.45), damp); }" : ""}
+  // Prints: a hollow with a rim in what is loose, blades laid over on a lawn, and water off a wet sole on what is hard.
+  ${o.detail ? `if (v.n.y > 0.5) { let T = trodAt(v.at); if (T.x + T.y + T.z > 0.004) { if (more == 5 || more == 9) { c *= 1.0 - 0.60 * smoothstep(0.0, 0.8, T.x); } else { let e = max(0.006, size); let Tx = trodAt(v.at + vec3f(e, 0.0, 0.0)); let Tz = trodAt(v.at + vec3f(0.0, 0.0, e)); let h = T.y * 0.35 - T.x; n = normalize(n - vec3f(Tx.y * 0.35 - Tx.x - h, 0.0, Tz.y * 0.35 - Tz.x - h) * 0.05 / e); c *= (1.0 - 0.62 * smoothstep(0.0, 0.8, T.x)) * (1.0 + 0.16 * T.y) * mix(1.0, 0.62, T.z); rough = mix(rough, min(rough, 0.32), T.z); } } }` : ""}
   ${o.leaf ? `if (more == ${LEAFY}) { c *= sprig.rgb * 1.45 * mix(vec3f(1.0), vec3f(0.50, 0.66, 0.46), smoothstep(0.92, 1.12, c.g / max(c.r, 1e-3))); /* green ones as deep as the hedge or crown they stand out from; blossom and autumn as they are */ c *= mix(vec3f(0.82, 0.9, 0.7), vec3f(1.18, 1.1, 1.0), smooth2(v.at.xz * 0.9 + v.at.y)); }` : ""}
   ${o.detail || o.leaf || o.posed ? "" : SEA}
   // Rain: ground darkens and shines; water lies flat where the ground dips, and mirrors. Only what faces up.

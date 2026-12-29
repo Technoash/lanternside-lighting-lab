@@ -6,6 +6,7 @@
     "dev": "vite",
     "check": "tsc --noEmit",
     "build": "vite build",
+    "test:tracks": "node --experimental-strip-types --test tests/tracks.test.ts",
     "test:audio": "node --import ./scripts/audio-node.mjs --test \"tests/audio/*.test.mjs\""
   },
   "dependencies": {

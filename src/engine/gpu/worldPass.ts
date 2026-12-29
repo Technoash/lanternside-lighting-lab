@@ -22,7 +22,7 @@ export class WorldPass {
   private readonly frustum = new THREE.Frustum(); private readonly vp = new THREE.Matrix4(); private readonly schedule: GPUTexture; private readonly scheduleView: GPUTextureView; private scheduleVersion = -1;
   constructor(gpu: Gpu, private readonly frame: GPUBuffer, private readonly scheduleTexture: THREE.DataTexture, /** What keeps rain off (rain.ts). */ private readonly top: GPUBuffer) {
     const d = (this.device = gpu.device), both = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
-    this.world = new Binds(d, ["F", "matrices<array<mat4x4f>", "materials<array<Material>", "tex:schedule", "array:details", "samp:rich", "tex:leafMap", "samp:repeated", "tex:letters", "top<array<f32>", "tex:seaMap", "tex:shoreMap", "tex:lands", "samp:clamped"], both); this.glassBinds = new Binds(d, ["F", "matrices<array<mat4x4f>", "depth:gDepth", "tex:skyMap", "samp:skySamp", "probes<array<vec2u>", "top<array<f32>"], both);
+    this.world = new Binds(d, ["F", "matrices<array<mat4x4f>", "materials<array<Material>", "tex:schedule", "array:details", "samp:rich", "tex:leafMap", "samp:repeated", "tex:letters", "top<array<f32>", "tex:seaMap", "tex:shoreMap", "tex:lands", "samp:clamped", "array:trodden"], both); this.glassBinds = new Binds(d, ["F", "matrices<array<mat4x4f>", "depth:gDepth", "tex:skyMap", "samp:skySamp", "probes<array<vec2u>", "top<array<f32>"], both);
     this.matrices = this.table_(this.capacity * 64); this.materials = this.table_(this.table.byteLength);
     const s = scheduleTexture.image; this.schedule = d.createTexture({ size: [s.width, s.height], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }); this.scheduleView = this.schedule.createView();
     const list = detailLayers(); this.layerOf = new Map(list.map((t, i) => [t, i])); this.details = this.upload(list.map((t) => t.image as HTMLCanvasElement), "rgba8unorm-srgb", list.map((t) => t.userData.bytes as Uint8ClampedArray)).createView({ dimension: "2d-array" }); this.leaf = this.cutOut(sprays()).createView(); this.lettersView = this.leaf;
@@ -30,6 +30,7 @@ export class WorldPass {
   }
   /** Where the waves are (seaPass.ts). */ sea: Record<string, GPUTextureView> = {};
   /** The country's map (town/country.ts), once there is one. */ private lands: GPUTextureView; private readonly clamped: GPUSampler;
+  /** Prints from above (tracks.ts). */ trodden!: GPUTextureView;
   setLands(m: { side: number; data: Float32Array }): void { const h = new Uint16Array(m.data.length); for (let i = 0; i < h.length; i++) h[i] = THREE.DataUtils.toHalfFloat(m.data[i]!); const t = this.device.createTexture({ size: [m.side, m.side], format: "rgba16float", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }); this.device.queue.writeTexture({ texture: t }, h, { bytesPerRow: m.side * 8 }, [m.side, m.side]); this.lands = t.createView(); }
   setLetters(c: HTMLCanvasElement): void { this.lettersView = this.upload([c], "rgba8unorm").createView(); }
   private table_(size: number): GPUBuffer { return this.device.createBuffer({ size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST }); }
@@ -128,7 +129,7 @@ export class WorldPass {
     this.drawn.calls++; this.drawn.triangles += (s.count / 3) * copies;
   }
   render(pass: GPURenderPassEncoder): void {
-    this.drawn.calls = this.drawn.triangles = 0; pass.setBindGroup(0, this.world.with({ F: this.frame, matrices: this.matrices, materials: this.materials, schedule: this.scheduleView, details: this.details, rich: this.rich, leafMap: this.leaf, repeated: this.repeated, letters: this.lettersView, top: this.top, lands: this.lands, clamped: this.clamped, ...this.sea })); let was: GPURenderPipeline | null = null;
+    this.drawn.calls = this.drawn.triangles = 0; pass.setBindGroup(0, this.world.with({ F: this.frame, matrices: this.matrices, materials: this.materials, schedule: this.scheduleView, details: this.details, rich: this.rich, leafMap: this.leaf, repeated: this.repeated, letters: this.lettersView, top: this.top, lands: this.lands, clamped: this.clamped, trodden: this.trodden, ...this.sea })); let was: GPURenderPipeline | null = null;
     for (const d of this.draws) { if (d.pipeline !== was) pass.setPipeline((was = d.pipeline)); this.one(pass, d.shape, d.first, d.copies, d.shape.key === "posed" ? 4 : d.shape.buffers.length > 3 && surfaceOf(d.mesh.material as THREE.Material).leaf ? 4 : 3); }
   }
   private glassModule: GPUShaderModule | null = null; private readonly glassPipelines = new Map<string, GPURenderPipeline>();
