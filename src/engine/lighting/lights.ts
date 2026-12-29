@@ -14,7 +14,7 @@ const KIND: Record<GlowKind, { power: number; reach: number; colour: [number, nu
 };
 const KINDS: GlowKind[] = ["street", "porch", "sign", "interior", "signal", "always"];
 interface Light { p: THREE.Vector3; n: THREE.Vector3; kind: GlowKind; random: number; k: number }
-export const MAX_DYNAMIC = 8;
+export const MAX_DYNAMIC = 12;
 export interface DynamicLight { position: THREE.Vector3; direction: THREE.Vector3; colour: THREE.Color; power: number; cone: number }
 
 export class LightField {

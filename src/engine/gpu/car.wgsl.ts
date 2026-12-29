@@ -1,5 +1,6 @@
 // The parts of a car too fine to model, drawn on its skin from where on the car a point is: metres from the middle of its
 // floor, nose toward -z. town/car.ts makes the shape; the two agree on the arches, the belt line and the windows.
+import { MARKED_SKIN, POLICE_USE, POLICE_WGSL } from "../../police/police.wgsl.js";
 /** Material.more.z: the sides, the band the side windows are in, and the bonnet, screens and roof. */
 export const CAR_SIDE = 20, CAR_BAND = 21, CAR_TOP = 22; /** The inside of the roof and the pillars. */ export const CAR_LINING = 28;
 /** Needs hash2 and the lettering (glyphs.ts). Before what glows is settled. m.glow.r is on when its lamps are, m.glow.g when it brakes, m.glow.b when it goes backwards. */
@@ -55,9 +56,11 @@ fn carSkin(more: i32, l: vec3f, t: vec3f, paint: vec3f, glow: vec3f, glass: vec4
   }
   let line = 1.0 - smoothstep(0.0022, 0.0022 + soft, gap); if (all(s.c == paint)) { s.c = mix(paint, vec3f(0.004), line * 0.92 * smoothstep(0.02, 0.006, px)); s.rough = mix(s.rough, 0.7, line); }
   return s;
-}`;
+}` + POLICE_WGSL;
 export const CAR_USE = /* wgsl */ `var dent = 0.0; ownX = dpdx(v.own); ownY = dpdy(v.own); let fine = length(fwidth(v.own)); if (more >= ${CAR_SIDE} && more <= ${CAR_TOP}) {
-    let s = carSkin(more, v.own, v.tint, m.colour.rgb, m.glow.rgb, m.car, normalize(v.ownN), fine); let V = normalize(F.eye.xyz - v.at); let facing = abs(dot(normalize(v.n), V)); c = s.c; e = s.e; rough_ = s.rough; dent = s.dent;
+    var body = m.colour.rgb; if (m.more.y >= ${MARKED_SKIN}.0) { body = marked(more, v.own, body, i32(m.more.y + 0.5) - ${MARKED_SKIN}, select(0.0, 1.0, m.car.w > 2.0), fine); }
+    let s = carSkin(more, v.own, v.tint, body, m.glow.rgb, m.car, normalize(v.ownN), fine); let V = normalize(F.eye.xyz - v.at); let facing = abs(dot(normalize(v.n), V)); c = s.c; e = s.e; rough_ = s.rough; dent = s.dent;
     // Flakes in the paint: brighter face on, darker edge on.
-    if (all(s.c == m.colour.rgb)) { c *= 0.62 + 0.62 * facing * facing; /* Each a millimetre: from further off than they can be told apart, their average, or the few a pixel happens to land on stand out as a grid of dots. */ c += vec3f(0.05) * mix(0.015, step(0.985, hash2(floor(v.own.xy * 900.0) + floor(v.own.z * 900.0))), 1.0 - smoothstep(0.4, 1.0, fine * 900.0)) * facing; }
-  } else if (more == ${CAR_LINING}) { if (carPane(v.tint.z > 0.5, v.own, v.tint, m.car) > 0.006) { discard; } c = m.colour.rgb; }`;
+    if (all(s.c == body)) { c *= 0.62 + 0.62 * facing * facing; /* Each a millimetre: from further off than they can be told apart, their average, or the few a pixel happens to land on stand out as a grid of dots. */ c += vec3f(0.05) * mix(0.015, step(0.985, hash2(floor(v.own.xy * 900.0) + floor(v.own.z * 900.0))), 1.0 - smoothstep(0.4, 1.0, fine * 900.0)) * facing; }
+  } else if (more == ${CAR_LINING}) { if (carPane(v.tint.z > 0.5, v.own, v.tint, m.car) > 0.006) { discard; } c = m.colour.rgb; }` + POLICE_USE;
+

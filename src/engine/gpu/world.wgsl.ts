@@ -14,6 +14,7 @@ import { EMISSION_WGSL, IN_LENS_WGSL, PROBES_WGSL, RAYS_WGSL, SKY_WGSL, SURFACE_
 import { seaLook } from "./sea.wgsl.js";
 import { WET_WGSL } from "./rain.wgsl.js";
 import { STEEL_USE, STEEL_WGSL } from "../../arms/steel.wgsl.js";
+import { GEAR, GEAR_MOVED, GEAR_POSED, GEAR_WGSL, CUT_WGSL, UNIFORM_FIRST, UNIFORM_LAST } from "../../police/gear.wgsl.js";
 export const MATERIAL_FLOATS = 16;
 export const NOISE_WGSL = /* wgsl */ `
 fn hash2(p: vec2f) -> f32 { let q = fract(p * vec2f(0.1031, 0.1130)); let r = q + dot(q, q.yx + 33.33); return fract((r.x + r.y) * r.x); }
@@ -63,10 +64,10 @@ ${NOISE_WGSL}${o.detail ? seaLook("repeated") + TROD_WGSL : ""}
 fn hash3(p: vec3f) -> f32 { return hash2(p.xy + p.z * vec2f(37.0, 17.0)); }
 fn smooth3(p: vec3f) -> f32 { let i = floor(p); let f = fract(p); let u = f * f * (3.0 - 2.0 * f); let a = mix(mix(hash3(i), hash3(i + vec3f(1.0, 0.0, 0.0)), u.x), mix(hash3(i + vec3f(0.0, 1.0, 0.0)), hash3(i + vec3f(1.0, 1.0, 0.0)), u.x), u.y); let b = mix(mix(hash3(i + vec3f(0.0, 0.0, 1.0)), hash3(i + vec3f(1.0, 0.0, 1.0)), u.x), mix(hash3(i + vec3f(0.0, 1.0, 1.0)), hash3(i + vec3f(1.0)), u.x), u.y); return mix(a, b, u.z); }
 struct Out { @builtin(position) clip: vec4f, @location(0) tint: vec3f, @location(1) at: vec3f, @location(2) n: vec3f, @location(3) now: vec4f, @location(4) was: vec4f, @location(5) @interpolate(flat) material: u32${o.leaf ? ", @location(6) leaf: vec2f" : ""}${o.posed ? ", @location(6) world: vec3f, @location(7) rim: f32" : ""}${o.moves ? ", @location(6) own: vec3f, @location(7) ownN: vec3f, @location(8) @interpolate(flat) mine: u32, @location(9) @interpolate(flat) fast: f32, @location(10) @interpolate(flat) sort: f32" : ""} };
-${o.posed ? FABRIC_WGSL : ""}${o.detail ? GROWTH_WGSL + COUNTRY_WGSL : ""}
+${o.posed ? FABRIC_WGSL + STEEL_WGSL + GEAR_WGSL + CUT_WGSL : ""}${o.detail ? GROWTH_WGSL + COUNTRY_WGSL : ""}
 const SHELL = ${(o.shell ?? 0).toFixed(1)};
 ${o.posed ? "" : WEAR_WGSL + WET_WGSL}
-${o.moves ? GLYPHS_WGSL + CAR_WGSL + STEEL_WGSL + CRAFT_WGSL + BOAT_WGSL : ""}
+${o.moves ? GLYPHS_WGSL + CAR_WGSL + STEEL_WGSL + GEAR_WGSL + CRAFT_WGSL + BOAT_WGSL : ""}
 ${o.leaf ? GUST_WGSL : ""}
 /** Leaves in the wind: a crown leans over with the same gusts that cross the grass, its sprays nod a little out of step, and every leaf trembles. The rays' leaves stay still, so none goes further than they allow for. */
 ${o.leaf ? `fn swing(at: vec3f, l: vec2f, t: f32) -> vec3f { let blow = length(F.wind.xz); let d = F.wind.xz / max(blow, 0.01); let g = gustAt(at.xz, t); let ph = dot(at, vec3f(1.9, 1.3, 1.7)); let nod = sin(t * (1.5 + 0.3 * blow) + ph); let push = min(0.07, (0.008 + 0.06 * g * g) * (0.35 + blow * 0.62)); let shake = min(0.012, 0.0035 * blow) * (0.4 + g); return vec3f(d.x, -0.18, d.y) * push * (0.75 + 0.35 * nod) + vec3f(sin(t * 5.1 + ph * 3.0 + l.x * 9.0), sin(t * 4.3 + l.y * 9.0 + ph), sin(t * 4.7 + l.y * 7.0 - ph)) * shake; }` : ""}
@@ -83,7 +84,7 @@ struct Surface { @location(0) colour: vec4f, @location(1) motion: vec4f };
   let size = length(fwidth(v.at)); let m = materials[v.material]; let kind = i32(m.glow.w); var c = m.colour.rgb; var e = m.glow.rgb; if (kind == 2) { e = glowRadiance(v.tint.r, v.tint.b); } else if (kind == 3) { e = paneRadiance(v.tint.r, v.tint.g); } else { c *= v.tint * v.tint; }
   ${o.detail ? "let a = abs(v.n); let at = select(select(v.at.xy, v.at.zy, a.x > a.z), v.at.xz, a.y > a.x && a.y > a.z) * m.more.y; let gx = dpdx(at) * exp2(F.lens.w); let gy = dpdy(at) * exp2(F.lens.w); let grain = textureSampleBias(details, rich, at, i32(m.more.x), F.lens.w); c *= grain.rgb * 2.0;" : ""}
   var rough_ = m.colour.a; let more = i32(m.more.z); ${o.moves ? CAR_USE + CRAFT_USE + BOAT_USE : ""}
-  let g = max(e.r, max(e.g, e.b)); if (g > 0.004) { c = e / g; } var n = normalize(v.n)${o.leaf || o.both ? " * select(-1.0, 1.0, front)" : ""}; var rough = rough_; var metal = false; var g_ = g; ${o.moves ? `n = normalize(n + vec3f(0.0, dent * 0.4, 0.0) + carve); ${STEEL_USE}` : ""}
+  let g = max(e.r, max(e.g, e.b)); if (g > 0.004) { c = e / g; } var n = normalize(v.n)${o.leaf || o.both ? " * select(-1.0, 1.0, front)" : ""}; var rough = rough_; var metal = false; var g_ = g; ${o.moves ? `n = normalize(n + vec3f(0.0, dent * 0.4, 0.0) + carve); ${STEEL_USE} ${GEAR_MOVED}` : ""}
   ${o.detail ? LAWN + FAR_LAND : ""}
   ${o.detail ? WORN : ""}
   // Where the town stands by the sea at nought: grass gives way to sand as the ground comes down to it, and what the waves reach is dark.
@@ -101,8 +102,8 @@ struct Surface { @location(0) colour: vec4f, @location(1) motion: vec4f };
   }`}
   // Close up: pores and fine creases, or a weave, fading out before they are smaller than a pixel.
   ${o.posed ? EYE : ""}
-  ${o.posed ? `var stands = 0.0; if (more >= 10) { let f = fabric(more, v.at, normalize(cross(Rx, Ry) + vec3f(1e-12)), v.rim, max(size * 0.7, 1e-5), c); c = f.rgb; stands = f.a; } let hx = dpdx(stands); let hy = dpdy(stands);
-  if (more >= 10) { let r1 = cross(Wy, n); let r2 = cross(n, Wx); let det = dot(Wx, r1); let lean = (hx * r1 + hy * r2) * sign(det) / max(abs(det), 1e-14); n = normalize(n - lean * min(1.0, 0.8 / max(length(lean), 1e-6))); }` : ""}
+  ${o.posed ? `var stands = 0.0; ${GEAR_POSED} let sewn_ = more >= ${UNIFORM_FIRST} && more <= ${UNIFORM_LAST}; if (sewn_) { let f = uniformed(more, v.at, normalize(cross(Rx, Ry) + vec3f(1e-12)), v.rim, max(size * 0.7, 1e-5), c); c = f.rgb; stands = f.a; } else if (more >= 10 && more != ${GEAR}) { let f = fabric(more, v.at, normalize(cross(Rx, Ry) + vec3f(1e-12)), v.rim, max(size * 0.7, 1e-5), c); c = f.rgb; stands = f.a; } let hx = dpdx(stands); let hy = dpdy(stands);
+  if (more >= 10 && more != ${GEAR}) { let r1 = cross(Wy, n); let r2 = cross(n, Wx); let det = dot(Wx, r1); let lean = (hx * r1 + hy * r2) * sign(det) / max(abs(det), 1e-14); n = normalize(n - lean * min(1.0, 0.8 / max(length(lean), 1e-6))); }` : ""}
   ${o.posed ? SOAKED : ""}
   // Between the teeth, and where the gums start, a mouth is warm and dim, not black.
   ${o.posed ? "if (abs(rough_ - 0.2) < 0.004) { c = max(c, vec3f(0.24, 0.115, 0.105)); }" : ""}
@@ -110,7 +111,7 @@ struct Surface { @location(0) colour: vec4f, @location(1) motion: vec4f };
     let near = 1.0 - smoothstep(0.0004, 0.0016, size); if (near > 0.0) { let f = select(900.0, 1400.0, more == 2); let e = 0.0005; let a = smooth3(v.at * f); let g3 = vec3f(smooth3((v.at + vec3f(e, 0.0, 0.0)) * f) - a, smooth3((v.at + vec3f(0.0, e, 0.0)) * f) - a, smooth3((v.at + vec3f(0.0, 0.0, e)) * f) - a); n = normalize(n - (g3 - n * dot(g3, n)) * near * select(0.45, 0.22, more == 2)); if (more == 2) { c *= 1.0 - 0.10 * near * (a - 0.5); } }
   }
   // Some roughnesses are names (skin, cloth, leaves, water): whatever drifts past one, wetting or drying, must not be taken for it.
-  if (more < 2 || more == 5 || more == 9${o.moves ? " || more >= 20" : ""}) { for (var i = 0; i < 4; i++) { let named = array<f32, 4>(0.531, 0.98, 0.8665, 0.0572)[i]; if (abs(rough - named) < 0.009) { rough = named + select(0.0125, -0.0125, i == 1); } } }
+  if (more < 2 || more == 5 || more == 9${o.moves ? " || more >= 20" : o.posed ? ` || more == ${GEAR}` : ""}) { for (var i = 0; i < 4; i++) { let named = array<f32, 4>(0.531, 0.98, 0.8665, 0.0572)[i]; if (abs(rough - named) < 0.009) { rough = named + select(0.0125, -0.0125, i == 1); } } }
   return Surface(vec4f(sqrt(clamp(c, vec3f(0.0), vec3f(1.0))), encodeSurface(rough, g_)), vec4f(octEncode(n) + vec2f(select(0.0, METAL, metal), 0.0), (v.now.xy / v.now.w - v.was.xy / v.was.w) * 0.5));
 }`;
 export const GLASS = IN_LENS_WGSL + RAYS_WGSL(160) + "\n" + NOISE_WGSL + WET_WGSL + /* wgsl */ `

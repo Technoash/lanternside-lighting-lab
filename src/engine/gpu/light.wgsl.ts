@@ -80,6 +80,7 @@ fn worldAt(uv: vec2f, stored: f32) -> vec3f { return F.eye.xyz + rayAt(uv) * vie
 /** What a lit pane or lamp gives off. Needs \`schedule\`. */
 export const EMISSION_WGSL = /* wgsl */ `
 fn glowRadiance(random: f32, kind: f32) -> vec3f {
+  /* A police lamp, as a ray meets it (police/cars.ts). */ if (kind > 0.0098 && kind < 0.0137) { return select(vec3f(9.0, 0.5, 0.27), vec3f(0.6, 2.4, 12.0), random > 0.5); }
   var row = 5; if (kind < 0.2) { row = 0; } else if (kind < 0.4) { row = 1; } else if (kind < 0.6) { row = 2; } else if (kind < 0.8) { row = 3; } else if (kind <= 0.925) { row = 4; }
   let on = textureLoad(schedule, vec2i(i32(random * 255.0 + 0.5), row), 0).r;
   if (row == 4) { if (random < 0.2) { return vec3f(1.5, 0.12, 0.06); } if (random < 0.4) { return vec3f(0.75, 0.375, 0.03); } if (random < 0.6) { return vec3f(0.03, 0.45, 0.18); } return vec3f(0.3, 0.075, 0.03); }

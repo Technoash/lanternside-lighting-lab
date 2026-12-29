@@ -10,14 +10,14 @@ export interface CarPart { mat: string; geometry: THREE.BufferGeometry }
 export type CarKind = "saloon" | "hatch" | "tall";
 type Curve = readonly (readonly [number, number])[];
 /** A smooth curve through its points that never overshoots them. */
-function along(c: Curve, z: number): number {
+export function along(c: Curve, z: number): number {
   let i = 0; while (i < c.length - 2 && z > c[i + 1]![0]) i++; const [x0, y0] = c[i]!, [x1, y1] = c[i + 1]!, d = x1 - x0, t = Math.min(1, Math.max(0, (z - x0) / d)), slope = (k: number): number => { if (k <= 0 || k >= c.length - 1) return 0; const a = (c[k]![1] - c[k - 1]![1]) / (c[k]![0] - c[k - 1]![0]), b = (c[k + 1]![1] - c[k]![1]) / (c[k + 1]![0] - c[k]![0]); return a * b <= 0 ? 0 : (2 * a * b) / (a + b); };
   const e = (k: number): number => (k === 0 ? (c[1]![1] - c[0]![1]) / (c[1]![0] - c[0]![0]) : k === c.length - 1 ? (c[k]![1] - c[k - 1]![1]) / (c[k]![0] - c[k - 1]![0]) : slope(k)), m0 = e(i) * d, m1 = e(i + 1) * d, t2 = t * t, t3 = t2 * t;
   return (2 * t3 - 3 * t2 + 1) * y0 + (t3 - 2 * t2 + t) * m0 + (3 * t2 - 2 * t3) * y1 + (t3 - t2) * m1;
 }
 interface Shape { /** Half the width; the floor; the shoulder; the top along the middle; and half the width of the top. */ wide: Curve; floor: Curve; belt: Curve; top: Curve; crown: Curve; /** Windscreen's foot and head, back window's head and foot. */ glass: [number, number, number, number] }
 const WIDE: Curve = [[-2.2, 0.5], [-2.13, 0.70], [-1.95, 0.82], [-1.6, 0.885], [-0.6, 0.90], [0.6, 0.90], [1.5, 0.895], [1.95, 0.85], [2.13, 0.76], [2.2, 0.6]], FLOOR: Curve = [[-2.2, 0.36], [-2.1, 0.24], [-1.7, 0.19], [1.7, 0.20], [2.08, 0.27], [2.2, 0.42]];
-const SHAPES: Record<CarKind, Shape> = {
+export const SHAPES: Record<CarKind, Shape> = {
   saloon: { wide: WIDE, floor: FLOOR, belt: [[-2.2, 0.60], [-2.1, 0.69], [-1.8, 0.77], [-1.0, 0.90], [0, 0.93], [1.2, 0.965], [1.9, 0.975], [2.12, 0.94], [2.2, 0.78]], top: [[-2.2, 0.60], [-2.14, 0.69], [-1.95, 0.775], [-1.5, 0.87], [-1.02, 0.955], [-0.55, 1.215], [-0.12, 1.385], [0.35, 1.435], [0.85, 1.40], [1.25, 1.27], [1.68, 1.075], [1.95, 1.035], [2.12, 1.0], [2.2, 0.80]], crown: [[-2.2, 0.40], [-1.9, 0.62], [-1.02, 0.69], [-0.12, 0.565], [0.85, 0.55], [1.6, 0.62], [2.0, 0.70], [2.2, 0.5]], glass: [-1.0, -0.14, 0.98, 1.64] },
   hatch: { wide: WIDE, floor: FLOOR, belt: [[-2.2, 0.62], [-2.1, 0.72], [-1.8, 0.81], [-1.0, 0.94], [0, 0.97], [1.2, 1.01], [1.95, 1.04], [2.12, 1.0], [2.2, 0.82]], top: [[-2.2, 0.62], [-2.14, 0.72], [-1.95, 0.81], [-1.5, 0.905], [-1.05, 1.0], [-0.6, 1.27], [-0.15, 1.455], [0.4, 1.51], [1.1, 1.48], [1.6, 1.39], [1.9, 1.20], [2.08, 1.05], [2.2, 0.82]], crown: [[-2.2, 0.40], [-1.9, 0.62], [-1.05, 0.70], [-0.15, 0.58], [1.1, 0.56], [1.75, 0.58], [2.05, 0.68], [2.2, 0.5]], glass: [-1.03, -0.17, 1.52, 1.98] },
   tall: { wide: WIDE.map(([z, w]) => [z, w * 1.045] as const), floor: FLOOR.map(([z, y]) => [z, y + 0.07] as const), belt: [[-2.2, 0.72], [-2.1, 0.84], [-1.8, 0.95], [-1.0, 1.07], [0, 1.10], [1.2, 1.13], [1.95, 1.15], [2.12, 1.12], [2.2, 0.92]], top: [[-2.2, 0.72], [-2.14, 0.84], [-1.95, 0.95], [-1.5, 1.045], [-1.05, 1.12], [-0.65, 1.38], [-0.25, 1.60], [0.3, 1.675], [1.2, 1.66], [1.7, 1.60], [1.95, 1.36], [2.1, 1.16], [2.2, 0.92]], crown: [[-2.2, 0.45], [-1.9, 0.68], [-1.05, 0.76], [-0.25, 0.64], [1.2, 0.62], [1.8, 0.64], [2.05, 0.74], [2.2, 0.55]], glass: [-1.03, -0.27, 1.66, 2.02] },
@@ -69,14 +69,19 @@ export function driver(who: Thin, shirt: Tone, hair: Tone): { parts: CarPart[]; 
   for (const q of p.parts) { const m = q.kind === "skin" ? "car.skin" : "car.driver", t = tone[q.kind]!; for (let i = 0; i < q.at.length; i += 9) { const v = (k: number): V => [q.at[i + k]!, q.at[i + k + 1]!, q.at[i + k + 2]!], T = (k: number): number[] => [q.tint[i + k]! * t[0], q.tint[i + k + 1]! * t[1], q.tint[i + k + 2]! * t[2]]; s.tri(m, v(0), v(3), v(6), T(0), T(3), T(6)); if (q.kind === "hair") s.tri(m, v(0), v(6), v(3), T(0), T(6), T(3)); } }
   const parts = s.parts(0.6); return { parts, rays: trace(parts) };
 }
-function body(kind: CarKind): { parts: CarPart[]; panes: ReturnType<typeof paneOf> } {
-  const s = new Shell(), S = SHAPES[kind], M = 68, zs = Array.from({ length: M + 1 }, (_, i) => { const t = i / M; return -2.2 + 4.4 * (t - 0.62 * Math.sin(t * 2 * Math.PI) / (2 * Math.PI)); });
-  // Half a section, from the sill up and over to the middle: which strip each step belongs to, too.
-  const half = (z: number, inset = 0): V[] => {
+/** Where along it the skin is cut into rings, closest at the ends. */
+const M = 68; export const RINGS = Array.from({ length: M + 1 }, (_, i) => { const t = i / M; return -2.2 + 4.4 * (t - 0.62 * Math.sin(t * 2 * Math.PI) / (2 * Math.PI)); });
+/** Which steps of a section the side windows begin and end at. */ export const BELT = 7, EDGE = 13;
+/** Half a section, from the sill up and over to the middle: which strip each step belongs to, too. */
+export function section(kind: CarKind, z: number, inset = 0): V[] {
+    const S = SHAPES[kind];
     const w = along(S.wide, z) - inset, f = along(S.floor, z), b = along(S.belt, z), t = Math.max(b, along(S.top, z) - inset), k = Math.min(w * 0.96, along(S.crown, z)), up = t - b, e = t - Math.min(0.055, 0.02 + up * 0.12), side: [number, number][] = [[w * 0.86, f], [w * 0.955, f + 0.035], [w * 0.985, f + (b - f) * 0.22], [w, f + (b - f) * 0.45], [w * 0.998, f + (b - f) * 0.66], [w * 0.975, f + (b - f) * 0.84], [w * 0.955, b - (b - f) * 0.045], [w * 0.93, b]], out: V[] = side.map(([x, y]) => [x, y, z]);
     for (let i = 1; i <= 6; i++) { const u = i / 6, belly = Math.sin(u * Math.PI) * 0.022 * Math.min(1, up * 4); out.push([w * 0.93 + (k + 0.012 - w * 0.93) * u + belly, b + (e - b) * u, z]); }
     for (const [x, y] of [[0.965, 0.42], [0.88, 0.72], [0.72, 0.88], [0.5, 0.96], [0.25, 0.99], [0, 1]] as const) out.push([k * x, e + (t - e) * y, z]); return out;
-  }; const BELT = 7, EDGE = 13, clear: number[] = [];
+}
+function body(kind: CarKind, bare: boolean): { parts: CarPart[]; panes: ReturnType<typeof paneOf> } {
+  const s = new Shell(), S = SHAPES[kind], zs = RINGS;
+  const half = (z: number, inset = 0): V[] => section(kind, z, inset), clear: number[] = [];
   for (let i = 0; i < M; i++) { const a = half(zs[i]!), b = half(zs[i + 1]!); for (const x of [1, -1]) for (let j = 0; j + 1 < a.length; j++) {
     const m = (p: V): V => [p[0] * x, p[1], p[2]], strip = j < BELT ? "car.paint" : j < EDGE ? "car.side" : "car.top", h = (r: V[]): number => Math.hypot(r[EDGE]![0] - r[BELT]![0], r[EDGE]![1] - r[BELT]![1]), u = (k: number): number => (strip === "car.side" ? (k - BELT) / (EDGE - BELT) : 1), T = [[u(j), h(a), 0], [u(j), h(b), 0], [u(j + 1), h(b), 0], [u(j + 1), h(a), 0]];
     if (x > 0) s.quad(strip, m(a[j]!), m(a[j + 1]!), m(b[j + 1]!), m(b[j]!), [T[0]!, T[3]!, T[2]!, T[1]!]); else s.quad(strip, m(a[j]!), m(b[j]!), m(b[j + 1]!), m(a[j + 1]!), T);
@@ -94,9 +99,9 @@ function body(kind: CarKind): { parts: CarPart[]; panes: ReturnType<typeof paneO
     for (let i = 0; i < N; i++) for (let k = 0; k < K; k++) s.quad("car.trim", at(i, k), at(i + 1, k), at(i + 1, k + 1), at(i, k + 1)); s.box("car.glass", c[0] - 0.08, c[0] + 0.08, c[1] - 0.045, c[1] + 0.045, c[2] + 0.034, c[2] + 0.038); s.box("car.dark", x * (w * 0.88), c[0], y - 0.01, y + 0.025, -0.70, -0.665);
   }
   // The same again a hand's breadth further in, seen from there: its lining. And between the two, the panes.
-  for (let i = 0; i < M; i++) if (zs[i + 1]! > S.glass[0] - 0.05 && zs[i]! < S.glass[3] + 0.1) for (const [inset, pane] of [[0.028, false], [0.005, true]] as const) { const a = half(zs[i]!, inset), b = half(zs[i + 1]!, inset); for (let j = BELT; j + 1 < a.length; j++) { const top = j >= EDGE, h = (r: V[]): number => Math.hypot(r[EDGE]![0] - r[BELT]![0], r[EDGE]![1] - r[BELT]![1]), u = (k: number): number => (k - BELT) / (EDGE - BELT), T = [[u(j), h(a), 0], [u(j + 1), h(a), 0], [u(j + 1), h(b), 0], [u(j), h(b), 0]].map((t) => (top ? [1, 1, 1] : t)), Q = [a[j]!, a[j + 1]!, b[j + 1]!, b[j]!];
+  for (let i = 0; i < M; i++) if (zs[i + 1]! > S.glass[0] - 0.05 && zs[i]! < S.glass[3] + 0.1) for (const [inset, pane] of [[0.028, false], [0.005, true]] as const) { if (bare && !pane) continue; const a = half(zs[i]!, inset), b = half(zs[i + 1]!, inset); for (let j = BELT; j + 1 < a.length; j++) { const top = j >= EDGE, h = (r: V[]): number => Math.hypot(r[EDGE]![0] - r[BELT]![0], r[EDGE]![1] - r[BELT]![1]), u = (k: number): number => (k - BELT) / (EDGE - BELT), T = [[u(j), h(a), 0], [u(j + 1), h(a), 0], [u(j + 1), h(b), 0], [u(j), h(b), 0]].map((t) => (top ? [1, 1, 1] : t)), Q = [a[j]!, a[j + 1]!, b[j + 1]!, b[j]!];
     if (pane && !Q.some((p, k) => paneAt(top, p[0], p[2], T[k]![0]!, T[k]![1]!, S.glass) > -0.08)) continue; for (const x of [1, -1]) { const q = Q.map((p): V => [p[0] * x, p[1], p[2]]); if (pane) for (const k of x > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2]) clear.push(...q[k]!); else if (x > 0) s.quad("car.lining", q[0]!, q[3]!, q[2]!, q[1]!, [T[0]!, T[3]!, T[2]!, T[1]!]); else s.quad("car.lining", q[0]!, q[1]!, q[2]!, q[3]!, T); } } }
-  cabin(s, S); return { parts: s.parts(0.80), panes: paneOf(clear) };
+  if (!bare) cabin(s, S); return { parts: s.parts(0.80), panes: paneOf(clear) };
 }
 function wheel(): CarPart[] {
   const s = new Shell(), N = 40, w = 0.105, at = (i: number, r: number, x: number): V => { const a = (i / N) * Math.PI * 2; return [x, Math.cos(a) * r, Math.sin(a) * r]; };
@@ -137,4 +142,5 @@ function trace(parts: CarPart[], glass?: Shape["glass"]): { structure: Structure
 export interface CarModel { kind: CarKind; /** Shape.glass, for the painter. */ glass: number[]; body: CarPart[]; /** Its windows. */ panes: ReturnType<typeof paneOf>; /** How much higher its driver sits. */ raised: number; wheel: CarPart[]; bodyRays: ReturnType<typeof trace>; wheelRays: ReturnType<typeof trace> }
 export const WHEELS: V[] = [[-0.79, 0.312, -1.32], [0.79, 0.312, -1.32], [-0.79, 0.312, 1.3], [0.79, 0.312, 1.3]];
 let round: { wheel: CarPart[]; wheelRays: ReturnType<typeof trace> } | null = null;
-export function makeCar(kind: CarKind): CarModel { if (!round) { const w = wheel(); round = { wheel: w, wheelRays: trace(w) }; } const { parts: b, panes } = body(kind); return { kind, glass: SHAPES[kind].glass, body: b, panes, raised: raised(SHAPES[kind]), ...round, bodyRays: trace(b, SHAPES[kind].glass) }; }
+/** `bare`: without lining, seats and wheel, for whoever fits it out otherwise (police/cars.ts). */
+export function makeCar(kind: CarKind, bare = false): CarModel { if (!round) { const w = wheel(); round = { wheel: w, wheelRays: trace(w) }; } const { parts: b, panes } = body(kind, bare); return { kind, glass: SHAPES[kind].glass, body: b, panes, raised: raised(SHAPES[kind]), ...round, bodyRays: trace(b, SHAPES[kind].glass) }; }

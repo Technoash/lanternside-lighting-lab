@@ -1,6 +1,7 @@
 // What each kit material is to the renderer and to the rays. The colour is the
 // mean linear albedo of its texture: the rays shade a hit with it (times the
 // vertex tint), and the drawn surface averages to the same.
+import { clothCode, GEAR } from "../police/gear.wgsl.js";
 import { weaveCode } from "../engine/gpu/fabric.wgsl.js";
 export type Detail = "none" | "asphalt" | "paving" | "brick" | "grass" | "rough" | "wood" | "tiles";
 export interface SurfaceSpec { colour: [number, number, number]; roughness: number; metalness: number; detail: Detail; metres: number; class: number; /** Drawn from behind as well. */ both?: boolean; /** 1: rain wets it. 2: skin. 3: cloth. 4: an eye. 5: a lawn, with blades on it. 6: leaves. 7: water. 8: lettering. 9: fields and woods beyond the town. 19: what stands in them. */ more?: number; car?: number[] }
@@ -28,15 +29,17 @@ Object.assign(TABLE, {
 // Walls have an inside too: from a room whose lining stops short, you see the back of the bricks and not the street.
 for (const w of ["brick", "plaster", "concrete", "slab"]) TABLE[w]!.both = true;
 for (const wets of ["asphalt-worn", "flags", "cobbles", "asphalt", "paving", "setts", "lines", "gravel"]) TABLE[wets]!.more = 1;
-Object.assign(TABLE, { "person.skin": { ...s([1, 1, 1], 0.531), more: 2 }, "person.cloth": { ...s([1, 1, 1], 0.98), more: 3, both: true }, "person.leather": s([1, 1, 1], 0.5), "person.rubber": s([1, 1, 1], 0.62), "person.eye": { ...s([1, 1, 1], 0.05), more: 4 }, "person.wet": s([1, 1, 1], 0.2), "crowd.cloth": { ...s([1, 1, 1], 0.95), both: true }, "crowd.shoe": s([1, 1, 1], 0.5), "crowd.hair": { ...s([1, 1, 1], 0.55), both: true } });
+Object.assign(TABLE, { "person.skin": { ...s([1, 1, 1], 0.531), more: 2 }, "person.cloth": { ...s([1, 1, 1], 0.98), more: 3, both: true }, "person.leather": s([1, 1, 1], 0.5), "person.rubber": s([1, 1, 1], 0.62), "person.eye": { ...s([1, 1, 1], 0.05), more: 4 }, "person.gear": { ...s([1, 1, 1], 0.5), more: GEAR }, "person.visor": s([1, 1, 1], 0.07), "person.wet": s([1, 1, 1], 0.2), "crowd.cloth": { ...s([1, 1, 1], 0.95), both: true }, "crowd.shoe": s([1, 1, 1], 0.5), "crowd.hair": { ...s([1, 1, 1], 0.55), both: true } });
 TABLE["car.paint"]!.more = 20; TABLE["car.side"]!.more = 21; TABLE["car.top"]!.more = 22;
 for (const m of ["grass", "land"]) TABLE[m]!.more = 5;
 TABLE["furniture.frond"]!.both = true; /* One sheet thick: from below, half of each would be missing. */
 for (const m of ["furniture.leaves", "furniture.foliage", "hedge", "furniture.frond"]) { if (m !== "furniture.frond") TABLE[m]!.more = 6; TABLE[m]!.roughness = 0.8665; }
 const PLAIN = s([1, 1, 1], 0.85);
 const woven = new Map<string, SurfaceSpec>();
+/** "person.uniform:shirt:f:arm" is an officer's, with seams of its own (police/gear.wgsl.ts). */
 /** "person.cloth:denim:f" is cloth to the rays, and a weave of its own close up (gpu/fabric.wgsl.ts). */
 export function specOf(material: string): SurfaceSpec {
+  if (material.startsWith("person.uniform:")) { let w = woven.get(material); if (!w) { const [, cloth, sex, arm] = material.split(":"); woven.set(material, (w = { ...TABLE[cloth === "hide" ? "person.leather" : "person.cloth"]!, both: true, more: clothCode(cloth!, arm === "arm", sex!) })); } return w; }
   if (material.startsWith("person.cloth:")) { let w = woven.get(material); if (!w) { const [, weave, sex] = material.split(":"); woven.set(material, (w = { ...TABLE["person.cloth"]!, more: weaveCode(weave!, sex!) })); } return w; }
   return TABLE[material] ?? (/timber|wood/.test(material) ? TABLE["furniture.timber"]! : /plaster/.test(material) ? TABLE.plaster! : /gravel|soil/.test(material) ? TABLE.gravel! : /corrugated|cladding/.test(material) ? s([0.55, 0.56, 0.58], 0.6) : PLAIN);
 }
