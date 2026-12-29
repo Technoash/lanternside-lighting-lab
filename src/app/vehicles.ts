@@ -54,6 +54,11 @@ export class Car {
   /** Remember where everything was, then move it: the motion buffer is the difference. */
   commit(first: boolean): void { for (const m of this.movers) m.prev.value.copy(m.mesh.matrixWorld); this.root.updateMatrixWorld(true); if (first) for (const m of this.movers) m.prev.value.copy(m.mesh.matrixWorld); }
   instances(): Instance[] { const colour = pack565(this.paint.r, this.paint.g, this.paint.b); return this.movers.map((m, i) => ({ structure: i ? this.rays.wheel : this.rays.body, matrix: m.mesh.matrixWorld, colour })); }
+  /** Its lamps as points for whoever is far off and high up (gpu/points.ts), into `to` from point `n` on; how many there are then. A head lamp is bright along its beam and little to the side of it, a tail lamp is seen from behind. */
+  far(eye: THREE.Vector3, to: Float32Array, n: number): number {
+    if (!this.lit) return n; const c = -Math.sin(this.heading), k = -Math.cos(this.heading), P = this.root.position, x = eye.x - P.x, y = eye.y - P.y, z = eye.z - P.z, d = Math.max(1, Math.hypot(x, y, z)), front = ((x * c + z * k) / d); const head = front > 0 ? 1.2 + 26 * front ** 6 : 0, tail = front < 0.2 ? (this.braking ? 5 : 1.6) * Math.min(1, 0.4 - front) : 0;
+    for (const [on, end, r, g, b] of [[head, 2.28, 1, 0.93, 0.82], [tail, -2.2, 1, 0.05, 0.03]] as const) if (on > 0 && (n + 1) * 8 <= to.length) to.set([P.x + c * end, P.y + 0.65, P.z + k * end, 0, r * on * this.lit, g * on * this.lit, b * on * this.lit, 90], n++ * 8); return n;
+  }
   beams(): DynamicLight[] { if (!this.lit) return []; const f = this.forward(new THREE.Vector3()).projectOnPlane(this.up).normalize(), s = new THREE.Vector3().crossVectors(f, this.up); return [-0.55, 0.55].map((x) => ({ position: this.root.position.clone().addScaledVector(this.up, 0.58).addScaledVector(f, 2.28).addScaledVector(s, x), direction: f.clone().addScaledVector(this.up, -0.09).normalize(), colour: new THREE.Color(1, 0.93, 0.82), power: 30 * this.lit, cone: 0.8 })); }
 }
 /** One way along a street, a place every metre: the middle of the road, and the way to face. */
