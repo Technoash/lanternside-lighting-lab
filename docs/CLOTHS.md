@@ -2,6 +2,7 @@
 `src/clothes/cloths.ts` has one row for each cloth. The shader (`weave.wgsl.ts`) draws threads from it; `tools/clothes` takes thickness and stiffness from it.
 
 - **Threads a centimetre and weight** are usual trade figures. Weights checked against sellers' sheets: oxford 140 to 180 g/m², poplin 100 to 140, wide-wale corduroy 280 to 295, loop-back sweatshirt cloth 200 to 450. Thread counts and thickness are from general knowledge of these cloths; no mill sheet was found that states them, so take them as good to about a fifth.
+- **What officers wear** (duty, drill, softshell, ballistic, serge) is from general knowledge of such cloths, not from a mill's sheet.
 - **White across**: oxford and chambray are dyed along the length and white across; denim is blue along, white across.
 - **Shine, hair, light through, creasing, stiffness** are set by eye, 0 to 1.
 

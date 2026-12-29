@@ -1,11 +1,14 @@
 // What an officer's kit and clothes are made of, worked out where they are looked at. Kit comes from gear.ts painted as weapons
 // are (which stuff, how rubbed, how open), in its own millimetres on the body at rest, so nothing swims as the body moves.
 // Clothes are cut in tailor.ts: threads, seams, stitches and folds go by where a point lies on them at rest.
+import { CLOTHS as CLOTH_TABLE } from "../clothes/cloths.js";
 import { ink } from "./force.js";
 import { MOTOR_MOVED } from "./police.wgsl.js";
-/** Material.more.z: kit; and clothes from the first to the last, by cloth (shirt, shell, nylon, hide, wool), trunk or arm, her or him. */
-export const GEAR = 45, UNIFORM_FIRST = 46, UNIFORM_LAST = 65, UNIFORM_TAPE = 57;
-export const CLOTHS = ["shirt", "shell", "nylon", "hide", "wool"] as const;
+/** Material.more.z: kit; and clothes from the first to the last, by cloth (shirt, shell, nylon, hide, wool, and the drill of trousers), trunk or arm, her or him. */
+export const GEAR = 45, UNIFORM_FIRST = 46, UNIFORM_LAST = 69, UNIFORM_TAPE = 57;
+export const CLOTHS = ["shirt", "shell", "nylon", "hide", "wool", "drill"] as const;
+/** What each is in the table of cloths (clothes/cloths.ts). Hide has no threads, and is never asked for any. */
+const WOVEN = (["duty", "softshell", "ballistic", "duty", "serge", "drill"] as const).map((n) => CLOTH_TABLE[n]), n6 = (v: number): string => v.toFixed(6);
 export const clothCode = (cloth: string, arm: boolean, sex: string): number => UNIFORM_FIRST + Math.max(0, CLOTHS.indexOf(cloth as (typeof CLOTHS)[number])) * 4 + (arm ? 2 : 0) + (sex === "m" ? 1 : 0);
 export const GEAR_WGSL = /* wgsl */ `
 /** Two ways along a face, by which way it looks. */
@@ -49,6 +52,16 @@ export const CUT_WGSL = /* wgsl */ `
 // Shoulder, elbow and wrist (hers left, right, then his), and the height of the armpit, the waist and the neck.
 const ARM = array<vec3f, 12>(vec3f(0.149, 1.267, 0.021), vec3f(0.179, 1.037, 0.009), vec3f(0.185, 0.836, 0.069), vec3f(0.149, 1.267, 0.021), vec3f(0.190, 1.040, 0.040), vec3f(0.196, 0.853, 0.136), vec3f(0.183, 1.400, 0.019), vec3f(0.232, 1.152, 0.0), vec3f(0.258, 0.911, 0.112), vec3f(0.183, 1.400, 0.019), vec3f(0.243, 1.154, 0.034), vec3f(0.267, 0.937, 0.188));
 const CUT = array<vec3f, 2>(vec3f(1.172, 0.907, 1.357), vec3f(1.285, 1.031, 1.511));
+/** Of each: one thread's width along and across (m), how much paler the threads across, how uneven; then twill or not, loose fibre, creasing, thickness (m). */
+const WOVEN_A = array<vec4f, 6>(${WOVEN.map((t) => `vec4f(${n6(1 / (t.along * 100))}, ${n6(1 / (t.across * 100))}, ${n6(t.white)}, ${n6(t.uneven)})`).join(", ")});
+const WOVEN_B = array<vec4f, 6>(${WOVEN.map((t) => `vec4f(${t.way === "twill" ? "1.0" : "0.0"}, ${n6(t.hair)}, ${n6(t.crease)}, ${n6(t.thick / 1000)})`).join(", ")});
+/** Threads over and under each other close to, a twill's slant and thick places in the yarn from a step or two, loose fibre: how light, and how far it stands out (m). */
+fn threads(i: i32, uv: vec2f, px: f32) -> vec2f {
+  let A = WOVEN_A[i]; let B = WOVEN_B[i]; let twill = B.x > 0.5; let a = uv.x / A.x; let b = uv.y / A.y; let ia = floor(a); let ib = floor(b); let q = ia + ib; let warp = select(step(0.5, fract(q * 0.5)), step(0.34, fract(q / 3.0)), twill); let fine = shows(max(A.x, A.y) * 1.6, px);
+  let ra = sin(fract(a) * 3.1416); let rb = sin(fract(b) * 3.1416); let up = mix(rb * sqrt(max(ra, 0.0)), ra * sqrt(max(rb, 0.0)), warp); let ends = mix(hash2(vec2f(ib, 7.0)), hash2(vec2f(ia, 3.0)), warp) - 0.5; var k = mix(1.0, (0.74 + 0.40 * up) * (1.0 + 0.5 * A.w * ends) * (1.0 + A.z * mix(1.4, -0.7, warp)), fine);
+  if (twill) { k *= 1.0 + 0.11 * sin((a + b) * 2.0944) * shows(A.x * 2.1, px) * (1.0 - fine); } let fleck = smooth2(vec2f(uv.x / (A.x * 1.7), uv.y * 85.0)) + smooth2(vec2f(uv.x * 70.0, uv.y / (A.y * 1.7) + 9.0)) - 1.0; let bars = smooth2(vec2f(uv.x * 330.0, uv.y * 11.0)) + smooth2(vec2f(uv.x * 9.0, uv.y * 300.0 + 4.0)) - 1.0;
+  k *= 1.0 + A.w * (0.40 * fleck * shows(A.x * 3.6, px) + 0.26 * bars * shows(0.0062, px)); k *= 1.0 + 0.30 * B.y * (smooth2(uv * 2100.0) - 0.5) * shows(0.0008, px) + 0.22 * B.y * (smooth2(uv * 420.0) - 0.5) * shows(0.0026, px); return vec2f(k, 0.30 * B.w * up * fine);
+}
 /** A seam: a groove, puckered, with a row of stitches \`by\` to one side or both. */
 fn seam(d: f32, along: f32, by: f32, both: bool, px: f32) -> vec3f { let pucker = smooth2(vec2f(along * 150.0, 3.0)); let e = select(d, abs(d), both); return vec3f(line(d, 0.0010, px), stitch(e - by, along, px), pucker * bell(d, 0.006)); }
 /** A fold in cloth: round on top, and it runs out without an edge. */
@@ -56,8 +69,16 @@ fn fold(n: f32) -> f32 { let k = 0.5 - 0.5 * cos(6.2832 * saturate(n)); return k
 /** Colour, and how far the cloth stands out, in metres. */
 fn uniformed(code: i32, P: vec3f, N: vec3f, rim: f32, px: f32, base: vec3f) -> vec4f {
   let k = code - ${UNIFORM_FIRST}; let cloth = k / 4; let arm = (k / 2) % 2 == 1; let sex = k % 2; var c = base; var h = 0.0; let cut = CUT[sex]; let x = abs(P.x); let top = max(base.r, max(base.g, base.b)); let bright = min(base.r, min(base.g, base.b)) > top * 0.90 && top > 0.5;
-  let a = abs(N); let uv = select(select(P.xy, P.zy, a.x > a.z), P.xz, a.y > a.x && a.y > a.z); let grain = smooth2(uv * 7.0) * 0.6 + smooth2(uv * 27.0 + 9.0) * 0.4; let soft = array<f32, 5>(1.0, 0.85, 0.55, 0.60, 0.45)[cloth]; var s = vec3f(0.0); let warp = smooth3(P * 8.0);
-  if (arm) {
+  let a = abs(N); let uv = select(select(P.xy, P.zy, a.x > a.z), P.xz, a.y > a.x && a.y > a.z); let grain = smooth2(uv * 7.0) * 0.6 + smooth2(uv * 27.0 + 9.0) * 0.4; let soft = select(1.8 * WOVEN_B[cloth].z, 0.60, cloth == 3); var s = vec3f(0.0); let warp = smooth3(P * 8.0);
+  if (cloth == 5) { // Trousers: a crease pressed down the front and the back of each leg, folds behind the knee, from the fork and over the shoe.
+    let L = u32(sex) * 4u; let hip = LEGS[L]; let knee = LEGS[L + 1u]; let foot = LEGS[L + 2u]; let tall = LEGS[L + 3u]; let p = vec3f(x, P.yz); let front = P.z > 0.02; let axis = select(mix(hip.xz, knee.xz, saturate((hip.y - p.y) / (hip.y - knee.y))), mix(knee.xz, foot.xz, saturate((knee.y - p.y) / (knee.y - foot.y))), p.y < knee.y); let q = p.xz - axis; let ang = atan2(q.y, q.x); let r = length(q); let down = hip.y - p.y; let upper = p.y > hip.y - 0.02;
+    let bent = smooth2(vec2f(p.y * 64.0 + sin(ang) * 1.3 + warp * 2.2, ang * 0.8 + 3.0)); let broke = smooth2(vec2f(p.y * 44.0 + sin(ang + 1.0) * 1.1 + warp * 3.0, ang * 0.9 + 4.0)); let fork = smooth2(vec2f((x * 0.9 + p.y) * 25.0 + warp * 2.0, (x - p.y) * 5.0)); let pipe = smooth2(vec2f(ang * 1.9 + warp * 0.7, p.y * 2.2));
+    h += soft * (fold(bent) * 0.0044 * bell(p.y - knee.y, 0.070) * (0.55 - 0.45 * sin(ang)) + fold(broke) * 0.0052 * bell(p.y - foot.y - 0.050, 0.055) + fold(fork) * 0.0042 * bell(down, 0.075) + fold(pipe) * 0.0026 * smoothstep(0.02, 0.16, down));
+    let press_ = min(abs(ang - 1.5708), abs(ang + 1.5708)) * r; let kept = smoothstep(0.03, 0.14, down) * (1.0 - 0.55 * bell(p.y - knee.y, 0.06)); h += 0.0016 * kept * max(0.0, 1.0 - press_ / 0.013); c *= 1.0 + 0.16 * kept * line(press_, 0.0009, px);
+    if (q.x > 0.0) { s = seam(abs(ang) * r, p.y, 9.0, true, px); } else if (p.y < tall.z) { s = seam((3.14159 - abs(ang)) * r, p.y, 9.0, true, px); } if (p.y > tall.z - 0.01) { s = max(s, seam(x, p.y, 0.003, false, px)); }
+    let v = select(tall.y, tall.x, front) - 0.036 - p.y; if (front && v > 0.0 && v < 0.165 && q.x > -0.02) { let mouth = max(ang, 0.0) * r - 0.040 * (1.0 - v / 0.165); s = max(s, seam(mouth, v, 0.006, false, px)); h += 0.0006 * smoothstep(0.0, 0.002, mouth); } if (!front && x > 0.030 && x < 0.125) { s = max(s, vec3f(line(v - 0.062, 0.0011, px), max(stitch(v - 0.057, x, px), stitch(v - 0.075, x, px)), 0.0)); }
+    if (upper && rim < 0.036) { h += 0.0010; let loop_ = min(select(9.0, abs(x - 0.078), front), select(9.0, min(x, abs(x - 0.105)), !front)) - 0.0055; h += 0.0014 * smoothstep(0.0010, -0.0010, loop_); s = max(s, vec3f(line(loop_, 0.0008, px), stitch(rim - 0.0335, x, px), 0.0)); } s = max(s, vec3f(select(0.0, 0.8 * line(rim - 0.036, 0.0009, px), upper), 0.0, 0.0)); if (!upper) { h += 0.0004 * smoothstep(0.031, 0.028, rim); }
+  } else if (arm) {
     let o = sex * 6 + select(0, 3, P.x < 0.0); let p = vec3f(x, P.yz); let A = ARM[o]; let E = ARM[o + 1]; let W = ARM[o + 2]; let u = normalize(E - A); let w = normalize(W - E); let up = dot(p - A, u); let l1 = distance(A, E); let low = up > l1; let along = select(up, l1 + dot(p - E, w), low); let mid = select(A + u * up, E + w * (along - l1), low); let q = p - mid; let round = atan2(q.z, q.x); let r = length(q); let l2 = distance(E, W);
     // Rings of slack inside the elbow and above the cuff; long drags from the point of the shoulder.
     let ring_ = smooth2(vec2f(along * 58.0 + sin(round * 1.0 + along * 21.0) * 1.1 + warp * 3.0, round * 0.9)); let tight = smooth2(vec2f(along * 96.0 + sin(round * 2.0) * 0.8 + warp * 4.0, round * 1.3 + 5.0)); let drag = smooth2(vec2f(round * 3.4 + along * 9.0, along * 5.0 + 2.0));
@@ -75,14 +96,11 @@ fn uniformed(code: i32, P: vec3f, N: vec3f, rim: f32, px: f32, base: vec3f) -> v
     if (cloth == 4) { /* A tailored coat: a dart below the breast, a seam down the back, and the mouths of its pockets. */ if (back) { s = max(s, seam(x, P.y, 9.0, true, px)); } else { let dart = x - 0.072 - 0.05 * (cut.x - P.y); if (P.y < cut.x - 0.02) { s = max(s, vec3f(seam(dart, P.y, 9.0, true, px).x * 0.7, 0.0, 0.2 * bell(dart, 0.006))); } let hip = P.y - cut.y + 0.045 + 0.15 * (x - 0.10); if (x > 0.062 && x < 0.135) { s = max(s, seam(hip, x, 0.004, true, px)); } } }
     if (P.y > cut.x + 0.075) { let q = P.z - select(0.006, 0.004, sex == 1); s = max(s, seam(q, x, 0.003, false, px) * step(0.05, x)); } h += 0.0;
   }
-  if (cloth == 0) { let tw = sin((uv.x * 1.6 + uv.y) * 6.2832 / 0.00105); let slub = smooth2(vec2f(uv.x * 700.0, uv.y * 30.0)) + smooth2(vec2f(uv.x * 30.0, uv.y * 700.0)); c *= 1.0 + 0.13 * tw * shows(0.00105, px) + 0.16 * (slub - 1.0) * shows(0.0014, px); h += 0.000016 * tw * shows(0.00105, px); }
-  else if (cloth == 1) { let g = vec2f(uv.x / 0.00130, uv.y / 0.00115); let row = floor(g.y); let f = vec2f(fract(g.x + 0.5 * (row % 2.0)) - 0.5, fract(g.y) - 0.5); let knob = 1.0 - smoothstep(0.10, 0.55, length(f)); let seen = shows(0.0013, px); c *= mix(1.0, 0.74 + 0.52 * knob, seen); h += 0.000035 * knob * seen; let fuzz = smooth2(uv * 300.0); c *= 1.0 + 0.10 * (fuzz - 0.5) * shows(0.0034, px); }
-  else if (cloth == 3) { /* Hide: pebbles with creases between them, finer where it bends, and rubbed pale on the high places. */ let q = P * 1000.0; let g = smooth3(q * 0.95) * 0.6 + smooth3(q * 2.3 + 5.0) * 0.4; let seen = shows(0.0022, px); let pore = mix(0.72, smoothstep(0.25, 0.62, g), seen); let blot = smooth3(P * 24.0); c *= (0.70 + 0.36 * pore) * (0.84 + 0.32 * blot); h += 0.00011 * pore * seen; }
-  else if (cloth == 4) { /* Wool, in a fine herringbone, with a nap on it. */ let q = uv / 0.0011; let row = floor(uv.x / 0.0085); let lean = select(1.0, -1.0, row % 2.0 == 0.0); let tw = sin((q.x * lean + q.y) * 4.4); let nap = smooth2(uv * 420.0) * 0.6 + smooth2(uv * 1300.0) * 0.4; c *= 1.0 + 0.15 * tw * shows(0.0016, px) + 0.30 * (nap - 0.5) * shows(0.0022, px); h += 0.00003 * tw * shows(0.0016, px); }
-  else { let w = woven(uv * 1000.0, vec2f(1.9, 1.9), px * 1000.0); c *= 0.66 + 0.46 * w.x; h += 0.00006 * w.x * shows(0.0038, px); if (bright) { /* Tape of glass beads, scored in diamonds. */ let d = abs(fract(vec2f(uv.x + uv.y, uv.x - uv.y) / 0.0056) - 0.5); c = base * (0.90 + 0.14 * smooth2(uv * 900.0) * shows(0.0011, px)) * (1.0 - 0.16 * line(min(d.x, d.y) , 0.05, px / 0.0056) * shows(0.0056, px)); } }
+  if (cloth != 3) { /* A dress coat's wool turns its slant every eight threads or so: a herringbone. */ var q = uv; if (cloth == 4) { q.x = (0.5 - abs(fract(uv.x / 0.0170) - 0.5)) * 0.0170; } let t = threads(cloth, q, px); c *= t.x; h += t.y; if (cloth == 2 && bright) { /* Tape of glass beads, scored in diamonds. */ let d = abs(fract(vec2f(uv.x + uv.y, uv.x - uv.y) / 0.0056) - 0.5); c = base * (0.90 + 0.14 * smooth2(uv * 900.0) * shows(0.0011, px)) * (1.0 - 0.16 * line(min(d.x, d.y), 0.05, px / 0.0056) * shows(0.0056, px)); } }
+  else { /* Hide: pebbles with creases between them, finer where it bends, and rubbed pale on the high places. */ let q = P * 1000.0; let g = smooth3(q * 0.95) * 0.6 + smooth3(q * 2.3 + 5.0) * 0.4; let seen = shows(0.0022, px); let pore = mix(0.72, smoothstep(0.25, 0.62, g), seen); let blot = smooth3(P * 24.0); c *= (0.70 + 0.36 * pore) * (0.84 + 0.32 * blot); h += 0.00011 * pore * seen; }
   c *= 0.90 + 0.18 * grain;
   // Edges turned under and sewn twice; they stand a little proud and go pale where they rub.
-  if (rim < 0.060) { let run = uv.x + uv.y; let sew = max(stitch(rim - 0.0030, run, px), select(stitch(rim - 0.0092, run, px), 0.0, bright)); s.y = max(s.y, sew); h += 0.0007 * smoothstep(0.0125, 0.0105, rim); c *= 1.0 - 0.30 * line(rim - 0.0118, 0.0007, px) * select(1.0, 0.0, bright); c = mix(c, c * 1.18 + 0.003, bell(rim, 0.0016) * (0.4 + 0.6 * grain)); }
+  if (rim < 0.060 && cloth != 5) { let run = uv.x + uv.y; let sew = max(stitch(rim - 0.0030, run, px), select(stitch(rim - 0.0092, run, px), 0.0, bright)); s.y = max(s.y, sew); h += 0.0007 * smoothstep(0.0125, 0.0105, rim); c *= 1.0 - 0.30 * line(rim - 0.0118, 0.0007, px) * select(1.0, 0.0, bright); c = mix(c, c * 1.18 + 0.003, bell(rim, 0.0016) * (0.4 + 0.6 * grain)); }
   let thread = mix(base * 1.35 + 0.006, base * 0.62, step(0.18, top)); c = mix(c * (1.0 - 0.55 * s.x), thread, saturate(s.y) * 0.80); h += 0.00035 * s.y - 0.0009 * s.x + 0.0007 * s.z; return vec4f(max(c, vec3f(0.002)), h);
 }`;
 /** On a body: kit is stiff, so its lean is carried from the body at rest to where it is now by how both lie in the picture. */

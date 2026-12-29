@@ -23,5 +23,11 @@ export const CLOTHS = {
   fleece: { way: "jersey", along: 12, across: 15, white: 0, uneven: 0.30, weight: 340, thick: 1.80, shine: 0.01, hair: 0.75, through: 0, crease: 0.15, bend: 0.30 },
   chunky: { way: "rib", along: 5.3, across: 6.4, white: 0, uneven: 0.55, weight: 320, thick: 1.50, shine: 0.02, hair: 0.60, through: 0.02, crease: 0.05, bend: 0.10 },
   vest: { way: "rib", along: 5.6, across: 7, white: 0, uneven: 0.60, weight: 280, thick: 1.20, shine: 0.02, hair: 0.55, through: 0.01, crease: 0.05, bend: 0.10 },
+  // What officers wear: a shirt of cotton and polyester, trousers of a firm drill, a jacket's outer face, the heavy nylon of a vest and a belt, and a dress coat's wool.
+  duty: { way: "twill", along: 44, across: 26, white: 0.06, uneven: 0.15, weight: 165, thick: 0.30, shine: 0.10, hair: 0.12, through: 0.04, crease: 0.55, bend: 0.28 },
+  drill: { way: "twill", along: 36, across: 20, white: 0.05, uneven: 0.25, weight: 245, thick: 0.45, shine: 0.06, hair: 0.18, through: 0.01, crease: 0.48, bend: 0.38 },
+  softshell: { way: "plain", along: 34, across: 30, white: 0, uneven: 0.12, weight: 320, thick: 0.90, shine: 0.06, hair: 0.20, through: 0, crease: 0.47, bend: 0.50 },
+  ballistic: { way: "plain", along: 13, across: 11, white: 0, uneven: 0.20, weight: 330, thick: 0.60, shine: 0.22, hair: 0.10, through: 0, crease: 0.30, bend: 0.70 },
+  serge: { way: "twill", along: 26, across: 23, white: 0.10, uneven: 0.14, weight: 370, thick: 0.80, shine: 0.03, hair: 0.70, through: 0, crease: 0.25, bend: 0.34 },
 } satisfies Record<string, Cloth>;
 export type ClothName = keyof typeof CLOTHS;

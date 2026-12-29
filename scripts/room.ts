@@ -8,6 +8,7 @@ import { aboard, crew } from "../src/craft/crew.js";
 import { STUFF, traced } from "../src/craft/build.js";
 import { Field } from "../src/craft/field.js";
 import { shapeOf } from "../src/craft/models.js";
+import { FAR, RAYS, thinned } from "../src/craft/thin.js";
 import { RayScene } from "../src/engine/rays/rayScene.js";
 import { makePolice } from "../src/police/cars.js";
 import { MOTORS, makeMotor } from "../src/police/motorbike.js";
@@ -34,7 +35,7 @@ for (const t of M.tiles) { const [b] = await ask({ url: `town/${t.file}`, key: "
 type One = Parameters<RayScene["placeAll"]>[0][number]; const one = (o: One | null | undefined): void => { if (o) rays.place(o.structure, o.quant); };
 { for (const k of ["saloon", "hatch", "tall"] as const) one(makeCar(k).bodyRays); one(makeCar("saloon").wheelRays); const p = makeCar("saloon", false, true); rays.placeAll([p.bodyRays, p.door!.rays, p.steering!.rays]); await crew(); for (const w of [aboard!.him, aboard!.her]) one(driver(w, [0.1, 0.1, 0.1], [0.1, 0.1, 0.1]).rays); const b = makeBike(); for (const n of PARTS) one(b.rays[n]); told("cars, their drivers and bicycles"); }
 for (const k of BOATS) for (const { piece } of Object.values(makeCraft(k).pieces)) one(piece.rays); told("every boat");
-for (const k of CRAFT) { const s = shapeOf(k, aboard); rays.placeAll(s.joints.map((j) => traced(j.parts(), (m, at) => (m === "fan" || STUFF[m] ? s.tone(m, [at[0] + j.at[0], at[1] + j.at[1], at[2] + j.at[2]]) : null))).filter((t) => t !== null)); } told("every aircraft");
+for (const k of CRAFT) { const s = shapeOf(k, aboard); rays.placeAll(s.joints.map((j) => traced(FAR.has(k) ? j.parts().map((x) => thinned(x, RAYS)) : j.parts(), (m, at) => (m === "fan" || STUFF[m] ? s.tone(m, [at[0] + j.at[0], at[1] + j.at[1], at[2] + j.at[2]]) : null))).filter((t) => t !== null)); } told("every aircraft");
 for (const k of Object.values(KITS)) { const p = k().model.parts; if (p.length) rays.placeAll(p.map((x) => x.structure)); } told("every weapon, and what an officer holds"); new Herd(rays); told("animals");
 const material = { rays: new THREE.MeshBasicMaterial() }, town = { drawn: new Set(), mode: "rays", material: () => material, cast: () => null } as never, surface = nothing as never, v = { rays, surface } as never; new Field(v, town); told("the airfield");
 const lib = await library(), crowd = new Crowd(v, town, []); openWardrobe(); await crowd.fill(lib, 0); told("four people of the street, walking");

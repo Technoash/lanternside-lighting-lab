@@ -29,6 +29,8 @@ Checks with no browser: `scripts/police.sh`. What it costs to draw: `scripts/pol
 tables: `scripts/room.ts`, which puts the whole public town, every vehicle, boat and weapon, the crowd and the police in at once. The three
 cars, the motorbike and eight officers take 255 of 3,784 rows of triangles and 57 of 889 rows of tree.
 
+The clothes read their threads from the lab's table of cloths (`clothes/cloths.ts`: duty, drill, softshell, ballistic, serge); `threads` in `police/gear.wgsl.ts` draws them, and how deep they fold comes from the same rows. Leather has none.
+
 The motorbike's head and tail lamps are lit whenever its engine runs or its blue lamps are going, and at night the head lamp lights the road. The
 rays meet it in a plainer shape of 31,000 triangles; screws, lettering and tread are not in it.
 
@@ -76,7 +78,10 @@ One more aircraft for `src/air` and `src/craft` to fly and draw (kind `police`);
 | `src/police/heli.wgsl.ts` | Its colours, word, name, badge and doors, called for kind 6 in `gpu/craft.wgsl.ts`. Its registration is in `WORDS` (`letters.ts`) |
 | `src/police/airunit.ts` | `AirUnit`: turns lamp and camera to `target` at 70 degrees a second, keeps them there as it leans, and lights the lamps by the force's one clock (steady for whoever asked for that) |
 
-Needs: the builder of the aircraft (`craft/build.ts`, `craft/models.ts`), one moving light that reaches 420 m (`DynamicLight.reach`), letters and badge of `letters.ts`.
+Needs: the builder of the aircraft (`craft/build.ts`, `craft/models.ts`), one moving light that reaches 700 m (`DynamicLight.reach`), letters and badge of `letters.ts`.
 `scripts/flight.mjs police`, `scripts/freedom.mjs police` and `scripts/skin.mjs police` hold it to its class with no browser; `scripts/heli-look.mjs` takes its pictures.
-70,400 triangles at every distance, like the other aircraft. On the card, close by, 1 ms by day at 1152 x 648; by night with the searchlight on, between nothing and 5 ms (the runs disagree).
+104,000 triangles close by, 30,500 from 9 m past its own length, 20,800 from 30 m, 17,200 from 90 m, 47,100 for the rays: welded and thinned as it is loaded, no part moved further than the eye can tell there (`craft/thin.ts`, checked by `scripts/far.ts`). Every other aircraft is still drawn whole at any distance; add its kind to `FAR` there.
+What they would come to (whole, rays, then from 9, 30 and 90 m, in thousands): helicopter 55, 26, 19, 14, 9; light aircraft 58, 28, 20, 14, 9; jet 237, 65, 40, 33, 17; airliner 154, 100, 84, 60, 40; freighter 79, 48, 35, 26, 16. Their crews' clothes and their wings move more than the check allows, so look at each first. The drone has too few to gain.
+The searchlight goes by makers' sheets for a 1600 W lamp: 30 million candela at 4 degrees across, opened to 20. It keeps its pool about 22 m across, whatever the height. Its shaft in haze is worked out for itself (`searched` in `gpu/extras.wgsl.ts`). On the card, close by, 1 ms by day at 1152 x 648; by night with the searchlight on, between nothing and 5 ms (the runs disagree). Thinned, it saves triangles; no saving in time shows above what the runs differ by.
+`scripts/where.mjs` times one view with one thing left out at a time (VIEW=street, air or night).
 A beam narrower than about 11 degrees either side has an edge in proportion to it (`beamEdge` in `gpu/light.wgsl.ts`); with the common edge its middle would be all but dark. The lamp hangs at the left, so toward the right it stays low enough to shine under the belly.
