@@ -3,7 +3,7 @@
 import * as THREE from "three";
 import { add, Joint, type Part, traced, type V } from "../craft/build.js";
 import { buildStructure, pack565, type Quant, type Structure } from "../engine/rays/format.js";
-import { along, BELT, type CarKind, EDGE, makeCar, RINGS, section, SHAPES } from "../town/car.js";
+import { along, BELT, type CarKind, type Cockpit, EDGE, makeCar, RINGS, section, SHAPES } from "../town/car.js";
 import { CLASS } from "../town/materials.js";
 import { headAt } from "./force.js";
 import { LENS, LINING } from "./police.wgsl.js";
@@ -14,7 +14,7 @@ export const STUFF: Record<string, Stuff> = {
   dash: { colour: [0.030, 0.031, 0.034], rough: 0.82 }, soft: { colour: [0.052, 0.055, 0.060], rough: 0.9 }, seat: { colour: [0.036, 0.042, 0.050], rough: 0.92 }, bench: { colour: [0.085, 0.09, 0.095], rough: 0.45 }, floor: { colour: [0.030, 0.030, 0.031], rough: 0.95 }, black: { colour: [0.010, 0.010, 0.011], rough: 0.4 }, dark: { colour: [0.022, 0.022, 0.024], rough: 0.62 }, steel: { colour: [0.24, 0.24, 0.25], rough: 0.38 }, belt: { colour: [0.10, 0.10, 0.10], rough: 0.85 }, key: { colour: [0.30, 0.31, 0.31], rough: 0.6 }, coral: { colour: [0.55, 0.09, 0.05], rough: 0.5 },
 };
 export type Fit = "marked" | "unmarked";
-export interface PoliceModel { kind: CarKind; fit: Fit; car: ReturnType<typeof makeCar>; cabin: Part[]; wheel: { parts: Part[]; at: V; lean: number }; screen: { at: V; half: [number, number]; lean: number; turn: number }; lens: Part[]; /** Where the two beams leave from. */ lamp: V; rays: { cabin: Traced; wheel: Traced; /** Dark, and then with the blue beam pointing each of eight ways. */ lens: Traced[] } }
+export interface PoliceModel { kind: CarKind; fit: Fit; car: ReturnType<typeof makeCar>; cabin: Part[]; wheel: { parts: Part[]; at: V; lean: number }; screen: { at: V; half: [number, number]; lean: number; turn: number }; lens: Part[]; /** Where the two beams leave from. */ lamp: V; cockpit: Cockpit; rays: { cabin: Traced; wheel: Traced; /** Dark, and then with the blue beam pointing each of eight ways. */ lens: Traced[] } }
 export interface Traced { structure: Structure; quant: Quant }
 const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
 /** Half the room there is between the sides at a height, `off` in from the skin. */
@@ -67,7 +67,7 @@ function cabin(kind: CarKind, fit: Fit): Omit<PoliceModel, "car" | "rays" | "kin
   const nose = 0.585 + (kind === "tall" ? 0.13 : 0); for (const s of [-1, 1]) { lit.box("lens", [s * 0.20, nose, -2.226], [0.062, 0.013, 0.012]); j.box("black", [s * 0.20, nose, -2.219], [0.070, 0.020, 0.012]); } let lamp: V = [0, nose + 0.05, -2.45];
   if (fit === "marked") { const z = kind === "saloon" ? 0.12 : 0.05, y = top(z) + 0.030; bar(lit, kind, y, z, kind === "tall" ? 0.60 : 0.55); lamp = [0, y + 0.045, z]; for (const [x, l] of [[-0.22, 0.34], [0.26, 0.22]] as const) { const Z = S.glass[2] - 0.10; j.tube("black", [x, top(Z) - 0.01, Z], [x, top(Z) + l, Z + l * 0.34], 0.0035, 6, 0.002); j.pebble("black", [x, top(Z) + 0.004, Z], [0.022, 0.012, 0.03], 10); } }
   else { lit.box("lens", [-0.30, top(-0.20) - 0.072, -0.235], [0.16, 0.013, 0.010]); lit.box("lens", [0.30, top(-0.20) - 0.072, -0.235], [0.16, 0.013, 0.010]); lit.box("lens", [0, belt(1.2) + 0.010, S.glass[3] - 0.17], [0.30, 0.014, 0.010]); }
-  return { cabin: [...j.parts(), ...lit.parts().filter((p) => p.mat !== "lens")], lens: lit.parts().filter((p) => p.mat === "lens"), wheel: { parts: turned.parts(), at: wheelAt, lean }, screen, lamp };
+  return { cabin: [...j.parts(), ...lit.parts().filter((p) => p.mat !== "lens")], lens: lit.parts().filter((p) => p.mat === "lens"), wheel: { parts: turned.parts(), at: wheelAt, lean }, screen, lamp, cockpit: { hip: [0.37, sy + (kind === "saloon" ? 0.09 : 0.15), kind === "saloon" ? 0.16 : 0.13] as V, lean: kind === "saloon" ? 0.32 : 0.24, wheel: wheelAt, rake: lean, floor: low + 0.055, pedals: -0.68 } };
 }
 /** The lamps as rays see them. `beam`: where the blue one points, or null for dark. */
 function lensRays(parts: Part[], beam: number | null): Traced {

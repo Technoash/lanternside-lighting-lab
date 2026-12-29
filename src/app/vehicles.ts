@@ -4,7 +4,7 @@ import type { DynamicLight } from "../engine/lighting/lights.js";
 import type { Instance, Placed } from "../engine/rays/rayScene.js";
 import { patchGbuffer, patchSurface } from "../engine/render/surface.js";
 import { pack565 } from "../engine/rays/format.js";
-import { makeCar, WHEELS, type CarPart } from "../town/car.js";
+import { type Cockpit, makeCar, WHEELS, type CarPart } from "../town/car.js";
 import { CLASS, specOf } from "../town/materials.js";
 import { GRIP, tyreOf, type Tyre } from "../town/surfaces.js";
 import type { Mode, Town } from "../town/town.js";
@@ -24,10 +24,10 @@ export class Car {
       this.movers.push({ mesh: parent, prev, meshes });
     };
     { const all = new THREE.Box3(), high = new THREE.Box3(), p = new THREE.Vector3(); for (const l of parts.body) { const a = l.geometry.getAttribute("position"); for (let i = 0; i < a.count; i++) { p.fromBufferAttribute(a, i); if (Math.abs(p.x) > 0.95) continue; all.expandByPoint(p); if (p.y > 1.02) high.expandByPoint(p); } } const waist = 0.98, m = all.min, x = all.max; this.boxes.push([[m.x, 0, m.z], [x.x, waist, x.z]], [[high.min.x, waist, high.min.z], [high.max.x, high.max.y, high.max.z]]); }
-    this.glass = new THREE.Mesh(parts.panes.geometry, viewer.glassMaterial); this.glass.matrixAutoUpdate = this.glass.matrixWorldAutoUpdate = false; this.glass.userData.pane = [1, 0, 0]; this.pane = parts.panes.box; this.raised = parts.raised; this.seat = (list) => mover(list, this.board_);
+    this.glass = new THREE.Mesh(parts.panes.geometry, viewer.glassMaterial); this.glass.matrixAutoUpdate = this.glass.matrixWorldAutoUpdate = false; this.glass.userData.pane = [1, 0, 0]; this.pane = parts.panes.box; this.raised = parts.raised; this.cockpit = parts.cockpit; this.seat = (list) => mover(list, this.board_);
     mover(parts.body, this.root); for (const w of WHEELS) { const g = new THREE.Group(); g.position.set(...w); this.root.add(g); this.wheels.push(g); mover(parts.wheel, g); }
   }
-  readonly glass: THREE.Mesh; private readonly pane: THREE.Matrix4; private readonly raised: number; private readonly seat: (list: CarPart[]) => void; private readonly board_ = new THREE.Group(); private driver: Placed | null = null;
+  /** Where its driver sits and what they hold. */ readonly cockpit: Cockpit; readonly glass: THREE.Mesh; private readonly pane: THREE.Matrix4; private readonly raised: number; private readonly seat: (list: CarPart[]) => void; private readonly board_ = new THREE.Group(); private driver: Placed | null = null;
   /** Somebody gets in: they come once the bodies have loaded. */
   board(who: { parts: CarPart[]; placed: Placed }): void { if (this.driver) return; this.driver = who.placed; this.board_.position.y = this.raised; this.root.add(this.board_); this.seat(who.parts); this.board_.updateMatrixWorld(true); this.movers[this.movers.length - 1]!.prev.value.copy(this.board_.matrixWorld); }
   /** What of it is in the way: the body, and the cabin above the waist. */ readonly boxes: [number[], number[]][] = [];

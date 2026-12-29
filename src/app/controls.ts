@@ -23,15 +23,16 @@ export class Controls {
   private go(): number { return Math.max(-1, Math.min(1, this.axis(["KeyW", "ArrowUp"], ["KeyS", "ArrowDown"]) + this.stick.y + this.pad.move.y)); }
   private side(): number { return Math.max(-1, Math.min(1, this.axis(["KeyD", "ArrowRight"], ["KeyA", "ArrowLeft"]) + this.stick.x + this.pad.move.x)); }
   /** Seconds since the player last turned the view. */ get looked(): number { return this.mode === "drive" ? this.idle : this.follow.looked; }
-  /** Looking behind, in a car. */ private back = false;
+  /** Asked to get out while it still goes too fast: braking first, until somebody puts a foot down on the pedal again. */ halt = false; /** Looking behind, in a car. */ private back = false;
   cut(): void { this.snap = true; this.vy = 0; this.follow.cut(); }
   update(dt: number, cam: THREE.PerspectiveCamera, car: Car, town: Town): void {
     const pad = this.pad; pad.poll(dt); const push = Math.hypot(pad.move.x, pad.move.y); if (pad.held.has("ls") && push > 0.3) this.dash = true; else if (push < 0.3) this.dash = false; if (this.mode !== "her" && this.mode !== "him") cam.fov = BASE;
     if (this.mode !== "drive" && (pad.look.x || pad.look.y)) { const t = pad.turn(dt); this.turn(t.x, t.y); }
+    /* Nobody at the wheel: it rolls on until its own drag, or something in the way, has stopped it. */ if (this.mode !== "drive") { this.halt = false; if (car.speed || Math.abs(car.steered) > 1e-3) { const was = car.speed; car.drive(dt, 0, 0, false, town); /* Against something, with nobody to put it in reverse: hardly any of it comes back. */ if (car.speed * was < 0) car.speed *= 0.25; } }
     if (this.mode === "air") return; /* flying.ts */ const go = this.go(), side = this.side();
     if (this.mode === "drive") {
       if (pad.look.x || pad.look.y) { const t = pad.turn(dt); this.orbit += t.x; this.lift = Math.max(-0.25, Math.min(1.1, this.lift - t.y)); this.idle = 0; }
-      car.drive(dt, Math.max(-1, Math.min(1, go - pad.move.y + pad.gas - pad.brake)), -Math.max(-1, Math.min(1, this.axis(["KeyD", "ArrowRight"], ["KeyA", "ArrowLeft"]) + this.stick.x + pad.steer)), this.keys.has("Space") || pad.held.has("a"), town); this.idle += dt; if (this.idle > 1.6 && Math.abs(car.speed) > 2) { this.orbit *= Math.exp(-dt * 2.2); this.lift *= Math.exp(-dt * 2.2); }
+      const push = Math.max(-1, Math.min(1, go - pad.move.y + pad.gas - pad.brake)); if (push > 0.1) this.halt = false; car.drive(dt, this.halt ? 0 : push, -Math.max(-1, Math.min(1, this.axis(["KeyD", "ArrowRight"], ["KeyA", "ArrowLeft"]) + this.stick.x + pad.steer)), this.halt || this.keys.has("Space") || pad.held.has("a"), town); this.idle += dt; if (this.idle > 1.6 && Math.abs(car.speed) > 2) { this.orbit *= Math.exp(-dt * 2.2); this.lift *= Math.exp(-dt * 2.2); }
       /* Looking behind is for as long as it is held, and at once. */ const back = pad.held.has("b") || this.keys.has("KeyR"); if (back !== this.back) { this.back = back; this.snap = true; } const a = car.heading + this.orbit + (back ? Math.PI : 0), r = 5.6 + Math.min(1.6, Math.abs(car.speed) * 0.05), want = car.root.position.clone().add(new THREE.Vector3(Math.sin(a) * r * Math.cos(this.lift), 1.75 + Math.sin(this.lift) * r, Math.cos(a) * r * Math.cos(this.lift))), eye = car.root.position.clone().setY(car.root.position.y + 1.15), to = want.clone().sub(eye), d = to.length(), h = town.cast(eye, to.normalize(), d + 0.3); if (h) want.copy(eye).addScaledVector(to, Math.max(1, h.distance - 0.3));
       if (this.snap) this.chase.copy(want); else this.chase.lerp(want, 1 - Math.exp(-dt * 11)); this.snap = false; cam.position.copy(this.chase); cam.lookAt(eye); return;
     }
