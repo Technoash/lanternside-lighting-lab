@@ -15,6 +15,7 @@ import { HOLE, LEAFY, LETTERS, SEA, WEAR_WGSL, WORN } from "./surfaces.wgsl.js";
 import { EMISSION_WGSL, IN_LENS_WGSL, PROBES_WGSL, RAYS_WGSL, SKY_WGSL, SURFACE_WGSL } from "./light.wgsl.js";
 import { seaLook } from "./sea.wgsl.js";
 import { WET_WGSL } from "./rain.wgsl.js";
+import { CABIN_USE, CABIN_WGSL } from "./cabin.wgsl.js";
 import { STEEL_USE, STEEL_WGSL } from "../../arms/steel.wgsl.js";
 import { GEAR, GEAR_MOVED, GEAR_POSED, GEAR_WGSL, CUT_WGSL, UNIFORM_FIRST, UNIFORM_LAST } from "../../police/gear.wgsl.js";
 import { MOTOR_PAINT } from "../../police/police.wgsl.js";
@@ -70,7 +71,7 @@ struct Out { @builtin(position) clip: vec4f, @location(0) tint: vec3f, @location
 ${o.posed ? FOLK_WGSL + FABRIC_WGSL + STEEL_WGSL + GEAR_WGSL + CUT_WGSL + (o.cut ? WEAVE_WGSL : "") : ""}${o.detail ? GROWTH_WGSL + COUNTRY_WGSL : ""}
 const SHELL = ${(o.shell ?? 0).toFixed(1)};
 ${o.posed ? "" : WEAR_WGSL + WET_WGSL}
-${o.moves ? GLYPHS_WGSL + CAR_WGSL + STEEL_WGSL + GEAR_WGSL + CRAFT_WGSL + BOAT_WGSL : ""}
+${o.moves ? GLYPHS_WGSL + CAR_WGSL + STEEL_WGSL + GEAR_WGSL + CRAFT_WGSL + BOAT_WGSL + CABIN_WGSL : ""}
 ${o.leaf ? GUST_WGSL : ""}
 /** Leaves in the wind: a crown leans over with the same gusts that cross the grass, its sprays nod a little out of step, and every leaf trembles. The rays' leaves stay still, so none goes further than they allow for. */
 ${o.leaf ? `fn swing(at: vec3f, l: vec2f, t: f32) -> vec3f { let blow = length(F.wind.xz); let d = F.wind.xz / max(blow, 0.01); let g = gustAt(at.xz, t); let ph = dot(at, vec3f(1.9, 1.3, 1.7)); let nod = sin(t * (1.5 + 0.3 * blow) + ph); let push = min(0.07, (0.008 + 0.06 * g * g) * (0.35 + blow * 0.62)); let shake = min(0.012, 0.0035 * blow) * (0.4 + g); return vec3f(d.x, -0.18, d.y) * push * (0.75 + 0.35 * nod) + vec3f(sin(t * 5.1 + ph * 3.0 + l.x * 9.0), sin(t * 4.3 + l.y * 9.0 + ph), sin(t * 4.7 + l.y * 7.0 - ph)) * shake; }` : ""}
@@ -87,7 +88,7 @@ struct Surface { @location(0) colour: vec4f, @location(1) motion: vec4f };
   let size = length(fwidth(v.at)); let m = materials[v.material]; let kind = i32(m.glow.w); var c = m.colour.rgb; var e = m.glow.rgb; if (kind == 2) { e = glowRadiance(v.tint.r, v.tint.b); } else if (kind == 3) { e = paneRadiance(v.tint.r, v.tint.g); } else { c *= v.tint * v.tint; }
   ${o.detail ? "let a = abs(v.n); let at = select(select(v.at.xy, v.at.zy, a.x > a.z), v.at.xz, a.y > a.x && a.y > a.z) * m.more.y; let gx = dpdx(at) * exp2(F.lens.w); let gy = dpdy(at) * exp2(F.lens.w); let grain = textureSampleBias(details, rich, at, i32(m.more.x), F.lens.w); c *= grain.rgb * 2.0;" : ""}
   var rough_ = m.colour.a; let more = i32(m.more.z); ${o.moves ? CAR_USE + CRAFT_USE + BOAT_USE : ""}
-  let g = max(e.r, max(e.g, e.b)); if (g > 0.004) { c = e / g; } var n = normalize(v.n)${o.leaf || o.both ? " * select(-1.0, 1.0, front)" : ""}; var rough = rough_; var metal = false; var g_ = g; ${o.moves ? `n = normalize(n + vec3f(0.0, dent * 0.4, 0.0) + carve); ${STEEL_USE} ${GEAR_MOVED}` : ""}
+  let g = max(e.r, max(e.g, e.b)); if (g > 0.004) { c = e / g; } var n = normalize(v.n)${o.leaf || o.both ? " * select(-1.0, 1.0, front)" : ""}; var rough = rough_; var metal = false; var g_ = g; ${o.moves ? `n = normalize(n + vec3f(0.0, dent * 0.4, 0.0) + carve); ${STEEL_USE} ${GEAR_MOVED} ${CABIN_USE}` : ""}
   ${o.detail ? LAWN + FAR_LAND : ""}
   ${o.detail ? WORN : ""}
   // Where the town stands by the sea at nought: grass gives way to sand as the ground comes down to it, and what the waves reach is dark.
@@ -138,7 +139,7 @@ fn askedAt(p: vec2f, z: f32) -> vec4f {
   if (all_ < 0.05) { return vec4f(0.0, 0.0, 0.0, -1.0); } return vec4f(sum / max(met, 1e-4), met / all_);
 }
 @fragment fn fs(v: Out) -> @location(0) vec4f {
-  let size = length(fwidth(v.at)); let hidden = v.clip.z < textureLoad(gDepth, vec2i(v.clip.xy), 0) || inLens(v.clip.xy / F.size.xy) != (F.optic[2].w > 0.5); let d = normalize(v.at - F.eye.xyz); let n = normalize(v.n); let k = 1.0 - abs(dot(d, n)); let N = n * -sign(dot(d, n)); let r = reflect(d, N); let share = shareOf(k);
+  let size = length(fwidth(v.at)); let hidden = (v.clip.z < textureLoad(gDepth, vec2i(v.clip.xy), 0) && !(v.extra.x > 2.5 && v.extra.w < 0.0)) || inLens(v.clip.xy / F.size.xy) != (F.optic[2].w > 0.5); let d = normalize(v.at - F.eye.xyz); let n = normalize(v.n); let k = 1.0 - abs(dot(d, n)); let N = n * -sign(dot(d, n)); let r = reflect(d, N); let share = shareOf(k);
   if (hidden) { discard; } ${CRAFT_GLASS_FS}
   var o = vec4f(skyRadiance(r) * 0.8, share); 
   if (v.extra.x > 0.5) { let P = v.at + N * 0.02; var c = vec4f(0.0, 0.0, 0.0, -1.0); if (share < 0.12) { c = askedAt(v.clip.xy, (F.lens.x / v.clip.z)); } if (c.w < 0.0) { c = shownIn(P, r); } o = vec4f(mix(o.rgb, c.rgb, c.w), share);
