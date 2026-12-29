@@ -32,6 +32,7 @@ That leaves about 14 ms of the 40 a frame has at 25 a second, on a wet night, fo
 | Walking, stairs and feet that stay put | `town/walker.ts` | `feet.ts`, `steps.mjs` |
 | The camera behind whoever is played, and a controller | `app/follow.ts`, `app/pad.ts` | `camera.mjs` |
 | The film crew: shots, cuts, dissolves, focus | `app/director.ts` | `crew.mjs`, `director.mjs` |
+| Wading, swimming, diving, coming ashore, on the waves that are drawn | `town/swim.ts`, `strokes.ts`, `water.ts`, `app/afloat.ts` | `swim.mjs` |
 | Solid furniture, trees and people | `town/solids.ts` | `solid.mjs` |
 
 Moving them: each file under `gpu/` is one pass with the numbers it needs in `Frame` (`light.wgsl.ts`), and the order they run in is `gpuFrame.ts`. The follow camera, the film crew and the controller know only `Town.block`, which says what is in the way along a line; give the game's own collision that one function and they work as they are.
@@ -39,6 +40,7 @@ Moving them: each file under `gpu/` is one pass with the numbers it needs in `Fr
 ## Not ready
 
 - **The sea.** Waves, foam, wet sand and the view from under water are in (`town/sea.ts`, `gpu/seaPass.ts`, about 0.7 ms in a street). `sea.mjs` checks that the picture and a swimmer agree on where the water is, and they do. It still fails on the waterline: with time stopped, up to 0.08% of the picture jumps from frame to frame on the beach and 0.18% from 220 m up, against a limit of 0.05%.
+- **Swimming in a long skirt.** The hem still opens a little in a turn under water. Hands stay half curled.
 - **Wet streets at dusk.** `street-dusk-heavy-stand` is just over its limit for lag (1.55 against 1.5), since reflections on wet ground were made to keep more of their past. Its grain, specks and flicker went down.
 - **Reflections in puddles** of things that move trail a little behind them.
 - **Crowd and traffic.** Good enough to test light with. Cars jump lanes at the end of a street, nobody crosses a road, and the game has its own of both.

@@ -20,12 +20,17 @@ WebGPU needs a recent Chrome or Edge. Pick a place at the top, then drive, walk 
 | Look | mouse | right stick |
 | Run | Shift | click the left stick |
 | Jump, vault or climb | Space | A |
+| Swim | walk in; W A S D, and Shift for a fast crawl | left stick, and click it |
+| Up, in the water | Space | A |
+| Dive, and swim further down | Q | right trigger |
 | Drive | W, S, Space to brake | right and left triggers, A to brake |
 | In and out of the car | buttons at the top | Y |
 | Swap between the two people | buttons at the top | X |
 | Hand the camera to a film crew, and take it back | C | left trigger, on foot |
 
 The film crew picks its own shots, cuts between them and focuses its lens, while you go on steering. On a phone held sideways, the left thumb moves and the right one looks.
+
+Past the chest the people float, on waves that lift them, carry them and knock them about. Doing nothing they tread water. A breath lasts about twenty seconds, and then they come up by themselves.
 
 The hour runs, clouds take the sun away and give it back, and rain wets the streets, the cars, the glass and the people. What is ready to be used elsewhere, and what a frame costs, is in [docs/READY.md](docs/READY.md).
 
@@ -36,6 +41,6 @@ The hour runs, clouds take the sun away and give it back, and rain wets the stre
 - `tools/person/` how bodies, clothes, hair and recordings are packed
 - `src/audio/` the sound: made in code, placed in the town, mixed at `/desk.html` ([docs/SOUND.md](docs/SOUND.md))
 - `src/app/` the camera, the film crew, the controller and the panel
-- `scripts/film.mjs` and `scripts/clip.mjs` pictures and films without a screen; `scripts/walk.ts` tests walking without a graphics card; `camera.mjs`, `places.mjs`, `solid.mjs`, `crew.mjs`, `steps.mjs` and `clouds.mjs` each check one thing, and `scenarios.mjs` thirty moments of light and weather, against a running server
+- `scripts/film.mjs` and `scripts/clip.mjs` pictures and films without a screen; `scripts/walk.ts` tests walking without a graphics card; `camera.mjs`, `places.mjs`, `solid.mjs`, `crew.mjs`, `steps.mjs`, `swim.mjs` and `clouds.mjs` each check one thing, and `scenarios.mjs` thirty moments of light and weather, against a running server
 
 See [NOTICE.md](NOTICE.md) for the work of others in here.

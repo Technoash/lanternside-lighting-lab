@@ -7,11 +7,11 @@ import type { Town } from "../town/town.js";
  *
  * It follows the path the player steers, not the body's steps along it: a run must never shake the picture.
  */
-export interface Followed { at: THREE.Vector3; goal: THREE.Vector3; vel: THREE.Vector3; /** Eye height over the ground, about. */ tall: number }
+export interface Followed { at: THREE.Vector3; goal: THREE.Vector3; vel: THREE.Vector3; /** Eye height over the ground, about. */ tall: number; /** Further off than usual, in metres. */ off?: number }
 const clamp = THREE.MathUtils.clamp, smooth = THREE.MathUtils.smoothstep, wrap = (a: number): number => a - Math.PI * 2 * Math.round(a / (Math.PI * 2));
 export class Follow {
   yaw = 0; pitch = -0.08; /** How much it moves by itself: 0 none, 1 all. */ life = 1; /** 1 over the right shoulder, -1 the left. */ side = 1;
-  private readonly eye = new THREE.Vector3(); private readonly lead = new THREE.Vector3(); private away = 2.75; private over = 0; private pace = 0; private lean = 0; private wide = 0; private t = 0; private quiet = 9; private pull = 0; private snap = true; private home: number | null = null;
+  private readonly eye = new THREE.Vector3(); private readonly lead = new THREE.Vector3(); private away = 2.75; private over = 0; private pace = 0; private lean = 0; private wide = 0; private off = 0; private t = 0; private quiet = 9; private pull = 0; private snap = true; private home: number | null = null;
   /** The player has looked about: the camera is theirs. */
   look(dx: number, dy: number): void { this.yaw = wrap(this.yaw + dx); this.pitch = clamp(this.pitch + dy, -1.2, 0.75); this.quiet = 0; this.pull = 0; this.home = null; }
   get looked(): number { return this.quiet; }
@@ -36,7 +36,7 @@ export class Follow {
     const s = this.t, drift = k * (0.0034 + 0.0016 * run), dy = drift * (Math.sin(s * 0.53) + 0.6 * Math.sin(s * 0.91 + 1.3)), dp = drift * 0.7 * (Math.sin(s * 0.67 + 0.7) + 0.6 * Math.sin(s * 1.13 + 2.9));
     this.lean += (clamp(jump || d === 0 ? 0 : (wrap(this.yaw - was) / d) * 0.012 * run, -0.016, 0.016) * k - this.lean) * ease(3);
     const yaw = this.yaw + dy, pitch = clamp(this.pitch + dp, -1.4, 1.2), back = new THREE.Vector3(Math.sin(yaw) * Math.cos(pitch), -Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
-    const far = 2.75 + k * (0.65 * run + 0.35 * smooth(-this.pitch, 0.3, 1)), gap = Math.max(0.5, town.past(at, back, free(at, back, far, 0.25), 0.16)); this.away += (gap - this.away) * ease(gap < this.away ? 22 : 3);
+    this.off += ((p.off ?? 0) - this.off) * ease(1.6); const far = 2.75 + this.off + k * (0.65 * run + 0.35 * smooth(-this.pitch, 0.3, 1)), gap = Math.max(0.5, town.past(at, back, free(at, back, far, 0.25), 0.16)); this.away += (gap - this.away) * ease(gap < this.away ? 22 : 3);
     this.wide += (k * 7 * run - this.wide) * ease(2.4); cam.fov = BASE + this.wide; cam.position.copy(at).addScaledVector(back, this.away); cam.rotation.set(pitch, yaw, this.lean, "YXZ"); this.snap = false;
   }
 }

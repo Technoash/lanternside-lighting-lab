@@ -11,6 +11,8 @@ fn skinned(ids: u32, share: u32) -> mat4x4f { let w = unpack4x8unorm(share); ret
 /** The breeze is not even: the same gusts for hair and cloth. */
 export const GUST = /* wgsl */ `fn gust(p: vec3f, t: f32) -> f32 { return 0.55 + 0.45 * sin(t * 0.9 + p.x * 0.7 + p.z * 0.5) * sin(t * 0.37 + 1.7) + 0.35 * sin(t * 2.3 + p.y * 3.0 + p.x * 2.0) + 0.18 * sin(t * 5.1 + p.x * 9.0 + p.y * 7.0); }`;
 
+/** The water somebody is in, for hair and cloth: which way it goes at a point, and in w how far under that point is, 0 to 1. It comes in the corners of the head's matrix nothing else reads (town/person.ts, soak). */
+export const WATER = /* wgsl */ `fn water(p: vec3f, who: u32) -> vec4f { let H = F.head[who]; if (H[0].w < 1.0) { return vec4f(0.0); } return vec4f(H[1].w, 0.0, H[2].w, saturate((H[0].w - 1000.0 - p.y) / 0.08)); }`;
 /** Where the body would carry each point of the cloth, and how far it may stray. */
 export const NET_GOAL = BIND + /* wgsl */ `
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
@@ -18,13 +20,14 @@ export const NET_GOAL = BIND + /* wgsl */ `
   goal[id.x * 2u] = vec4f((M * vec4f(a.xyz, 1.0)).xyz, a.w); goal[id.x * 2u + 1u] = vec4f(normalize((M * vec4f(b.xyz, 0.0)).xyz), b.w);
 }`;
 /** One step of the cloth on its own: it keeps going, falls, and the air it moves through pushes on its face. */
-export const NET_STEP = GUST + /* wgsl */ `
+export const NET_STEP = GUST + WATER + /* wgsl */ `
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
   let n = arrayLength(&goal) / 2u; if (id.x >= n) { return; } let g = goal[id.x * 2u]; let o = goal[id.x * 2u + 1u]; let x = now[id.x].xyz;
   if (F.flags.y > 0.5 || F.clock.z > 0.5) { now[id.x] = vec4f(g.xyz, 1.0); was[id.x] = now[id.x]; return; }
   var v = (x - was[id.x].xyz) / F.clock.y; let fast = length(v); if (fast > 9.0) { v *= 9.0 / fast; } let dt = F.clock.x;
   let rel = F.wind.xyz * gust(x, F.air.w) - v; /* The side away from the wind hangs in the body's lee. */ let on = dot(rel, o.xyz); let push = (o.xyz * on * (0.55 + 0.25 * abs(on)) + rel * 0.25) * mix(1.0, 0.3, smoothstep(-0.3, 0.6, on));
-  v = (v + (push * 1.5 + vec3f(0.0, -9.8, 0.0)) * dt) * exp(-0.9 * dt); was[id.x] = vec4f(x, 1.0); now[id.x] = vec4f(x + v * dt, 1.0);
+  /* Under water it weighs next to nothing, and goes where the water goes: at once across its face, slowly along it. */ let wet = water(x, bitcast<vec4u>(net0[id.x * ${NET_ROWS}u + 2u]).w); let past = wet.xyz - v; let face = o.xyz * dot(past, o.xyz);
+  let dry = (v + (push * 1.5 + vec3f(0.0, -9.8, 0.0)) * dt) * exp(-0.9 * dt); v = mix(dry, v + face * (1.0 - exp(-14.0 * dt)) + (past - face) * (1.0 - exp(-4.0 * dt)) + vec3f(0.0, -0.7, 0.0) * dt, wet.w); was[id.x] = vec4f(x, 1.0); now[id.x] = vec4f(x + v * dt, 1.0);
 }`;
 /**
  * The legs as they are, not as tubes: how wide and where the middle is, measured off the body at STATIONS heights

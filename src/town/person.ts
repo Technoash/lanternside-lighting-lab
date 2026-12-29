@@ -6,10 +6,16 @@ import type { Bodies } from "../engine/gpu/people.js";
 import { BONES, NET_ROWS, STATIONS, TREAD } from "../engine/gpu/people.wgsl.js";
 import { buildStructure, pack565, type Quant, type Structure } from "../engine/rays/format.js";
 import type { Instance, Placed, RayScene } from "../engine/rays/rayScene.js";
-import { Moves, type Library } from "./motion.js";
+import { copyPose, Moves, pose, Seam, type Library, type Pose } from "./motion.js";
+import { strokes } from "./strokes.js";
 import { footOf, type Foot } from "./surfaces.js";
 import type { Town } from "./town.js";
+import { Swim } from "./swim.js";
 import { Walker, type Ground } from "./walker.js";
+/** Something of a body going through the top of the water. */
+export interface Splash { part: "hand" | "foot" | "knee" | "body" | "head"; /** Left 0, right 1. */ side: 0 | 1; at: THREE.Vector3; /** 0 to 1: a hand slipped in is 0.1, a kick 0.4, a fall from a wall 1. */ strength: number; /** Going in, not coming out. */ entry: boolean; /** Its own speed against the water, metres a second. */ speed: THREE.Vector3; /** Seconds, by the sea's clock. */ time: number }
+/** How somebody stands with the water. */
+export interface Wet { state: "dry" | "wade" | "swim"; under: boolean; /** Metres of water over the ground where they are, and how high its top is. */ depth: number; level: number; /** 1 is a full breath. */ breath: number; /** What they swim: each one's share. */ stroke: Record<"tread" | "breast" | "crawl", number>; /** Against the water about them, metres a second: what makes a wake. */ through: THREE.Vector3 }
 type Span = [number, number]; type V3 = [number, number, number];
 export interface BodyHead { meshes: { name: string; mat: string; first: number; count: number; tint: Span; index: Span; bone: Span; box: [V3, V3] }[]; verts: number; rest: Span; normal: Span; bones: Span; weights: Span; link: Span; face: Span; stencil: Span; ring: Span; skeleton: { name: string; parent: number; at: V3 }[]; legs: number[][]; torso: number[][]; hands: V3[][]; eyes: [number, number, number, number][]; sole: V3[][]; net: { count: number; at: Span; out: Span; bones: Span; weights: Span; slack: Span; links: Span } }
 export interface HairHead { strands: { segments: number; guides: number; fixed: number; count: number; colour: number[]; short: boolean; points: Span; out: Span; root: Span; ids: Span; weights: Span; moves: Span; firm: Span } }
@@ -48,7 +54,7 @@ export class Person {
     }; const key = `${this.sex}-${fit}`; this.pieces = [...place(key, worn.filter((m) => !onFeet(m.name))), ...place(`${this.sex}-${this.shoes}`, worn.filter((m) => onFeet(m.name)))];
     { const n = f.head.net, sl = f.at(Float32Array as never, n.slack, 4) as Float32Array, at = f.at(Float32Array as never, n.at, 4) as Float32Array, pts: number[] = []; let top = -9, low = 9; for (let i = 0; i < n.count; i++) if (sl[i * 3 + 2]! > 0.5) { pts.push(at[i * 3]!, at[i * 3 + 1]!, at[i * 3 + 2]!, i); top = Math.max(top, at[i * 3 + 1]!); low = Math.min(low, at[i * 3 + 1]!); } this.skirtNet = pts.length ? [{ first: 0, at: new Float32Array(pts), top, tall: top - low }] : []; }
     this.shape = legShape(f); { const j = (i: number): THREE.Vector3 => new THREE.Vector3(...f.head.skeleton[i]!.at); this.leg = j(13).distanceTo(j(14)) + j(14).distanceTo(j(15)); }
-    this.jumped = true; if (!this.walker) this.walker = new Walker(new Moves(this.lib, f.head.skeleton, [f.head.sole[0]![1]!, f.head.sole[1]![1]!], this.sex), this.ground, this.who);
+    this.jumped = true; const how = (): ReturnType<typeof strokes> => strokes(f.head.skeleton, f.head.hands, this.sex, this.skirtNet.length > 0); if (this.walker?.swim) this.walker.swim.round = how(); if (!this.walker) this.walker = new Walker(new Moves(this.lib, f.head.skeleton, [f.head.sole[0]![1]!, f.head.sole[1]![1]!], this.sex), this.ground, this.who, this.town.waters && new Swim(this.town.waters, how(), this.sex, f.head.skeleton[0]!.at[1], f.head.eyes[0]![1] - 0.10));
   }
   async groom(style: string): Promise<void> {
     const f = await load<HairHead>(`hair-${this.sex}-${style}`), S = f.head.strands, f32 = (s: Span): Float32Array => f.at(Float32Array as never, s, 4) as Float32Array, P = f32(S.points), out = f32(S.out), root = f32(S.root), ids = f.at(Uint16Array as never, S.ids, 2) as Uint16Array, w = f32(S.weights), mv = f32(S.moves), firm = f32(S.firm), n = P.length / 3, points = new Float32Array(n * 4);
@@ -70,7 +76,7 @@ export class Person {
     const k = 1 / s.tall; this.skirt.multiply(this.back.set(sx, -D.x * k, 0, D.x * s.top * k, 0, 1 - D.y * k, 0, D.y * s.top * k, 0, -D.z * k, sz, mz * (1 - sz) + D.z * s.top * k, 0, 0, 0, 1));
   }
   /** Put her down somewhere: no wind of the journey in her hair. */
-  place(at: THREE.Vector3, yaw: number): void { this.at.copy(at); this.yaw = yaw; this.speed.set(0, 0, 0); this.jumped = true; this.sink = 0; for (const f of this.planted) { f.on = false; f.rise = f.step = f.tip = f.back = 0; f.floor = at.y; f.last.copy(at); f.off.set(0, 0, 0); } this.walker.place(at, yaw); }
+  place(at: THREE.Vector3, yaw: number): void { this.at.copy(at); this.yaw = yaw; this.speed.set(0, 0, 0); this.jumped = true; this.sink = 0; for (const f of this.planted) { f.on = false; f.rise = f.step = f.tip = f.back = 0; f.floor = at.y; f.last.copy(at); f.off.set(0, 0, 0); } this.walker.place(at, yaw); this.melting = 0; this.wasIn = false; this.through.fill(NaN); this.splashes.length = 0; }
 
   /** The material last found underfoot. */ private on = "";
   /** A foot has come down: for sound, dust and prints. */ onStep: ((s: { foot: number; at: THREE.Vector3; made: Foot; speed: number }) => void) | null = null;
@@ -115,6 +121,7 @@ export class Person {
   /** One frame on. `gaze` is where the eyes point, so the head can go part of the way with them. */
   step(dt: number, gaze: { x: number; y: number }): void {
     const w = this.walker, S = this.body.head.skeleton; w.step(dt); this.at.copy(w.at); this.yaw = w.yaw; this.speed.copy(w.vel); this.t += dt; const p = w.shown; for (let b = 0; b < BONES; b++) this.L[b]!.fromArray(p.local as unknown as number[], b * 4).normalize();
+    const s = w.swim, swims = Boolean(s?.on); if (swims) { this.swimming(dt, s!); this.settle(dt, true); return; } if (this.wasIn) for (const f of this.planted) { f.on = false; f.step = f.tip = f.back = 0; f.floor = this.at.y; f.off.set(0, 0, 0); }
     if (this.sex === "m") this.manly();
     this.look.x += (THREE.MathUtils.clamp(gaze.x, -0.9, 0.9) * 0.55 - this.look.x) * (1 - Math.exp(-3.4 * dt)); this.look.y += (-gaze.y * 0.5 - this.look.y) * (1 - Math.exp(-3.4 * dt)); // Standing, a head goes where its owner is looking, not where the recorded one did.
     const face = P1.set(0, 0, 1); for (const b of [4, 3, 2, 1, 0]) face.applyQuaternion(this.L[b]!); this.heed += ((w.idle && !w.act ? 0.92 : 0) - this.heed) * (1 - Math.exp(-4 * dt)); const sx = Math.atan2(face.x, face.z), sy = -Math.asin(THREE.MathUtils.clamp(face.y, -1, 1)); const level = Math.max(this.heed, w.act ? 0 : 0.8); /* On the move people look where they are going, not at the sky. */ this.left.set(sx * (1 - this.heed), sy * (1 - level));
@@ -135,10 +142,53 @@ export class Person {
       const short = (): number => { const flat = Math.hypot(to.x - hip.x, to.z - hip.z); return Math.max(0, hip.y + this.sink - to.y - Math.sqrt(Math.max(0, long * long - flat * flat))); }, most = down && !w.idle ? THREE.MathUtils.clamp(short() / 0.13, 0, 0.6) : 0; f.tip += (most - f.tip) * (1 - Math.exp(-14 * dt));
       if (f.tip > 0.005) { const ball = P3.copy(toe).sub(ankle).add(V2.set(Math.sin(this.yaw) * f.back, 0, Math.cos(this.yaw) * f.back)), turn = Q1.setFromAxisAngle(V1.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw)), f.tip); to.add(ball).sub(ball.applyQuaternion(turn)); this.Q[leg + 2]!.premultiply(turn); }
       deep = Math.max(deep, short()); this.reach(leg, to, 1); }
-    this.sink += ((w.loose ? 0 : Math.min(0.3, deep)) - this.sink) * (1 - Math.exp(-10 * dt)); this.still += ((w.idle && !w.act ? 1 - w.speaking : 0) - this.still) * (1 - Math.exp(-5 * dt)); if (w.act !== "climb") for (const k of [0, 1] as const) this.arm(k); if (w.grip > 0.01) for (const k of [0, 1]) this.reach(k ? 10 : 6, w.hands[k]!, w.grip);
-    for (let b = 0; b < BONES; b++) { const a = S[b]!.at, m = this.bones[b]!; m.compose(this.J[b]!, this.Q[b]!, ONE); m.multiply(OFF.makeTranslation(-a[0], -a[1], -a[2])); }
-    this.root.matrix.makeRotationY(this.yaw).setPosition(this.at); for (const m of this.root.children) { m.matrix.copy(this.root.matrix); m.matrixWorld.copy(this.root.matrix); } const e = this.body.head.eyes; this.eyes.set((e[0]![0] + e[1]![0]) / 2, (e[0]![1] + e[1]![1]) / 2, (e[0]![2] + e[1]![2]) / 2).applyMatrix4(this.bones[4]!);
+    this.sink += ((w.loose ? 0 : Math.min(0.3, deep)) - this.sink) * (1 - Math.exp(-10 * dt)); this.still += ((w.idle && !w.act ? 1 - w.speaking : 0) - this.still) * (1 - Math.exp(-5 * dt)); if (w.act !== "climb") for (const k of [0, 1] as const) this.arm(k); if (s && s.depth > 0.5 && !w.act) this.wading(dt, s); if (w.grip > 0.01) for (const k of [0, 1]) this.reach(k ? 10 : 6, w.hands[k]!, w.grip);
+    this.settle(dt, false);
   }
+  /** Whatever moved them: melt what a change between walking and swimming would make jump, and say where every bone is. */
+  private settle(dt: number, swims: boolean): void {
+    const S = this.body.head.skeleton; if (dt > 0) this.carry(dt, swims);
+    for (let b = 0; b < BONES; b++) { const a = S[b]!.at, m = this.bones[b]!; m.compose(this.J[b]!, this.Q[b]!, ONE); m.multiply(OFF.makeTranslation(-a[0], -a[1], -a[2])); }
+    this.root.matrix.makeRotationY(this.yaw).setPosition(this.at); for (const m of this.root.children) { m.matrix.copy(this.root.matrix); m.matrixWorld.copy(this.root.matrix); } const e = this.body.head.eyes; this.eyes.set((e[0]![0] + e[1]![0]) / 2, (e[0]![1] + e[1]![1]) / 2, (e[0]![2] + e[1]![2]) / 2).applyMatrix4(this.bones[4]!); if (dt > 0) this.splash(dt);
+  }
+  private readonly shape0: Pose = pose(); private readonly shape1: Pose = pose(); private readonly shape2: Pose = pose(); private readonly melt = new Seam(); private melting = 0; private wasIn = false;
+  private carry(dt: number, swims: boolean): void {
+    if (!this.walker.swim) return; const S = this.body.head.skeleton, { Q, J } = this, now = this.shape0; for (let b = 0; b < BONES; b++) { const p = S[b]!.parent; (p < 0 ? Q1.copy(Q[b]!) : Q1.copy(Q[p]!).invert().multiply(Q[b]!)).normalize().toArray(now.local as unknown as number[], b * 4); } now.hip = J[0]!.y; now.px = J[0]!.x - this.at.x; now.pz = J[0]!.z - this.at.z;
+    if (swims !== this.wasIn && !this.jumped) { this.melt.start(this.shape1, this.shape2, now, now, dt, 0.2); this.melting = 1.4; } this.wasIn = swims; this.jumped = false;
+    if (this.melting > 0) { this.melting -= dt; this.melt.apply(now, dt); for (let b = 0; b < BONES; b++) this.L[b]!.fromArray(now.local as unknown as number[], b * 4); Q[0]!.copy(this.L[0]!); J[0]!.set(this.at.x + now.px, now.hip, this.at.z + now.pz); this.fk(); }
+    copyPose(this.shape1, this.shape2); copyPose(now, this.shape1);
+  }
+  private readonly held = [0, 0]; private readonly kept = [0, 0];
+  /** A swimmer's pose is whole as it comes (swim.ts). What is left is the water's true top, over each hand and foot: an arm that is to come over it clears it, and one that is to pull is in it. */
+  private swimming(dt: number, s: Swim): void {
+    const S = this.body.head.skeleton, { J, Q } = this, W = this.town.waters!, ease = (r: number): number => 1 - Math.exp(-r * dt); J[0]!.set(this.at.x, this.at.y + S[0]!.at[1] + this.walker.shown.hip, this.at.z); Q[0]!.setFromAxisAngle(UP, this.yaw).multiply(this.L[0]!); this.fk(); this.sink = this.still = 0; this.look.multiplyScalar(Math.exp(-4 * dt)); this.left.set(0, 0);
+    for (const k of [0, 1] as const) {
+      const a = k ? 10 : 6, side = k ? -1 : 1, H = J[a + 2]!, tip = P1.copy(H).sub(J[a + 1]!).normalize().multiplyScalar(0.17).add(H), top = W.level(tip.x, tip.z) ?? s.level, h = s.hand(k); let by = 0;
+      if (!s.diving) { const need = top + 0.05 + 0.09 * Math.sin(Math.PI * Math.min(1, h.share / 0.34)); by = Math.max(0, need - Math.min(H.y, tip.y)) * h.over - Math.max(0, Math.max(tip.y, H.y - 0.03) - (top - 0.045)) * (1 - Math.max(h.over, s.share.crawl > 0.02 ? 1 - THREE.MathUtils.smoothstep(h.share, 0.35, 0.42) * (1 - THREE.MathUtils.smoothstep(h.share, 0.93, 1)) : 0)); }
+      this.held[k]! += (THREE.MathUtils.clamp(by, -0.45, 0.4) - this.held[k]!) * ease(22); const to = P2.copy(H); to.y += this.held[k]!; for (const [t, r] of [[0, 0.03], [0.09, 0.03]] as const) if (this.outOf(P3.copy(to).addScaledVector(P4.copy(tip).sub(H), t / 0.17), r, side, A5)) to.add(A5); if (to.distanceToSquared(H) > 1e-7) this.reach(a, to, 1);
+      const leg = k ? 16 : 13, F = J[leg + 2]!, toe = this.carried(leg + 2, this.body.head.sole[k]![1]!, P1), over = Math.max(toe.y, F.y) - ((W.level(toe.x, toe.z) ?? s.level) + 0.035 * s.share.crawl - 0.03), want = s.diving ? 0 : THREE.MathUtils.clamp(over, 0, 0.35), g = this.ground.under(P3.copy(toe).setY(Math.max(toe.y, this.J[0]!.y) + 0.2), Math.max(toe.y, this.J[0]!.y) + 0.2, 4), deep = g === null ? 0 : Math.max(0, g + 0.04 - Math.min(toe.y, F.y - 0.06)); this.kept[k]! += (Math.min(0.5, deep) - want - this.kept[k]!) * ease(18); if (Math.abs(this.kept[k]!) > 1e-4) { const to = P2.copy(F); to.y += this.kept[k]!; this.reach(leg, to, 1); }
+    }
+  }
+  private readonly arms = [0, 0];
+  /** Wading: elbows out and hands lifted clear as the water comes up to them, laid on it once it is at the ribs. */
+  private wading(dt: number, s: Swim): void {
+    const { J } = this, W = this.town.waters!, hip = J[0]!.y, high = THREE.MathUtils.smoothstep(s.level - hip, -0.28, 0.02), yaw = Q3.setFromAxisAngle(UP, this.yaw); for (const k of [0, 1] as const) {
+      this.arms[k]! += (high - this.arms[k]!) * (1 - Math.exp(-4 * dt)); const w = this.arms[k]!; if (w < 0.01) continue; const a = k ? 10 : 6, side = k ? -1 : 1, S = J[a]!, H = J[a + 2]!, l = J[a + 1]!.distanceTo(S) + H.distanceTo(J[a + 1]!), swing = P1.copy(H).sub(S).applyQuaternion(Q2.copy(yaw).invert()), wide = this.sex === "m" ? 0.66 : 0.56, to = P2.set(side * l * wide, 0, l * (0.42 + 0.35 * THREE.MathUtils.clamp(swing.z / l, -0.6, 0.6))).applyQuaternion(yaw).add(S), top = W.level(to.x, to.z) ?? s.level; to.y = THREE.MathUtils.clamp(top + 0.09 - 0.05 * THREE.MathUtils.smoothstep(s.level - hip, 0.1, 0.35) + 0.02 * Math.sin(this.t * 2.3 + k * 2), S.y - l * 0.9, S.y + 0.05);
+      /* The elbow is asked out first, and both bones turned to where it went. */ const E = J[a + 1]!, l1 = E.distanceTo(S), l2 = H.distanceTo(E), u = A1.copy(E).sub(S).normalize(), f = A2.copy(H).sub(E).normalize(), u2 = A3.copy(u).addScaledVector(P3.set(side, 0.15, -0.15).applyQuaternion(yaw), 0.45 * w).normalize(), was = P4.copy(f); this.Q[a]!.premultiply(Q1.setFromUnitVectors(u, u2)); E.copy(S).addScaledVector(u2, l1); const f2 = A4.copy(H).sub(E).normalize(); this.Q[a + 1]!.premultiply(Q1.setFromUnitVectors(f, f2)); H.copy(E).addScaledVector(f2, l2); this.reach(a, to, w); Q1.setFromUnitVectors(was, P3.copy(H).sub(E).normalize()); this.Q[a + 2]!.premultiply(Q1);
+    }
+  }
+  /** The last few times part of them went in or out of the water, newest last. */ readonly splashes: Splash[] = []; onSplash: ((s: Splash) => void) | null = null; private readonly through = new Float32Array(32).fill(NaN);
+  get wet(): Wet { const w = this.walker, s = w.swim; return { state: !s || (s.depth < 0.05 && !s.on) ? "dry" : s.on ? "swim" : "wade", under: Boolean(s?.under), depth: s?.depth ?? 0, level: s?.level ?? 0, breath: s?.breath ?? 1, stroke: s ? { ...s.share } : { tread: 0, breast: 0, crawl: 0 }, through: s ? (s.on ? new THREE.Vector3(w.vel.x, s.vy - s.flow.y, w.vel.z) : new THREE.Vector3(w.vel.x - s.flow.x, 0, w.vel.z - s.flow.z)) : new THREE.Vector3() }; }
+  private splash(dt: number): void {
+    const s = this.walker.swim, T = this.through; if (!s || (!s.on && s.depth < 0.03 && s.deep < 0.03)) { if (s) s.under = false; if (T[0] === T[0]) T.fill(NaN); return; } const W = this.town.waters!, { J } = this, look = (i: number, part: Splash["part"], side: 0 | 1, p: THREE.Vector3, big: number): void => {
+      const top = W.level(p.x, p.z), o = i * 4, h = top === null ? NaN : p.y - top, was = T[o]!, vx = (p.x - T[o + 1]!) / dt, vy = (h - was) / dt, vz = (p.z - T[o + 2]!) / dt, last = T[o + 3]!; T[o] = h; T[o + 1] = p.x; T[o + 2] = p.z; if (last !== last) { T[o + 3] = 9; return; } T[o + 3] = last + dt; if (!(was > 0 !== h > 0) || h !== h || was !== was || last < 0.12) return; T[o + 3] = 0;
+      const fast = Math.hypot(vy, 0.45 * Math.hypot(vx - s.flow.x, vz - s.flow.z)), e: Splash = { part, side, at: new THREE.Vector3(p.x, top!, p.z), strength: THREE.MathUtils.clamp((fast * big) / 5, 0.02, 1) * (h > 0 ? 0.5 : 1), entry: h <= 0, speed: new THREE.Vector3(vx - s.flow.x, vy, vz - s.flow.z), time: W.sea?.time ?? this.t }; this.splashes.push(e); if (this.splashes.length > 24) this.splashes.shift(); this.onSplash?.(e); };
+    for (const k of [0, 1] as const) { const a = k ? 10 : 6, l = k ? 16 : 13, H = J[a + 2]!; look(k, "hand", k, P1.copy(H).sub(J[a + 1]!).normalize().multiplyScalar(0.12).add(H), 0.8); look(2 + k, "foot", k, this.carried(l + 2, this.body.head.sole[k]![1]!, P1), 1); look(4 + k, "knee", k, P1.copy(J[l + 1]!), 1.4); } look(6, "body", 0, P1.copy(J[1]!), 3); look(7, "head", 0, P1.copy(this.eyes), 1.4); const top = W.level(this.eyes.x, this.eyes.z); s.under = top !== null && this.eyes.y < top - 0.02;
+  }
+  /** What the water does to hair and cloth, in the corners a bone's matrix has no use for (people.wgsl.ts, WATER): how high it stands over everybody's lowest, and which way it goes. */
+  soak(heads: Float32Array, o: number): void { const s = this.walker.swim, on = s && (s.on || s.depth > 0.05); heads[o + 3] = on ? s.level + 1000 : 0; heads[o + 7] = on ? s.flow.x : 0; heads[o + 11] = on ? s.flow.z : 0; }
+  /** How wet the water has made them, 0 to 1. */
+  get soaked(): number { const s = this.walker.swim; return !s ? 0 : s.on ? (s.under || s.share.crawl > 0.3 ? 1 : 0.85) : 0.5 * THREE.MathUtils.smoothstep(s.depth, 0.95, 1.3); }
   /** A nod on a stressed word, -1 to 1 (town/speech.ts). */ beat = 0;
   /** The ground a skirt may come down on, in two rows along the way she faces (people.wgsl.ts, groundAt). */ private readonly under = new Float32Array(16).fill(-1e4);
   private feel(): void {

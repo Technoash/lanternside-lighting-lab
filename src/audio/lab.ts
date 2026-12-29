@@ -37,5 +37,6 @@ export class LabSound {
     for (const k in values) a.value(k, values[k]); if (!(a.context instanceof AudioContext) || a.context.state === "running") this.scene?.frame(at, dt, values); a.update();
     const ms = performance.now() - t0; this.ms += (ms - this.ms) * 0.02; this.worst = Math.max(this.worst * 0.999, ms);
   }
+  splash(at: { x: number; y: number; z: number }, hard: number): void { if (this.scene && this.engine) this.engine.cue("swim-splash", { at: { x: at.x, y: at.y, z: at.z }, values: { hard } }); }
   step(s: Step, who: Someone): void { this.scene?.step(s, who); }
 }

@@ -11,7 +11,7 @@ export class People {
   constructor(gpu: Gpu, private readonly F: GPUBuffer) {
     const d = (this.d = gpu.device), make = (n: string, l: string[], c: string): Kernel => new Kernel(d, n, l, c); this.bones = d.createBuffer({ size: W.BONE_ROWS * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     this.k = {
-      goal: make("cloth goal", ["net0<array<vec4f>", "bones<array<mat4x4f>", "goal=array<vec4f>"], W.NET_GOAL), step: make("cloth step", ["F", "goal<array<vec4f>", "now=array<vec4f>", "was=array<vec4f>"], W.NET_STEP), hold: make("cloth hold", ["net0<array<vec4f>", "bones<array<mat4x4f>", "goal<array<vec4f>", "src<array<vec4f>", "dst=array<vec4f>"], W.NET_HOLD),
+      goal: make("cloth goal", ["net0<array<vec4f>", "bones<array<mat4x4f>", "goal=array<vec4f>"], W.NET_GOAL), step: make("cloth step", ["F", "net0<array<vec4f>", "goal<array<vec4f>", "now=array<vec4f>", "was=array<vec4f>"], W.NET_STEP), hold: make("cloth hold", ["net0<array<vec4f>", "bones<array<mat4x4f>", "goal<array<vec4f>", "src<array<vec4f>", "dst=array<vec4f>"], W.NET_HOLD),
       pose: make("pose", ["F", "rest<array<vec4f>", "bind<array<vec4u>", "aux<array<vec4u>", "bones<array<mat4x4f>", "goal<array<vec4f>", "now<array<vec4f>", "posed=array<vec4f>"], W.POSE), drape: make("drape", ["bind<array<vec4u>", "aux<array<vec4u>", "cloth<array<u32>", "posed=array<vec4f>"], W.DRAPE),
     }; this.ready = Promise.all(Object.values(this.k).map((k) => k.ready));
   }
@@ -34,7 +34,7 @@ export class People {
   step(part: Part, e: GPUCommandEncoder, bones: Float32Array, jump: boolean): void {
     const b = this.b; if (!b) return; this.d.queue.writeBuffer(this.bones, 0, bones as Float32Array<ArrayBuffer>); const { F } = this, k = this.k, groups = Math.ceil(this.points / 64); [b.posed, b.before] = [b.before, b.posed];
     part("people", (p) => {
-      k.goal!.run(p, { net0: b.net, bones: this.bones, goal: b.goal }, groups); k.step!.run(p, { F, goal: b.goal, now: b.now, was: b.was }, groups);
+      k.goal!.run(p, { net0: b.net, bones: this.bones, goal: b.goal }, groups); k.step!.run(p, { F, net0: b.net, goal: b.goal, now: b.now, was: b.was }, groups);
       for (let i = 0; i < HOLDS; i++) k.hold!.run(p, { net0: b.net, bones: this.bones, goal: b.goal, src: i % 2 ? b.spare : b.now, dst: i % 2 ? b.now : b.spare }, groups);
       const all = Math.ceil(this.verts / 64); k.pose!.run(p, { F, rest: b.rest, bind: b.bind, aux: b.aux, bones: this.bones, goal: b.goal, now: b.now, posed: b.posed }, all); k.drape!.run(p, { bind: b.bind, aux: b.aux, cloth: b.cloth, posed: b.posed }, Math.ceil(this.cloths / 64));
     });

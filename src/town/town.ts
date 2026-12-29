@@ -1,5 +1,6 @@
 // The streamed town: tiles arrive nearest first, are drawn, traced and collided
 // with, and are given back when they fall out of range.
+import type { Waters } from "./water.js";
 import * as THREE from "three";
 import { MeshBVH } from "three-mesh-bvh";
 import type { Placed, RayScene } from "../engine/rays/rayScene.js";
@@ -144,6 +145,7 @@ export class Town {
     for (const t of this.tiles.values()) { if (!t.collision) continue; this.ray.set(o, d); if (!t.collision.box.containsPoint(o) && (!this.ray.intersectBox(t.collision.box, hit) || hit.distanceTo(o) > far)) continue; const h = t.collision.bvh.raycastFirst(this.ray, THREE.DoubleSide); if (h && h.distance < far && (!best || h.distance < best.distance)) best = { distance: h.distance, normal: h.face!.normal.clone(), mat: t.collision.made.find((m) => h.faceIndex! < m.end)?.mat ?? "" }; }
     return best;
   }
+  /** What there is to wade and swim in. */ waters: Waters | null = null;
   /** Everything on wheels (vehicles.ts), so that nobody walks through a car. */ blocks: Block[] = []; /** Street furniture and trees. */ readonly solids = new Solids(); /** Everybody afoot: nobody walks through them either, nor drives. */ bodies: Body[] = [];
   /** How high what is under a point is, furniture and all, and what it is made of. */
   floor(x: number, z: number, from: number, reach: number): { y: number; mat: string } | null { const h = this.cast(this.o.set(x, from, z), DOWN, reach), on = this.solids.under(x, z, from, reach); return on && (!h || on.top > from - h.distance) ? { y: on.top, mat: on.mat } : h ? { y: from - h.distance, mat: h.mat } : null; }

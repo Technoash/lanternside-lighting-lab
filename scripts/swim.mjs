@@ -1,0 +1,40 @@
+// Both people walk in off a beach, swim out, wait, swim fast, dive until their breath is gone, and come back to land; he in a rougher sea.
+//   node scripts/swim.mjs     WORLD and PORT as elsewhere; a world whose sea has no waves (no sea.bin) has nothing to check
+import { chromium } from "playwright";
+const b = await chromium.launch({ channel: "chrome", headless: true, args: ["--enable-unsafe-webgpu", "--enable-gpu", "--use-angle=metal", "--ignore-gpu-blocklist"] }), p = await b.newPage({ viewport: { width: 480, height: 270 } }); p.setDefaultTimeout(240000); let bad = 0;
+p.on("pageerror", (e) => { bad++; console.log("PAGE", e.message); }); const say = (ok, t) => { if (!ok) bad++; console.log(ok ? "ok  " : "FAIL", t); };
+await p.goto(`http://localhost:${process.env.PORT ?? 5180}/#${process.env.WORLD ?? "lanternside"}`); await p.waitForFunction(() => window.proto && document.getElementById("load").parentElement.hidden);
+const r = await p.evaluate(async () => {
+  const q = proto, sea = q.sea; if (!sea) return null; q.pause(true); q.setWeather("dry"); q.crowd.on = false; const V = q.car.root.position.constructor, B = sea.bed, dt = 1 / 60, W = q.waters, home = q.people[0].at.clone();
+  // The nearest open beach: dry sand, and from there out to sea a slope that only goes down, to well out of their depth.
+  const at = (x, z) => { const i = Math.round((x - B.x0) / B.cell), j = Math.round((z - B.z0) / B.cell); return i < 0 || j < 0 || i >= B.nx || j >= B.nz ? null : (j * B.nx + i) * 3; }, found = [];
+  for (let j = 4; j < B.nz - 4; j++) for (let i = 4; i < B.nx - 4; i++) { const x = B.x0 + i * B.cell, z = B.z0 + j * B.cell, h = B.data[at(x, z)] / 100; if (h < 0.6 || h > 1.1) continue; let last = h, ok = true, open = 0, deep = 0; for (let d = 4; d <= 130 && ok; d += 4) { const o = at(x - B.way[0] * d, z - B.way[1] * d); if (o === null) { ok = false; break; } const y = B.data[o] / 100; if (y > last + 0.15 || (d >= 32 && y > -0.05)) ok = false; if (d === 80) open = B.data[o + 2] / 1000; last = y; if (y < -3 && !deep) deep = d; } if (ok && deep && open > 0.6) found.push([Math.hypot(x - home.x, z - home.z), x, z, deep]); }
+  found.sort((a, c) => a[0] - c[0]); if (!found.length) return { beach: null }; const out = { beach: null, who: [] }, sway = Math.atan2(-B.way[0], -B.way[1]);
+  const stay = async (x, z) => { q.v.camera.position.set(x, 6, z); for (let i = 0; i < 300; i++) { q.town.stream(q.v.camera.position); await new Promise((r) => setTimeout(r, 15)); if (i > 10 && q.town.idle) break; } };
+  let start = null; for (const [, x, z] of found.filter((_, i) => i % 6 === 0).slice(0, 12)) { await stay(x, z); const f = q.town.floor(x, z, 30, 60), g = q.town.floor(x - B.way[0] * 40, z - B.way[1] * 40, 30, 60); if (f && g && Math.abs(f.y - B.data[at(x, z)] / 100) < 0.35 && g.y < -0.8) { start = [x, z, f.y]; break; } } if (!start) return out; out.beach = start;
+  for (const who of [0, 1]) {
+    const me = q.people[who], w = me.walker, s = w.swim; await stay(start[0], start[1]); sea.size = who ? 1.6 : 1; me.place(new V(start[0], start[2], start[1]), sway); q.controls.mode = who ? "him" : "her"; q.controls.cut(); me.splashes.length = 0; q.v.clockNow = 100;
+    const R = { nan: 0, quick: 0, where: "", shook: 0, sunk: 0, near: 9, swaps: 0, out: 0, home: 0, tread: [], under: 0, deepest: 0, down: 0, up: null, breath: 1, cam: 9, passes: 0, hands: 0, blur: 0, frames: 0 }; let old = null, was = false, side = null; const sole = new V(); me.onSplash = (e) => { if (e.part === "hand" && e.entry) R.hands++; };
+    const run = (name, most, keys, back, each) => { let t = 0; for (; t < most; t += dt) {
+      q.controls.keys.clear(); for (const k of keys) q.controls.keys.add(k); q.controls.yaw = sway + (back ? 0 : Math.PI); q.tick(dt); q.v.clockNow += dt; R.frames++; const J = me.J.map((j) => j.clone()), n = [...J.flatMap((j) => j.toArray()), me.at.x, me.at.y, me.at.z]; if (!n.every(Number.isFinite)) { R.nan++; return t; }
+      // Limbs against the hips, so what is asked is how they move and not how fast somebody goes; then the hips.
+      if (old) { let v = J[0].distanceTo(old[0]) / dt * 2; for (let i = 1; i < J.length; i++) v = Math.max(v, J[i].clone().sub(J[0]).distanceTo(old[i].clone().sub(old[0])) / dt); if (v > R.quick) { R.quick = v; R.where = `${name} ${t.toFixed(1)}`; } } old = J;
+      if (s.on !== was) { R.swaps++; was = s.on; } if (s.depth > 0.05 && !w.act) for (const k of [0, 1]) { me.carried(k ? 18 : 15, me.body.head.sole[k][1], sole); const g = q.town.floor(sole.x, sole.z, sole.y + 0.7, 5); if (g) R.sunk = Math.max(R.sunk, g.y - sole.y); }
+      const c = q.v.camera.position, top = W.level(c.x, c.z); if (top !== null) { const d = c.y - top; R.cam = Math.min(R.cam, Math.abs(d) < 0.12 ? 0 : 9); if (Math.abs(d) < 0.12) R.blur++; if (side !== null && d > 0 !== side) R.passes++; side = d > 0; }
+      if (each?.(t)) return t; } return most; }, eyes = () => me.eyes.y - (W.level(me.eyes.x, me.eyes.z) ?? -99);
+    R.out = run("out", 90, ["KeyW"], false, () => s.on && s.depth > 2.6);
+    run("settle", 4, [], false); const from = me.at.clone(), push = new V(); R.treads = run("tread", 24, [], false, () => { push.addScaledVector(s.flow, dt); R.tread.push([s.level, me.J[0].y, eyes(), Math.hypot(me.at.x - from.x - push.x, me.at.z - from.z - push.z), Math.hypot(me.at.x - from.x, me.at.z - from.z)]); return false; });
+    const a = me.at.clone(); R.fastFor = run("fast", 8, ["KeyW", "ShiftLeft"], false); R.fast = me.at.distanceTo(a) / 8; R.hands0 = R.hands;
+    run("dive", 5, ["KeyW", "KeyQ"], false, () => { const e = eyes(); R.deepest = Math.min(R.deepest, e); if (e < 0) R.under++; return false; }); R.down = run("breath", 40, ["KeyQ"], false, () => { R.breath = Math.min(R.breath, s.breath); return s.breath < 0.25 && eyes() > 0.02; });
+    R.home = run("home", 150, ["KeyW"], true, () => !s.on && s.depth === 0 && me.at.y > 0.5); R.dry = !s.on && s.depth === 0; run("stand", 1.5, [], true); R.list = me.splashes.length; out.who.push(R); me.onSplash = null;
+  } sea.size = 1; return out;
+});
+if (!r) console.log("no moving sea in this world: nothing to check"); else if (!r.beach) say(false, "no beach found to walk in from"); else for (const [i, R] of r.who.entries()) {
+  const n = i ? "he " : "she", range = (k) => { const v = R.tread.map((t) => t[k]); return Math.max(...v) - Math.min(...v); }, end = R.tread.at(-1), sum = (f) => R.tread.reduce((a, t) => a + f(t), 0) / R.tread.length, over = R.tread.filter((t) => t[2] > 0).length / R.tread.length;
+  say(R.nan === 0, `${n} every joint a number in ${R.frames} frames`); say(R.quick < 9, `${n} no joint faster than ${R.quick.toFixed(1)} m/s (${R.where})`); say(R.sunk < 0.06, `${n} a foot at most ${(R.sunk * 100).toFixed(1)} cm into the bed`);
+  say(R.out < 90, `${n} out of their depth after ${R.out.toFixed(0)} s`); say(range(1) > 0.7 * range(0), `${n} lifted ${range(1).toFixed(2)} m by water moving ${range(0).toFixed(2)} m`); say(end[3] < 0.35 * Math.max(...R.tread.map((t) => t[4])) + 0.5 && Math.max(...R.tread.map((t) => t[4])) > 0.3, `${n} carried up to ${Math.max(...R.tread.map((t) => t[4])).toFixed(2)} m, ${end[3].toFixed(2)} m off where the flow alone would take them`);
+  say(over > 0.97, `${n} eyes over the water ${(over * 100).toFixed(0)}% of the time treading it, ${(sum((t) => t[2]) * 100).toFixed(0)} cm on the whole`); say(R.fast > 0.9 && R.hands0 >= 6, `${n} ${R.fast.toFixed(2)} m/s flat out, hands in ${R.hands0} times`);
+  say(R.deepest < -0.8, `${n} dived to ${(-R.deepest).toFixed(1)} m, eyes under`); say(R.down < 40 && R.breath > 0.05, `${n} came up by themselves after ${(5 + R.down).toFixed(0)} s, with ${(R.breath * 100).toFixed(0)}% of a breath left`); say(R.dry && R.home < 150, `${n} back on dry land in ${R.home.toFixed(0)} s`); say(R.swaps <= 4, `${n} changed between standing and swimming ${R.swaps} times`);
+  say(R.blur < 0.03 * R.frames, `${n} camera at the very top of the water in ${((100 * R.blur) / R.frames).toFixed(1)}% of frames, through it ${R.passes} times`);
+}
+await b.close(); process.exit(bad ? 1 : 0);

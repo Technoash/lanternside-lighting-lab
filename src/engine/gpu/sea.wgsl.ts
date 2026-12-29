@@ -68,6 +68,8 @@ fn wasPlace(q: vec2f, k: i32) -> vec2f { return ((q - F.seaWas[k].xy) / F.seaWas
     // White is made on the front of a wave that is falling over, and by wind where the sea is steep. It thins out behind.
     let made = s.y * smoothstep(0.12, 0.75, rise) * smoothstep(-0.12, 0.10, s.x) + smoothstep(0.30, 0.55, length(lean)) * 0.5 + /* and all along the edge of what runs up the sand */ s.y * smoothstep(0.005, 0.05, rise) * (1.0 - smoothstep(0.02, 0.09, s.x - s.w)) * 0.8; let thin = 1.0 - smoothstep(0.0, 0.5, s.x - s.w); foam = max(old * exp(-dt / mix(4.6, 2.4, thin)), saturate(made)) * mix(exp(-dt / 0.5), 1.0, covered); wet = max(covered, oldWet * exp(-dt / 45.0));
   }
+  // Whatever has stirred the water since the last frame: hands, feet, a hull. It is drawn as foam, and dies away as foam does.
+  if (k < 2 && covered > 0.0) { let n = u32(stirs[0].x); for (var i = 1u; i <= n; i++) { let e = stirs[i]; let d = distance(q, e.xy) / e.z; if (d < 1.0) { foam = max(foam, e.w * (1.0 - d * d)); } } }
   if (s.w > 3.0) { lean = vec2f(0.0); foam = 0.0; wet = 0.0; }
   textureStore(oSea, at, vec4f(s.x, lean, foam)); textureStore(oShore, at, vec4f(s.w, wet, before, s.y));
 }`;
