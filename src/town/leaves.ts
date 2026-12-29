@@ -3,9 +3,11 @@
 // done as a tile is unpacked, before the rays' structure is built, so what is drawn and what a ray meets are the same leaves.
 import type { Quant } from "../engine/rays/format.js";
 import type { Part } from "./types.js";
-const STRIDE = 16, LUMP = "furniture.foliage", LEAF = "furniture.leaves", /** Of a lump itself (materials.ts). */ COLOUR = [0.2, 0.27, 0.1] as const;
+const STRIDE = 16, LUMP = "furniture.foliage", LEAF = "furniture.leaves", FROND = "furniture.frond", /** Of a lump itself (materials.ts). */ COLOUR = [0.2, 0.27, 0.1] as const;
 type V3 = [number, number, number];
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], along = (a: V3, b: V3, k: number): V3 => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k], cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], len = (a: V3): number => Math.hypot(...a), unit = (a: V3): V3 => { const l = len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+/** A direction as a corner keeps it, in two numbers. */
+function packed(n: V3): [number, number] { const l = Math.abs(n[0]) + Math.abs(n[1]) + Math.abs(n[2]); let [x, y] = [n[0] / l, n[1] / l]; if (n[2] < 0) [x, y] = [(1 - Math.abs(y)) * (x >= 0 ? 1 : -1), (1 - Math.abs(x)) * (y >= 0 ? 1 : -1)]; return [Math.round(x * 127), Math.round(y * 127)]; }
 /** The same numbers for the same lump on every visit. */
 function dice(at: V3): () => number { let a = (Math.round(at[0] * 97) * 73856093) ^ (Math.round(at[1] * 97) * 19349663) ^ (Math.round(at[2] * 97) * 83492791); return () => { a = (a + 0x6d2b79f5) >>> 0; let t = Math.imul(a ^ (a >>> 15), a | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 interface Lump { tris: number[]; verts: Set<number>; lo: V3; hi: V3; mid: V3; area: number; colour: V3 }
@@ -28,6 +30,33 @@ function lumpsOf(p: Part, at: (p: Part, v: number) => V3): Lump[] {
   for (const l of out.values()) for (let i = 0; i < 3; i++) { l.mid[i]! /= l.area || 1; l.colour[i]! /= l.area || 1; } return [...out.values()];
 }
 
+/** A palm's leaf comes as a rib in four lengths with a flat sheet down each side, and from below, or in a car's glass, those are black spikes. Here each
+ *  sheet is cut into the narrow leaflets it stands for, which hang a little and lean to the tip; the camera and the rays have the same ones. What is not
+ *  built that way (ferns, blades of grass, a palm's dead skirt) is left alone. */
+const LEAFLETS = 13 /* a side, to each length of the rib */, REACH = 0.62 /* how much of a length one leans on by */;
+export function feathered(parts: Part[], quant: Quant): void {
+  for (const p of parts) {
+    if (p.mat !== FROND) continue; const u = new Uint16Array(p.vertices.buffer, p.vertices.byteOffset, p.vertices.length >> 1), I = p.index, at = (v: number): V3 => [0, 1, 2].map((k) => quant.min[k]! + (u[v * 8 + k]! / 65535) * quant.size[k]!) as V3, near = (a: V3, b: V3): boolean => len(sub(a, b)) < 0.012;
+    // Four triangles are one length of it: two sheets of four corners, and the two corners both have are the rib.
+    interface One { a: V3; b: V3; l: [V3, V3]; r: [V3, V3]; v: number } const sheet = (t: number): number[] | null => { const [a, b, c, d] = [I[t]!, I[t + 1]!, I[t + 2]!, I[t + 5]!]; return I[t + 3] === a && I[t + 4] === c ? [a, b, c, d] : null; }, turned = (o: One): One => ({ ...o, a: o.b, b: o.a, l: [o.l[1], o.l[0]], r: [o.r[1], o.r[0]] });
+    const one = (t: number): One | null => { if (t + 12 > I.length) return null; const p1 = sheet(t), p2 = sheet(t + 6); if (!p1 || !p2) return null; const A = p1.map(at), B = p2.map(at); for (let i = 0; i < 4; i++) { const i2 = (i + 1) % 4; for (let k = 0; k < 4; k++) for (const s of [1, 3]) { const k2 = (k + s) % 4; if (near(A[i]!, B[k]!) && near(A[i2]!, B[k2]!) && len(sub(A[i]!, A[i2]!)) > 0.12) return { a: A[i]!, b: A[i2]!, l: [A[(i + 3) % 4]!, A[(i + 2) % 4]!], r: [B[(k + 4 - s) % 4]!, B[(k2 + s) % 4]!], v: p1[i]! }; } } return null; };
+    const kept: number[] = [], quads: { q: [V3, V3, V3, V3]; v: number; light: number }[] = []; for (let t = 0; t < I.length; ) {
+      const run: One[] = []; for (let s = one(t); s; s = one(t + run.length * 12)) { const e = run[run.length - 1]; if (e) { if (near(e.b, s.b)) s = turned(s); if (!near(e.b, s.a)) { if (run.length > 1) break; if (near(e.a, s.b)) s = turned(s); if (!near(e.a, s.a)) break; run[0] = turned(e); } } run.push(s); }
+      if (run.length < 3) { for (let k = 0; k < 3; k++) kept.push(I[t + k]!); t += 3; continue; } t += run.length * 12;
+      const n = run.length, on = (s: number, w: (q: (typeof run)[0]) => [V3, V3]): V3 => { const i = Math.min(n - 1, Math.floor(s)), [a, b] = w(run[i]!); return along(a, sub(b, a), Math.min(1, s - i)); }, rib = (s: number): V3 => on(s, (q) => [q.a, q.b]), rnd = dice(run[0]!.a);
+      for (const side of ["l", "r"] as const) for (let i = 0; i < n * LEAFLETS; i++) {
+        const s = (i + 0.5) / LEAFLETS, half = 0.46 / LEAFLETS, foot0 = rib(s - half), foot1 = rib(Math.min(n, s + half)), out = Math.min(n, s + REACH * (0.8 + 0.4 * rnd())), edge = on(Math.min(n - 0.02, out), (q) => q[side]), mid = rib(s), tip = along(mid, sub(edge, mid), 0.94 + 0.1 * rnd()); tip[1] -= len(sub(tip, mid)) * (0.10 + 0.10 * rnd());
+        // Widest a third of the way out, then to a point.
+        const way = sub(tip, mid), run_ = unit(sub(foot1, foot0)), wide = len(sub(foot1, foot0)) * 0.62, belly = along(mid, way, 0.42); belly[1] += len(way) * 0.03; quads.push({ q: [foot0, along(belly, run_, wide), tip, along(belly, run_, -wide)], v: run[Math.min(n - 1, Math.floor(s))]!.v, light: 0.86 + 0.26 * rnd() });
+      }
+      // The rib itself, which was the fold between the sheets.
+      for (let i = 0; i < n * 2; i++) { const a = rib(i / 2), b = rib((i + 1) / 2), side = unit(cross(sub(b, a), [0, 1, 0])), w = (k: number): number => 0.016 * (1 - (0.8 * k) / (n * 2)); quads.push({ q: [along(a, side, -w(i)), along(a, side, w(i)), along(b, side, w(i + 1)), along(b, side, -w(i + 1))], v: run[Math.floor(i / 2)]!.v, light: 1.25 }); }
+    }
+    if (!quads.length) continue; const old = p.vertices.length / STRIDE, vertices = new Uint8Array((old + quads.length * 4) * STRIDE), dv = new DataView(vertices.buffer), index = new Uint32Array(kept.length + quads.length * 6); vertices.set(p.vertices); index.set(kept);
+    quads.forEach(({ q, v, light }, i) => { let N = unit(cross(sub(q[1], q[0]), sub(q[3], q[0]))); if (N[1] < 0) N = N.map((x) => -x) as V3; const [nx, ny] = packed(N); q.forEach((c, k) => { const o = (old + i * 4 + k) * STRIDE; vertices.copyWithin(o, v * STRIDE, (v + 1) * STRIDE); for (let j = 0; j < 3; j++) { dv.setUint16(o + j * 2, Math.min(65535, Math.max(0, Math.round(((c[j]! - quant.min[j]!) / quant.size[j]!) * 65535))), true); vertices[o + 8 + j] = Math.min(255, vertices[o + 8 + j]! * Math.sqrt(light)); } dv.setInt8(o + 6, nx); dv.setInt8(o + 7, ny); }); const o = old + i * 4; index.set([o, o + 1, o + 2, o, o + 2, o + 3], kept.length + i * 6); });
+    p.vertices = vertices; p.index = index;
+  }
+}
 /** Leaves for every lump that is a crown, a bush or a potted plant. `far`: fewer and bigger, for the shape a tree is drawn with a long way off. Ivy and window boxes are too thin to be one. */
 export function leafOut(parts: Part[], quant: Quant, far: boolean): Quant {
   const at = (p: Part, v: number): V3 => { const u = new Uint16Array(p.vertices.buffer, v * STRIDE, 3); return [0, 1, 2].map((k) => quant.min[k]! + (u[k]! / 65535) * quant.size[k]!) as V3; }, cards = new Map<string, Card[]>();
@@ -65,8 +94,8 @@ export function leafOut(parts: Part[], quant: Quant, far: boolean): Quant {
     const vertices = new Uint8Array(list.length * 4 * STRIDE), dv = new DataView(vertices.buffer), index = new Uint32Array(list.length * 6);
     list.forEach((c, i) => {
       [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([a, b], k) => {
-        const o = (i * 4 + k) * STRIDE, q = along(along(c.at, c.x, a!), c.y, b!), n = unit(along(unit(sub(q, c.heart)), c.face, 0.5)), l = Math.abs(n[0]) + Math.abs(n[1]) + Math.abs(n[2]); let [nx, ny] = [n[0] / l, n[1] / l]; if (n[2] < 0) [nx, ny] = [(1 - Math.abs(ny)) * (nx >= 0 ? 1 : -1), (1 - Math.abs(nx)) * (ny >= 0 ? 1 : -1)];
-        for (let j = 0; j < 3; j++) { dv.setUint16(o + j * 2, Math.round(((q[j]! - min[j]!) / size[j]!) * 65535), true); dv.setUint8(o + 8 + j, Math.round(Math.sqrt(Math.min(1, c.tint[j]!)) * 255)); } dv.setInt8(o + 6, Math.round(nx * 127)); dv.setInt8(o + 7, Math.round(ny * 127)); dv.setUint8(o + 11, 255);
+        const o = (i * 4 + k) * STRIDE, q = along(along(c.at, c.x, a!), c.y, b!), [nx, ny] = packed(unit(along(unit(sub(q, c.heart)), c.face, 0.5)));
+        for (let j = 0; j < 3; j++) { dv.setUint16(o + j * 2, Math.round(((q[j]! - min[j]!) / size[j]!) * 65535), true); dv.setUint8(o + 8 + j, Math.round(Math.sqrt(Math.min(1, c.tint[j]!)) * 255)); } dv.setInt8(o + 6, nx); dv.setInt8(o + 7, ny); dv.setUint8(o + 11, 255);
         dv.setInt16(o + 12, ((c.cell & 1) + (a! + 1) / 2) * 512, true); dv.setInt16(o + 14, ((c.cell >> 1) + (b! + 1) / 2) * 512, true);
       });
       const v = i * 4; index.set([v, v + 1, v + 2, v + 2, v + 3, v], i * 6);

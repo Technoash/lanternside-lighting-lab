@@ -4,12 +4,12 @@
 import { MeshoptDecoder } from "meshoptimizer";
 import { buildStructure, pack565, type Quant, type Structure } from "../engine/rays/format.js";
 import { hemmed, hems, type Hem } from "./hems.js";
-import { leafOut, regrow, squared, thinned } from "./leaves.js";
+import { feathered, leafOut, regrow, squared, thinned } from "./leaves.js";
 import { CLASS, isClearGlass, isDecal, specOf } from "./materials.js";
 import type { Built, ExtraBox, PackSpec, Part, Request } from "./types.js";
 
 const STRIDE = 16;
-const FORMAT = 17;
+const FORMAT = 18;
 let db: Promise<IDBDatabase | null> | undefined;
 const open = (): Promise<IDBDatabase | null> => (db ??= new Promise((done) => {
   try { const r = indexedDB.open("merrowport-rays", 1); r.onupgradeneeded = () => r.result.createObjectStore("s"); r.onsuccess = () => done(r.result); r.onerror = () => done(null); r.onblocked = () => done(null); } catch { done(null); }
@@ -101,7 +101,7 @@ self.onmessage = async (e: MessageEvent<Request>) => {
       const parts = decode(bytes, spec); if (ends) drowned(parts, spec, ends);
       // Before anything else is made of it, and only for the town itself: a prop has no ground.
       const sewn = collide && rays ? (kept?.[k]?.hems ?? hems(parts, spec, cell)) : []; hemmed(parts, sewn);
-      const own = extra?.length ? addBoxes(parts, spec, extra) : { min: spec.min, size: spec.size }, quant = leafy ? leafOut(parts, own, leafy === "far") : own;
+      const own = extra?.length ? addBoxes(parts, spec, extra) : { min: spec.min, size: spec.size }, quant = leafy ? (feathered(parts, own), leafOut(parts, own, leafy === "far")) : own;
       const src = rays ? traceable(parts, !!leafy) : null, t0 = performance.now();
       let structure: Structure | null = null, collision: Built["collision"] = null, cached = false;
       if (src?.index.length) {

@@ -41,9 +41,11 @@ class Shell {
     });
   }
 }
+/** How far to each side a pane in the top goes. In front it narrows with the roof (SHAPES.crown), so that the pillar beside it is as wide all the way up. */
+const paneHalf = (z: number, g: Shape["glass"]): number => (z > (g[1] + g[2]) / 2 ? 0.62 : (g[3] > 2 ? 0.612 : 0.553) + 0.139 * (g[1] - z));
 /** How far inside a pane a place on the skin is: carPane in gpu/car.wgsl.ts, said again for the rays. `u`, `h`: how far up the window band, and how tall that is. */
 export function paneAt(top: boolean, x: number, z: number, u: number, h: number, g: Shape["glass"]): number {
-  if (top) { const front = z < (g[1] + g[2]) / 2; return Math.min(z - (front ? g[0] : g[2]), (front ? g[1] : g[3]) - z, 0.62 - Math.abs(x) + 0.2 * Math.min(0.4, Math.max(0, g[0] + 0.4 - z))) - 0.035; }
+  if (top) { const front = z < (g[1] + g[2]) / 2; return Math.min(z - (front ? g[0] : g[2]), (front ? g[1] : g[3]) - z, paneHalf(z, g) - Math.abs(x)) - 0.035; }
   if (h <= 0.075) return -1; const up = u * h, down = (1 - u) * h, e = Math.min(up - 0.010, down - 0.020, g[3] - 0.30 - up * 0.95 - z, z - g[0] - 0.16); return Math.min(e, Math.abs(z - 0.30 + up * 0.10) - 0.022, Math.abs(z - g[3] + 0.78 + up * 0.55) - 0.022) - 0.014;
 }
 /** The driver's side, how high the wheel is, and how much higher than in the lowest of them everyone sits. */
@@ -139,9 +141,13 @@ function body(kind: CarKind, bare: boolean, own?: { clear: number[]; back: numbe
   const y = along(S.belt, -0.75) + 0.035, w = along(S.wide, -0.75);
   for (const x of [-1, 1]) {
     // A mirror: rounded like a pebble, its glass set in the back.
-const c: V = [x * (w + 0.12), y + 0.055, -0.70], N = 24, K = 12, turn = x > 0 ? -0.20 : 0.30, q = (v: number, r = 0.62): number => Math.sign(v) * Math.abs(v) ** r, at = (i: number, k: number): V => { const a = (i / N) * Math.PI * 2, b = (k / K) * Math.PI - Math.PI / 2, X = q(Math.cos(a)) * Math.cos(b) ** 0.8 * 0.108, Z = q(Math.sin(b), 0.8) * 0.080; return [c[0] + X, c[1] + q(Math.sin(a)) * Math.cos(b) ** 0.8 * 0.070, c[2] + Math.min(0.030 - X * Math.sin(turn), Z)]; };
+    const c: V = [x * (w + 0.12), y + 0.055, -0.70], N = 24, K = 12, q = (v: number, r = 0.62): number => Math.sign(v) * Math.abs(v) ** r;
+    // Its glass is turned until whoever drives sees along the flank to the horizon in it: half way between the way to the eye and the way back. The shell takes half of that turn. Rounded a little, to show more.
+    const unit = (a: V): V => { const l = Math.hypot(...a); return [a[0] / l, a[1] / l, a[2] / l]; }, eye = unit([DRIVES - c[0], 1.17 + raised(S) - c[1], 0.02 - c[2]]), back = unit([x * 0.115, -0.035, 1]), n: V = [eye[0] + back[0], eye[1] + back[1], eye[2] + back[2]], yaw = Math.atan2(n[0], n[2]) / 2, C = Math.cos(yaw), D = Math.sin(yaw), m: V = [n[0] * C - n[2] * D, n[1], n[0] * D + n[2] * C],
+      plate = (X: number, Y: number): number => 0.0325 - (X * m[0] + Y * m[1]) / m[2] - (X * X + Y * Y) / 2.8, put = (X: number, Y: number, Z: number): V => [c[0] + X * C + Z * D, c[1] + Y, c[2] - X * D + Z * C];
+    const at = (i: number, k: number): V => { const a = (i / N) * Math.PI * 2, b = (k / K) * Math.PI - Math.PI / 2, X = q(Math.cos(a)) * Math.cos(b) ** 0.8 * 0.108, Y = q(Math.sin(a)) * Math.cos(b) ** 0.8 * 0.070; return put(X, Y, Math.min(plate(X, Y) - 0.0025, q(Math.sin(b), 0.8) * 0.080)); };
     for (let i = 0; i < N; i++) for (let k = 0; k < K; k++) s.quad("car.trim", at(i, k), at(i + 1, k), at(i + 1, k + 1), at(i, k + 1));
-    /* Turned to whoever drives. */ const rim = (i: number): V => { const a = (i / N) * Math.PI * 2, X = q(Math.cos(a), 0.55) * 0.092; return [c[0] + X, c[1] + q(Math.sin(a), 0.55) * 0.055, c[2] + 0.0325 - X * Math.sin(turn)]; }; for (let i = 0; i < N; i++) s.tri("car.glass", [c[0], c[1], c[2] + 0.0325], rim(i), rim(i + 1)); s.box("car.dark", x * (w * 0.88), c[0] - x * 0.05, y - 0.012, y + 0.022, -0.735, -0.69);
+    const rim = (i: number, k: number): V => { const a = (i / N) * Math.PI * 2, X = q(Math.cos(a), 0.55) * 0.092 * k, Y = q(Math.sin(a), 0.55) * 0.055 * k; return put(X, Y, plate(X, Y)); }; for (let i = 0; i < N; i++) { s.tri("car.glass", rim(0, 0), rim(i, 0.5), rim(i + 1, 0.5)); s.quad("car.glass", rim(i, 0.5), rim(i, 1), rim(i + 1, 1), rim(i + 1, 0.5)); } s.box("car.dark", x * (w * 0.88), c[0] - x * 0.05, y - 0.012, y + 0.018, -0.775, -0.733);
   }
   // The same again a hand's breadth further in, seen from there: its lining. And between the two, the panes.
   for (let i = 0; i < M; i++) if (zs[i + 1]! > S.glass[0] - 0.05 && zs[i]! < S.glass[3] + 0.1) for (const [inset, pane] of [[0.028, false], [0.005, true]] as const) { if (bare && !pane) continue; const a = half(zs[i]!, inset), b = half(zs[i + 1]!, inset); for (let j = BELT; j + 1 < a.length; j++) { const top = j >= EDGE, h = (r: V[]): number => Math.hypot(r[EDGE]![0] - r[BELT]![0], r[EDGE]![1] - r[BELT]![1]), u = (k: number): number => (k - BELT) / (EDGE - BELT), T = [[u(j), h(a), 0], [u(j + 1), h(a), 0], [u(j + 1), h(b), 0], [u(j), h(b), 0]].map((t) => (top ? [1, 1, 1] : t)), Q = [a[j]!, a[j + 1]!, b[j + 1]!, b[j]!];

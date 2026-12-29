@@ -11,9 +11,11 @@ fn plate(p: vec2f, side: f32, car: f32) -> f32 {
   let wide = 0.0475; var x = p.x + 0.166; if (x > 3.0 * wide) { x -= 0.047; if (x < 3.0 * wide) { return 0.0; } } let col = floor(x / wide); if (col < 0.0 || col > 5.0) { return 0.0; }
   let h = hash2(vec2f(col * 7.0 + 3.0, car)); let n = select(u32(h * 9.99), 10u + u32(h * 19.99), col < 3.0); let s = vec2f(1.0 / (0.077 * 0.76), 1.0 / 0.077); return letter(vec2f(x - (col + 0.5) * wide, p.y + 0.0385) * s, n, ownX.xy * s * vec2f(side, 1.0), ownY.xy * s * vec2f(side, 1.0));
 }
+/** How far to each side a pane in the top goes, as paneHalf in town/car.ts: in front it narrows with the roof, and the pillar beside it keeps its width. */
+fn paneHalf(z: f32, glass: vec4f) -> f32 { if (z > 0.5 * (glass.y + glass.z)) { return 0.62; } return select(0.553, 0.612, glass.w > 2.0) + 0.139 * (glass.y - z); }
 /** How far inside a pane a place on the skin is, in metres: what is more than nothing is a hole, with a pane of its own in it (town/car.ts says the same in paneAt). */
 fn carPane(top: bool, l: vec3f, t: vec3f, glass: vec4f) -> f32 {
-  if (top) { let front = l.z < 0.5 * (glass.y + glass.z); let a = select(glass.z, glass.x, front); let b = select(glass.w, glass.y, front); return min(min(l.z - a, b - l.z), 0.62 - abs(l.x) + 0.2 * clamp(glass.x + 0.4 - l.z, 0.0, 0.4)) - 0.035; }
+  if (top) { let front = l.z < 0.5 * (glass.y + glass.z); let a = select(glass.z, glass.x, front); let b = select(glass.w, glass.y, front); return min(min(l.z - a, b - l.z), paneHalf(l.z, glass) - abs(l.x)) - 0.035; }
   if (t.y <= 0.075) { return -1.0; } let up = t.x * t.y; let down = (1.0 - t.x) * t.y; let e = min(min(up - 0.010, down - 0.020), min(glass.w - 0.30 - up * 0.95 - l.z, l.z - glass.x - 0.16)); let post = min(abs(l.z - 0.30 + up * 0.10), abs(l.z - glass.w + 0.78 + up * 0.55)); return min(e, post - 0.022) - 0.014;
 }
 struct Skin { c: vec3f, rough: f32, e: vec3f, dent: f32 };
@@ -22,7 +24,7 @@ fn carSkin(more: i32, l: vec3f, t: vec3f, paint: vec3f, glow: vec3f, glass: vec4
   var s = Skin(paint, 0.10, vec3f(0.0), 0.0); let x = abs(l.x); let soft = max(px, 0.0015); let black = vec3f(0.012); var gap = 1.0; let side = abs(face.x) > 0.55;
   if (more == ${CAR_TOP}) {
     let front = l.z > glass.x && l.z < glass.y; let back = l.z > glass.z && l.z < glass.w; if (front || back) {
-      let a = select(glass.z, glass.x, front); let b = select(glass.w, glass.y, front); let e = min(min(l.z - a, b - l.z), 0.62 - x + select(0.0, 0.08, l.z < glass.x + 0.4)); var open = e > 0.035; s.c = black * 1.4; s.rough = 0.04; let band = 1.0 - smoothstep(0.035, 0.035 + soft, e); s.c = mix(s.c, vec3f(0.004), band); s.rough = mix(s.rough, 0.10, band);
+      let a = select(glass.z, glass.x, front); let b = select(glass.w, glass.y, front); let e = min(min(l.z - a, b - l.z), paneHalf(l.z, glass) - x); var open = e > 0.035; s.c = black * 1.4; s.rough = 0.04; let band = 1.0 - smoothstep(0.035, 0.035 + soft, e); s.c = mix(s.c, vec3f(0.004), band); s.rough = mix(s.rough, 0.10, band);
       if (front) { for (var i = 0; i < 2; i++) { let o = vec2f(select(-0.05, -0.62, i == 1), glass.x + 0.035); let d = vec2f(l.x, l.z) - o; let w = normalize(vec2f(0.60, 0.075)); let k = clamp(dot(d, w), 0.0, 0.58); if (length(d - w * k) < 0.011) { open = false; s.c = vec3f(0.01); s.rough = 0.5; } } }
       if (back && x < 0.52) { let line = abs(fract((l.z - glass.z) * 26.0) - 0.5) / 26.0; if (line < 0.0012 && px < 0.004 && e > 0.06) { open = false; s.c = vec3f(0.09, 0.05, 0.03); } } if (open) { discard; } return s;
     }
