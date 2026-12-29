@@ -185,3 +185,4 @@ function bend(f: Fit, J: V[], Qs: Q[], a: number, l: Limb, up: number, low: numb
 }
 const restHinge = (f: Fit, a: number): V => B11.copy(f.at[a + 1]!).sub(f.at[a]!).cross(B12.copy(f.at[a + 2]!).sub(f.at[a + 1]!)).normalize();
 const X = vec(1), UP = vec(0, 1), ONE = vec(1, 1, 1), E = new THREE.Euler(), M = new THREE.Matrix4(), M2 = new THREE.Matrix4(), LIMB = limb(), [Q1, Q2, Q3] = [quat(), quat(), quat()] as [Q, Q, Q], [V1, V2, V3, V4, V5, V6, V7] = Array.from({ length: 7 }, () => vec()) as [V, V, V, V, V, V, V], [B1, B2, B3, B4, B5, B6, B7, B8, B9, B10, B11, B12] = Array.from({ length: 12 }, () => vec()) as [V, V, V, V, V, V, V, V, V, V, V, V];
+/** What anybody needs who sits on something else that is ridden (police/riding.ts). */ export { copy, Fit as Build, hand, limb, pose, read, solve, turned, along as way }; export type { Limb, Pose };

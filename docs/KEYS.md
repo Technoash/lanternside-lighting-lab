@@ -137,6 +137,28 @@ Written by `npm run keys` from the one table the game itself reads, `src/app/hud
 | Change the weather |  | D-pad ↑ |
 | Start or stop time |  | D-pad ↓ |
 
+## Police motorbike
+
+| | Keys | Controller |
+|---|---|---|
+| Throttle, brake | W ↑ S ↓ | RT, LT |
+| Lean | A ← D → | L stick |
+| Brake hard | Space | A |
+| All it has | Shift | Click L stick |
+| Lamps, then siren | B | B |
+| Get on, in or off | E | Y |
+| Look about |  | R stick |
+| Swap people |  | X |
+| Fly about |  | View |
+| Look from behind |  | B |
+| Film crew |  | LT |
+| Move the sun |  | LB, RB |
+| Another place |  | D-pad ←, D-pad → |
+| Change the weather |  | D-pad ↑ |
+| Start or stop time |  | D-pad ↓ |
+
+And whatever is under *Something in hand*.
+
 ## On the bicycle
 
 | | Keys | Controller |

@@ -9,6 +9,7 @@ import type { Placed, RayScene } from "../engine/rays/rayScene.js";
 import { patchGbuffer, patchSurface, type SurfaceUniforms } from "../engine/render/surface.js";
 import { detailTexture } from "./details.js";
 import { boardsIn, Signs } from "./signs.js";
+import { type Place, placesOf, seatOf } from "./seats.js";
 import { shapesOf, Solids } from "./solids.js";
 import { isClearGlass, isDecal, specOf } from "./materials.js";
 import type { Built, ExtraBox, Manifest, Part, Request, TileSpec } from "./types.js";
@@ -32,7 +33,7 @@ export class Town {
   readonly tiles = new Map<string, Loaded>();
   private readonly pending = new Set<string>(); private readonly workers: Worker[]; private next = 0; private readonly waiting = new Map<number, { done: (b: Built[]) => void; fail: (e: Error) => void }>(); private busy = 0;
   private readonly materials = new Map<string, { rays: THREE.Material; maps: THREE.Material }>(); readonly drawn = new Set<THREE.Mesh>();
-  private protos: Proto[] = []; private readonly extras = new Map<string, ExtraBox[]>();
+  /** Where people can sit. */ readonly places: Place[] = []; private protos: Proto[] = []; private readonly extras = new Map<string, ExtraBox[]>();
   mode: Mode = "rays"; rayRadius = 420; drawnTriangles = 0;
   readonly built = { ms: 0, tiles: 0, cached: 0 };
   onChange: (min: number[], max: number[]) => void = () => {};
@@ -85,7 +86,7 @@ export class Town {
     const built = await this.ask({ url: this.url(this.manifest.props.file), key: this.manifest.props.hash, packs: [...near, ...far], collide: false }); let f = near.length;
     const traced = built.slice(0, near.length).filter((b) => b.structure), slots = this.rays.placeAll(traced.map((b) => ({ structure: b.structure!, quant: b.quant })));
     list.forEach((spec, i) => {
-      { const k = spec.at[0]?.[4] ?? 1, shapes = shapesOf(spec.name, built[i]!.parts, built[i]!.quant, k); for (const [x, y, z, yaw, s] of spec.at) this.solids.add(shapes, spec.near.meshes[0]!.mat, x!, y!, z!, yaw!, s ?? 1); }
+      { const k = spec.at[0]?.[4] ?? 1, shapes = shapesOf(spec.name, built[i]!.parts, built[i]!.quant, k); for (const [x, y, z, yaw, s] of spec.at) this.solids.add(shapes, spec.near.meshes[0]!.mat, x!, y!, z!, yaw!, s ?? 1); if (/bench/.test(spec.name)) { const seat = seatOf(built[i]!.parts, built[i]!.quant, 1); if (seat) for (const [x, y, z, yaw, s] of spec.at) this.places.push(...placesOf(seat, x!, y!, z!, yaw!, s ?? 1)); } }
       const b = built[i]!, back = spec.far ? built[f++]! : null, at = spec.at.map(([x, y, z, yaw, s]) => ({ m: new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw!), new THREE.Vector3(s, s, s)), p: new THREE.Vector3(x, y, z), tile: this.nameAt(x!, z!) }));
       const radius = Math.hypot(...b.quant.size) * 0.5 * (spec.at[0]?.[4] ?? 1), swap = back ? 55 : 1e9, reach = Math.min(900, 60 + radius * 170);
       const instanced = (q: Built): THREE.InstancedMesh[] => q.parts.map((p) => { const pair = this.material(p.mat), g = this.geometry(p, q.quant), m = new THREE.InstancedMesh(g, pair[this.mode], at.length + (WILD.some((w) => w.test(spec.name)) ? 700 : 0)); m.userData.pair = pair; m.userData.fit = new THREE.Matrix4().makeScale(q.quant.size[0]!, q.quant.size[1]!, q.quant.size[2]!).setPosition(q.quant.min[0]!, q.quant.min[1]!, q.quant.min[2]!); m.frustumCulled = false; m.castShadow = m.receiveShadow = true; const dm = this.depthFor(p.mat); if (dm) m.customDepthMaterial = dm; m.matrixAutoUpdate = false; m.count = 0; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); this.drawn.add(m); this.root.add(m); return m; });

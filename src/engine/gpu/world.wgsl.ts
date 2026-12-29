@@ -17,6 +17,7 @@ import { seaLook } from "./sea.wgsl.js";
 import { WET_WGSL } from "./rain.wgsl.js";
 import { STEEL_USE, STEEL_WGSL } from "../../arms/steel.wgsl.js";
 import { GEAR, GEAR_MOVED, GEAR_POSED, GEAR_WGSL, CUT_WGSL, UNIFORM_FIRST, UNIFORM_LAST } from "../../police/gear.wgsl.js";
+import { MOTOR_PAINT } from "../../police/police.wgsl.js";
 export const MATERIAL_FLOATS = 16;
 export const NOISE_WGSL = /* wgsl */ `
 fn hash2(p: vec2f) -> f32 { let q = fract(p * vec2f(0.1031, 0.1130)); let r = q + dot(q, q.yx + 33.33); return fract((r.x + r.y) * r.x); }
@@ -39,7 +40,7 @@ const EYE = /* wgsl */ `if (more == 4) {
     c *= mix(0.42, 1.0, smoothstep(0.46, 0.10, q.y + look.y * 0.9 + 0.20 * F.face[who * 6u].x)) * mix(0.75, 1.0, smoothstep(1.0, 0.6, abs(q.x)));
   }`;
 /** Rain on a car: drops on its skin, that run down its sides and are pushed back over it as it goes. m.more.x is how far. */
-const CAR_WET = /* wgsl */ `if (((more >= ${CAR_SIDE} && more <= ${CAR_TOP}) || (more == ${BOAT} && rough < 0.3)) && F.air.x > 0.0) {
+const CAR_WET = /* wgsl */ `if (((more >= ${CAR_SIDE} && more <= ${CAR_TOP}) || ((more == ${BOAT} || more == ${MOTOR_PAINT}) && rough < 0.3)) && F.air.x > 0.0) {
     let px = fine * 0.5; let fast = smoothstep(2.0, 12.0, v.fast); let wet = F.air.x * mix(reached(v.at, 2.0), 1.0, smoothstep(0.3, 2.0, v.fast)); let B = abs(normalize(v.ownN)); let M = matrices[v.mine]; let X = normalize(M[0].xyz); let Y = normalize(M[1].xyz); let Z = normalize(M[2].xyz); let lies = B.y > max(B.x, B.z); let beside = B.x > B.z;
     let q = select(select(v.own.xy, v.own.zy, beside), vec2f(v.own.x, -v.own.z), lies); let T = select(X, Z, !lies && beside); let U = select(Y, -Z, lies);
     var d = beads(q, px, wet * (1.0 - 0.5 * fast)); let r = select(runs(q, px, wet * smoothstep(0.0, 0.25, F.rain.x), F.air.w * 0.045), runs(q, px, wet * fast * 1.5, m.more.x), lies); if (r.z > d.z) { d = r; }

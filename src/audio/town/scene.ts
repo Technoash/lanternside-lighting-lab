@@ -10,7 +10,7 @@ import { RayAcoustics, type Walls } from "./rays.js";
 
 export interface Car { root: { position: Vec3; visible: boolean }; speed: number; heading: number; on: string; braking: boolean }
 export interface Someone { sex: "f" | "m"; shoes: string; fit: string; at: Vec3 }
-export interface Passer { at: Vec3; t: number; v: number; live: boolean; still: boolean; cast: { walk: { close: number[]; seconds: number } } }
+export interface Passer { at: Vec3; t: number; v: number; live: boolean; still: boolean; walk: { close: number[]; seconds: number } }
 /** A bicycle, as far as an ear cares. `coast`: pawls a second; `rings` and `knocks` count up. */
 export interface Cyclist { at: Vec3; speed: number; on: string; /** Turns of the cranks a second. */ pedal: number; coast: number; effort: number; brake: number; skid: number; rings: number; knocks: number }
 interface Ground { mu: number; rough: number; loose: number; drag: number; squeal: number }
@@ -105,7 +105,7 @@ export class Scene {
   }
   private crowd(eye: Vec3, dt: number): void {
     const seen = this.feet; for (const p of this.w.passers()) {
-      if (!p.live || p.still || p.v < 0.2 || away(p.at, eye) > 16) { seen.delete(p); continue; } const { close, seconds } = p.cast.walk, u = (((p.t / seconds) % 1) + 1) % 1; let f = seen.get(p); if (!f) { seen.set(p, (f = { was: u, made: "", stale: 0 })); continue; }
+      if (!p.live || p.still || p.v < 0.2 || away(p.at, eye) > 16) { seen.delete(p); continue; } const { close, seconds } = p.walk, u = (((p.t / seconds) % 1) + 1) % 1; let f = seen.get(p); if (!f) { seen.set(p, (f = { was: u, made: "", stale: 0 })); continue; }
       // Their feet pass at `close`, so one comes down a quarter of the way round after each.
       const hit = close.some((c) => { const m = (c + 0.25) % 1; return f.was <= u ? f.was < m && m <= u : m > f.was || m <= u; }); f.was = u; f.stale -= dt; if (!hit) continue; if (f.stale < 0 || !f.made) { f.stale = 1.5; const h = this.w.town.cast({ x: p.at.x, y: p.at.y + 0.6, z: p.at.z }, { x: 0, y: -1, z: 0 }, 2); f.made = h ? this.w.made(h.mat) : "default"; } this.audio.cue("step-passer", { at: { x: p.at.x, y: p.at.y, z: p.at.z }, values: { surface: f.made, shoe: "shoes", speed: p.v } });
     }

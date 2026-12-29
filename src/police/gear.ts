@@ -4,7 +4,7 @@
 import { Piece, rect, ring, rounded, type P2, type P3, type Stuff } from "../arms/kit.js";
 import { pistol } from "../arms/pistol.js";
 /** Something built, and the plain boxes the rays meet in place of it. */
-export interface Gear { name: string; piece: Piece; boxes: { at: P3; half: P3; stuff: Stuff }[] }
+export interface Gear { name: string; piece: Piece; /** What can be taken out of it, and is not seen there while it is in a hand. */ item?: Piece; boxes: { at: P3; half: P3; stuff: Stuff }[] }
 const oblong = (w: number, h: number, r: number, x = 0, y = 0, n = 4): P2[] => rounded(rect(x - w / 2, y - h / 2, x + w / 2, y + h / 2), r, n), bow = (from: number, to: number, n: number, f: (t: number) => P3): P3[] => Array.from({ length: n + 1 }, (_, i) => f(from + ((to - from) * i) / n));
 /** A screw's head seen from in front. */ const screw = (p: Piece, x: number, y: number, z: number, r = 1.5, slot = 2, turn = 25): void => { p.with([0, 0, z], [0, -90, 0], (q) => q.screw(0, y, -x, r, slot, 0.35, turn)); };
 /** Printed or cut letters, from the left. */ const print = (p: Piece, text: string, x: number, y: number, z: number, high: number, stuff: Stuff = "enamel", thick = 0.12): void => { p.with([0, 0, z], [0, -90, 0], (q) => q.mark(text, 0, y, -x, high, stuff, thick)); };
@@ -70,7 +70,7 @@ export function holster(fine: boolean): Gear {
 }
 /** A stun gun in its own cradle, worn for the other hand so that nobody draws the wrong thing. */
 export function taser(fine: boolean): Gear {
-  const p = new Piece("taser", "yellow"), Z = 21; hang(p, 54, -44, 23, "polymer", fine); p.of("polymer", 1).box(-13, -40, 2, 13, 6, 7, 1.2, 4);
+  const c = new Piece("cradle", "polymer"), p = new Piece("taser", "yellow"), Z = 21; hang(c, 54, -44, 23, "polymer", fine); c.of("polymer", 1).box(-13, -40, 2, 13, 6, 7, 1.2, 4);
   // The body, yellow, in two halves with a black grip; it points down, its butt forward.
   const line = rounded([[-17, 22], [-19, -52], [-15, -60], [15, -60], [18, -52], [18, 16], [12, 30], [-8, 32]], [6, 3, 4, 4, 3, 6, 6, 6], 4); p.of("yellow", 1).prism(line, Z - 13, Z - 0.3, 2.2).prism(line, Z + 0.3, Z + 13, 2.4); p.of("dark").prism(rounded([[-15.5, 20], [-17.4, -50], [-14, -58.5], [14, -58.5], [16.4, -50], [16.4, 14], [11, 28], [-7, 30]], 3, 2), Z - 0.5, Z + 0.5, 0);
   p.of("polymer", 1).prism(rounded([[-6, 30], [16, 26], [58, 44], [62, 52], [58, 72], [48, 75], [2, 52]], [4, 6, 6, 5, 6, 6, 8], 4), Z - 13.5, Z + 13.5, 4); if (fine) for (let i = 0; i < 8; i++) p.with([20 + i * 4.6, 40.6 + i * 2.2, 0], [0, 0, 25], (q) => q.box(-0.9, -9, Z + 13.1, 0.9, 13, Z + 14.4, 0.45)); p.of("polymer", 1).prism(rounded([[18, 27], [34, 10], [44, 12], [54, 40], [50, 40], [41, 16], [35, 14.6], [22, 29]], [1, 6, 6, 1, 1, 4, 4, 1], 3), Z - 5, Z + 5, 1.2);
@@ -78,24 +78,24 @@ export function taser(fine: boolean): Gear {
   p.of("polymer", 1).prism(oblong(20, 13, 2.4, 0, 14), Z + 12.6, Z + 14.2, 0.6); p.of("screen", 0).prism(oblong(15.4, 8.6, 1, 0, 14), Z + 14.0, Z + 14.3, 0); if (fine) print(p, "98", -5.4, 11, Z + 14.36, 6, "enamel", 0.14); p.of("polymer", 1).box(-9, -8, Z + 12.6, 9, -2, Z + 16, 0.9, 2.2); if (fine) for (let i = 0; i < 4; i++) p.box(-6 + i * 3.2, -7.6, Z + 15.7, -4.6 + i * 3.2, -2.4, Z + 16.6, 0.3); p.of("ready", 0).lathe([[Z + 12.8, 1.5], [Z + 13.7, 1.3], [Z + 14, 0]], 14, 0.1, 12, 2);
   if (fine) { p.of("dark"); for (let i = 0; i < 5; i++) p.box(-10, -22 - i * 3.4, Z + 13.0, 6, -20.6 - i * 3.4, Z + 13.12, 0); for (const [x, y] of [[13.4, -14], [-13.6, -44], [8, 22]] as const) { p.of("raw", 0.4); screw(p, x, y, Z + 13, 1.7, 6); } }
   // The cradle: a moulded shell round its nose, with a strap across the back of it.
-  const w = 45, cup = (y: number, k: number, g = 0): P3[] => rounded(rect((-w / 2) * k, 4 + g, (w / 2) * k, Z + 17.4 - g), 6, fine ? 5 : 3).map(([x, z]) => [x, y + (y > -20 ? -0.16 * (z - 20) : 0), z] as P3); p.of("polymer", 1).loft([cup(-62, 0.80, 3), cup(-66, 0.86, 2), cup(-64, 0.95, 0.6), cup(-50, 1), cup(-14, 1.02), cup(-11.4, 1.015, 0.4), cup(-11.8, 0.93, 2), cup(-24, 0.92, 2)], 0.6, (j) => (j === 5 || j === 1 ? 1 : 0.1), false); p.of("dark").prism(oblong(w * 0.76, 22, 4, 0, -64.5), 10, Z + 12, 0); p.of("polymer", 0.9); for (let i = 0; i < 4; i++) p.box(-14, -56 + i * 9, Z + 17.2, 14, -52 + i * 9, Z + 18.4, 0.6, 1.8); if (fine) for (const s of [-1, 1]) { p.of("raw", 0.6); screw(p, s * 17.6, -56, Z + 17.4, 2.2, 6); }
-  round(p, 40, Z + 13.4, -4 + 34, 13, "webbing", 1.6, 2); stud(p, -12, 30, Z + 15, 4.4, fine);
-  return { name: "taser", piece: p, boxes: [{ at: [0, -26, Z], half: [20, 38, 14], stuff: "polymer" }, { at: [6, 34, Z], half: [22, 22, 12], stuff: "yellow" }] };
+  const w = 45, cup = (y: number, k: number, g = 0): P3[] => rounded(rect((-w / 2) * k, 4 + g, (w / 2) * k, Z + 17.4 - g), 6, fine ? 5 : 3).map(([x, z]) => [x, y + (y > -20 ? -0.16 * (z - 20) : 0), z] as P3); c.of("polymer", 1).loft([cup(-62, 0.80, 3), cup(-66, 0.86, 2), cup(-64, 0.95, 0.6), cup(-50, 1), cup(-14, 1.02), cup(-11.4, 1.015, 0.4), cup(-11.8, 0.93, 2), cup(-24, 0.92, 2)], 0.6, (j) => (j === 5 || j === 1 ? 1 : 0.1), false); c.of("dark").prism(oblong(w * 0.76, 22, 4, 0, -64.5), 10, Z + 12, 0); c.of("polymer", 0.9); for (let i = 0; i < 4; i++) c.box(-14, -56 + i * 9, Z + 17.2, 14, -52 + i * 9, Z + 18.4, 0.6, 1.8); if (fine) for (const s of [-1, 1]) { c.of("raw", 0.6); screw(c, s * 17.6, -56, Z + 17.4, 2.2, 6); }
+  round(c, 40, Z + 13.4, -4 + 34, 13, "webbing", 1.6, 2); stud(c, -12, 30, Z + 15, 4.4, fine);
+  return { name: "taser", piece: c, item: p, boxes: [{ at: [0, -26, Z], half: [20, 38, 14], stuff: "polymer" }, { at: [6, 34, Z], half: [22, 22, 12], stuff: "yellow" }] };
 }
 /** A torch head down in a ring, its body knurled. */
 export function torch(fine: boolean): Gear {
-  const p = new Piece("torch", "anod"), Z = 23, n = fine ? 32 : 16; hang(p, 34, -26, 22, "webbing", fine); round(p, 27, Z + 13, 8, 24, "webbing", 1.8, 2); if (fine) { sewn(p, [[-11, 18], [11, 18]], Z + 14.9); sewn(p, [[-11, -2], [11, -2]], Z + 14.9); } stud(p, 0, 8, Z + 14.8, 4.6, fine);
+  const c = new Piece("ring", "webbing"), p = new Piece("torch", "anod"), Z = 23, n = fine ? 32 : 16; hang(c, 34, -26, 22, "webbing", fine); round(c, 27, Z + 13, 8, 24, "webbing", 1.8, 2); if (fine) { sewn(c, [[-11, 18], [11, 18]], Z + 14.9); sewn(c, [[-11, -2], [11, -2]], Z + 14.9); } stud(c, 0, 8, Z + 14.8, 4.6, fine);
   p.of("anod", 1); upright(p, 0, 0, Z, [[-92, 0], [-92, 9], [-89, 11.6], [-84, 12.4], [-46, 12.4], [-44, 11.6], [-42, 11.6], [-40, 12.4], [18, 12.4], [21, 13.4], [27, 13.6], [32, 17.4], [36, 18.6], [54, 18.6], [56, 17.8], [57, 15.6], [54.4, 14.8]], n, 0.5); p.of("glass"); upright(p, 0, 0, Z, [[54.2, 15.2], [54.8, 9], [55, 0]], n, 0); p.of("raw", 0); upright(p, 0, 0, Z, [[52.4, 14], [52.8, 7], [53, 0]], n, 0);
   if (fine) { // Knurling: ribs round the grip, flutes on the head, scallops on the cap.
     for (let i = 0; i < 26; i++) for (const [y0, y1] of [[-82, -48], [-38, -14]] as const) p.of("anod", 1).with([0, 0, Z], [0, (i / 26) * 360, 0], (q) => q.box(-0.7, y0, 12.1, 0.7, y1, 13.0, 0.35)); for (let i = 0; i < 14; i++) p.of("anod", 1).with([0, 0, Z], [0, (i / 14) * 360, 0], (q) => q.box(-1.5, 39, 18.2, 1.5, 51, 19.4, 0.5, 1.2)); p.of("rubber", 0).lathe([[Z + 11.8, 4.8], [Z + 13.2, 4.6], [Z + 14.0, 3], [Z + 14.2, 0]], 20, 0.3, 0, -22); }
-  p.of("rubber", 0.5); upright(p, 0, 0, Z, [[-96, 0], [-95.6, 6], [-92, 8]], n, 0.4); return { name: "torch", piece: p, boxes: [{ at: [0, -36, Z], half: [10, 56, 10], stuff: "anod" }, { at: [0, 44, Z], half: [14, 11, 14], stuff: "anod" }] };
+  p.of("rubber", 0.5); upright(p, 0, 0, Z, [[-96, 0], [-95.6, 6], [-92, 8]], n, 0.4); return { name: "torch", piece: c, item: p, boxes: [{ at: [0, -36, Z], half: [10, 56, 10], stuff: "anod" }, { at: [0, 44, Z], half: [14, 11, 14], stuff: "anod" }] };
 }
 /** A baton that telescopes, shut, in a swivel. */
 export function baton(fine: boolean): Gear {
-  const p = new Piece("baton", "rubber"), Z = 20, n = fine ? 30 : 14; hang(p, 32, -30, 22, "polymer", fine);
-  p.of("polymer", 1); upright(p, 0, 0, Z, [[-62, 11.5], [-64, 13.4], [-62, 15.4], [-8, 15.8], [2, 16.4], [4, 15.4], [2, 13.4]], n, 0.6); p.box(-9, -30, 2, 9, 0, Z - 11, 1, 3); if (fine) { for (let i = 0; i < 5; i++) p.with([0, 0, 0], [0, 0, 0], (q) => q.of("dark").prism(oblong(5, 7, 2.2, 0, -52 + i * 9.6), Z + 15.4, Z + 15.85, 0)); p.of("raw", 0.6); }
+  const c = new Piece("swivel", "polymer"), p = new Piece("baton", "rubber"), Z = 20, n = fine ? 30 : 14; hang(c, 32, -30, 22, "polymer", fine);
+  c.of("polymer", 1); upright(c, 0, 0, Z, [[-62, 11.5], [-64, 13.4], [-62, 15.4], [-8, 15.8], [2, 16.4], [4, 15.4], [2, 13.4]], n, 0.6); c.box(-9, -30, 2, 9, 0, Z - 11, 1, 3); if (fine) { for (let i = 0; i < 5; i++) c.with([0, 0, 0], [0, 0, 0], (q) => q.of("dark").prism(oblong(5, 7, 2.2, 0, -52 + i * 9.6), Z + 15.4, Z + 15.85, 0)); c.of("raw", 0.6); }
   p.of("rubber", 0.4); upright(p, 0, 0, Z, [[-88, 0], [-88, 9], [-86, 11.6], [-60, 11.6], [44, 11.8], [46, 12.6], [52, 13.4], [56, 13.4], [59, 12.2], [60.4, 9], [60.8, 0]], n, 0.6); if (fine) for (let i = 0; i < 9; i++) { p.of("rubber", 0.6); upright(p, 0, 0, Z, [[8 + i * 4, 11.7], [8.8 + i * 4, 12.7], [10.6 + i * 4, 12.7], [11.4 + i * 4, 11.7]], n, 0.2); }
-  p.of("blued", 1); upright(p, 0, 0, Z, [[-94, 0], [-94, 6], [-92, 7.6], [-88, 7.6]], n, 0.5); p.of("nickel", 0.5); upright(p, 0, 0, Z, [[60.6, 6.6], [62, 6.2], [62.2, 0]], n, 0.3); return { name: "baton", piece: p, boxes: [{ at: [0, -14, Z], half: [10, 72, 10], stuff: "rubber" }] };
+  p.of("blued", 1); upright(p, 0, 0, Z, [[-94, 0], [-94, 6], [-92, 7.6], [-88, 7.6]], n, 0.5); p.of("nickel", 0.5); upright(p, 0, 0, Z, [[60.6, 6.6], [62, 6.2], [62.2, 0]], n, 0.3); return { name: "baton", piece: c, item: p, boxes: [{ at: [0, -14, Z], half: [10, 72, 10], stuff: "rubber" }] };
 }
 /** Spray: a can in a case open below, its cap with a guard over the thumb's lever. */
 export function spray(fine: boolean): Gear {

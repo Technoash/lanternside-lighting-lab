@@ -19,7 +19,7 @@ export class Prop {
   readonly root = new THREE.Group(); private readonly bits: Bit[] = []; private fresh = true; /** How hot its barrel is, 0 to 1. */ heat = 0; readonly hidden = new Set<string>(); private readonly seen: Instance[] = [];
   constructor(v: Viewer, readonly model: Model) {
     together(v, model.parts);
-    for (const part of model.parts) { const m = steel(v, ARMS, model.muzzle[2]), prev = { value: new THREE.Matrix4() }; patchGbuffer(m, v.surface, prev); const mesh = new THREE.Mesh(part.geometry, m); mesh.userData.pair = { rays: m, maps: m }; /* Not looked at through its own scope. */ mesh.userData.own = true; mesh.matrixAutoUpdate = false; mesh.frustumCulled = false; mesh.receiveShadow = true; this.root.add(mesh); this.bits.push({ part, mesh, prev, placed: inRays(v, part), m }); }
+    for (const part of model.parts) { const m = steel(v, model.skin ?? ARMS, model.muzzle[2]), prev = { value: new THREE.Matrix4() }; patchGbuffer(m, v.surface, prev); const mesh = new THREE.Mesh(part.geometry, m); mesh.userData.pair = { rays: m, maps: m }; /* Not looked at through its own scope. */ mesh.userData.own = true; mesh.matrixAutoUpdate = false; mesh.frustumCulled = false; mesh.receiveShadow = true; this.root.add(mesh); this.bits.push({ part, mesh, prev, placed: inRays(v, part), m }); }
     this.root.visible = false;
   }
   get on(): boolean { return this.root.visible; }

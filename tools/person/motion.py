@@ -2,7 +2,7 @@
 # Every bone's turn away from a T-pose, in the walker's own heading; the page fits them to each body.
 import numpy as np,glob,os,json,struct,sys
 from scipy.spatial.transform import Rotation as Ro
-SRC='/tmp/mo/bvh'; UNIT=2.54/.45/100; BONES=['root','spine','chest','neck','head','clavL','armL','foreL','handL','clavR','armR','foreR','handR','thighL','shinL','footL','thighR','shinR','footR']
+SRC=os.environ.get('BVH','/tmp/mo/bvh'); UNIT=2.54/.45/100; BONES=['root','spine','chest','neck','head','clavL','armL','foreL','handL','clavR','armR','foreR','handR','thighL','shinL','footL','thighR','shinR','footR']
 MAP=['Hips','Spine','Spine1','Neck1','Head','LeftShoulder','LeftArm','LeftForeArm','LeftHand','RightShoulder','RightArm','RightForeArm','RightHand','LeftUpLeg','LeftLeg','LeftFoot','RightUpLeg','RightLeg','RightFoot']
 def bvh(p):
     names=[];par=[];off=[];ch=[];st=[];L=open(p).read().split('\n');i=0;cur=-1;end=False

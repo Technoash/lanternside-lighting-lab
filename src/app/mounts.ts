@@ -5,7 +5,7 @@ import type { Person } from "../town/person.js";
 import type { Follow } from "./follow.js";
 /** What the player is asking, in the terms controls.ts has. */
 export interface Hands { go: number; side: number; fast: boolean; yaw: number; space: boolean; lt: number; rt: number; /** Where they would walk. */ want: THREE.Vector3; keys: ReadonlySet<string>; held: ReadonlySet<string> }
-/** Is there something to be got onto, or somebody on it? */ export type Near = "" | "near" | "ride"; export type What = "bike" | "boat";
+/** Is there something to be got onto, or somebody on it? */ export type Near = "" | "near" | "ride"; export type What = "bike" | "boat" | "motor";
 export interface Mountable {
   readonly what: What; /** This one has them. */ holds(p: Person): boolean; /** Metres to the nearest they could take, Infinity if there is none. */ gap(p: Person): number; /** On, off, in or out. */ key(p: Person): boolean; /** Say once what the key would do here. */ tell(p: Person): void; /** What the key would do for them now, in a few words. */ words?(p: Person): string;
   /** The player's hands, once a frame. True while they are its. */ act(dt: number, p: Person, h: Hands, cam: THREE.PerspectiveCamera, follow: Follow): boolean; /** Another of the controller's buttons. */ button(p: Person, b: string): boolean; leave(p: Person): void; /** Has them only for a moment, on the way out: no buttons of its own. */ readonly passing?: boolean;
@@ -14,6 +14,7 @@ export interface Mountable {
 export class Mounts {
   onNear: (s: Near, what: What) => void = () => {}; private down = false; private was = ""; private for: Person | null = null; /** Somebody was walked or carried this frame. */ private acted = false;
   constructor(private readonly list: Mountable[]) {}
+  /** One more kind of thing to get onto. */ join(m: Mountable): void { this.list.push(m); }
   private on(p: Person): Mountable | undefined { return this.list.find((m) => m.holds(p)); }
   private nearest(p: Person, most = Infinity): Mountable | undefined { if (p.walker.act) return undefined; let best: Mountable | undefined; for (const m of this.list) { const g = m.gap(p); if (g < most) { most = g; best = m; } } return best; }
   key(p: Person | undefined, most?: number): boolean { return Boolean(p && (this.on(p) ?? this.nearest(p, most))?.key(p)); }

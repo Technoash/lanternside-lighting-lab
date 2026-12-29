@@ -30,9 +30,9 @@ export const SPECS: Record<string, Spec> = {
     up: [17, 16.5, 16, 15.5, 15], side: [1.6, -2.4, 2.8, -1.2, -3.0, 2.2, 3.0, -2.6], stays: 0.42, chance: 0.18, back: 2.4, flip: 2.5, roll: 1.6, heavy: 4.7, raise: 0.33, lens: 42, away: "back", reload: [2.5, 3.2] },
 };
 /** Things without a trigger: only how they are carried and how heavy they are. */
-const bare = (id: string, name: string, heavy: number): Spec => ({ id, name, how: "hand", rate: 60, mag: 0, spare: 0, round: { speed: 1, mass: 1, drag: 0, wide: 0.01, hard: 1 }, zero: 1, own: 4, hip: 4, move: 0, air: 0, heat: 0, cool: 1, most: 1, up: [0], side: [0, 0, 0, 0, 0], stays: 0, chance: 0, back: 0, flip: 0, roll: 0, heavy, raise: 0.25, lens: 60, away: "none", reload: [0, 0] });
+export const bare = (id: string, name: string, heavy: number): Spec => ({ id, name, how: "hand", rate: 60, mag: 0, spare: 0, round: { speed: 1, mass: 1, drag: 0, wide: 0.01, hard: 1 }, zero: 1, own: 4, hip: 4, move: 0, air: 0, heat: 0, cool: 1, most: 1, up: [0], side: [0, 0, 0, 0, 0], stays: 0, chance: 0, back: 0, flip: 0, roll: 0, heavy, raise: 0.25, lens: 60, away: "none", reload: [0, 0] });
 Object.assign(SPECS, { frag: bare("frag", "Frag", 0.4), flash: bare("flash", "Flash", 0.3), smoke: bare("smoke", "Smoke", 0.5) });
-const blows = (id: string, name: string, heavy: number, blow: NonNullable<Spec["blow"]>, away: Spec["away"]): Spec => ({ ...bare(id, name, heavy), how: "melee", blow, away });
+export const blows = (id: string, name: string, heavy: number, blow: NonNullable<Spec["blow"]>, away: Spec["away"]): Spec => ({ ...bare(id, name, heavy), how: "melee", blow, away });
 Object.assign(SPECS, { knife: blows("knife", "Hallmarsh 7", 0.35, { reach: 1.25, wide: 0.20, gives: 70, stands: 0.05, edge: true }, "hip"), bat: blows("bat", "Bat", 1.6, { reach: 1.65, wide: 0.28, gives: 190, stands: 0.075 }, "back"), fists: blows("fists", "Fists", 0.3, { reach: 1.1, wide: 0.08, gives: 60, stands: 0.05 }, "none") });
 /** The view's kick for shot `n` of a burst: up and right, milliradians. The list's end goes round. */
 export function kick(s: Spec, n: number, soft: () => number): [number, number] { const u = s.up[Math.min(n, s.up.length - 1)]!, d = s.side[n < s.side.length ? n : 4 + ((n - 4) % (s.side.length - 4))]!; return [u * (1 + soft() * s.chance), d + soft() * s.chance * u * 0.55]; }

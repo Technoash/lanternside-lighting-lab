@@ -8,6 +8,7 @@ import { boxFed, PISTOL, PUMP, RIFLE, SNIPER } from "./moves.js";
 import { pistol } from "./pistol.js";
 import { rifle } from "./rifle.js";
 import type { Kit } from "./rig.js";
+import { HELD } from "../police/held.js";
 import { shotgun } from "./shotgun.js";
 import { smg } from "./smg.js";
 import { sniper } from "./sniper.js";
@@ -21,4 +22,5 @@ export const KITS: Record<string, () => Kit> = { rifle: once("rifle", () => ({ s
   shotgun: once("shotgun", () => ({ spec: SPECS.shotgun!, model: shotgun(), moves: PUMP, carry: RIFLE_CARRY, brass: emptyCase("shell", 11, 9.6, 40, 50, 68, true) })),
   pistol: once("pistol", () => ({ spec: SPECS.pistol!, model: pistol(), moves: PISTOL, carry: HAND_GUN, brass: emptyCase("brass", 4.95, 4.8, 15, 16, 20), open: true })),
   knife: once("knife", () => ({ spec: SPECS.knife!, model: knife(), moves: KNIFE, carry: KNIFE_CARRY })), bat: once("bat", () => ({ spec: SPECS.bat!, model: bat(), moves: BAT, carry: BAT_CARRY })), fists: once("fists", () => ({ spec: SPECS.fists!, model: fists(), moves: FISTS, carry: FIST_CARRY })),
-  ...Object.fromEntries((["frag", "flash", "smoke"] as const).map((l) => [l, once(l, () => ({ spec: SPECS[l]!, model: MODELS[l](), moves: THROWS[l], carry: HAND_CARRY }))])) };
+  ...Object.fromEntries((["frag", "flash", "smoke"] as const).map((l) => [l, once(l, () => ({ spec: SPECS[l]!, model: MODELS[l](), moves: THROWS[l], carry: HAND_CARRY }))])),
+  ...Object.fromEntries(Object.entries(HELD).map(([id, f]) => [id, once(id, f)])) };
