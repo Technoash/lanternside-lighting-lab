@@ -1,6 +1,7 @@
 // People on the move: skin on bones, faces that blend, cloth that hangs from them.
 // One lot of vertices for everybody, posed once a frame into the world; the world pass,
 // the hair's depth and the motion vectors all read that one result.
+import { PLAY_ROWS, PLAY_WGSL } from "../../town/folk/play.js";
 /** Links each point of the cloth's net has, rows a point takes in `net0`, bones a person has. */
 export const LINKS = 16, NET_ROWS = 14, BONES = 19, STATIONS = 12, /** How high a skirt is held up, at rest. */ WAIST = 0.948, /** Metres between two of the eight. */ TREAD = 0.16;
 /** Matrices a frame sends: everybody's bones, then for each of the two people two legs of STATIONS places, four to a matrix, then for each the ground under a skirt: heights at eight places from behind to in front, left and right. Then fifteen finger joints a hand (arms/fingers.ts), hers and then his, left and then right. */
@@ -229,14 +230,14 @@ fn folds(r: vec3f, who: u32) -> vec3f {
   let under = fork + 0.015 + 0.55 * (x - 0.09) * (x - 0.09) / 0.09; f += 0.0095 * smoothstep(-0.02, 0.35, -raise) * behind * (exp(-pow((under + 0.022) / 0.014, 2.0)) + 0.6 * exp(-pow((under + 0.068 + 0.25 * (x - 0.09)) / 0.016, 2.0))); // under the seat
   return vec3f(out_.x * s, 0.0, out_.y) * f;
 }`;
-export const POSE = BIND + SOLID + LINK + LEGS + FOLDS + /* wgsl */ `
+export const POSE = BIND + SOLID + LINK + LEGS + FOLDS + PLAY_WGSL + /* wgsl */ `
 fn looking(r: vec3f, a: vec2f) -> vec3f { let u = vec3f(r.x, r.y * cos(a.y) + r.z * sin(a.y), r.z * cos(a.y) - r.y * sin(a.y)); return vec3f(u.x * cos(a.x) + u.z * sin(a.x), u.y, u.z * cos(a.x) - u.x * sin(a.x)); }
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) groups: vec3u) {
   let i = id.x + id.y * groups.x * 64u; if (i >= arrayLength(&bind)) { return; } let r = rest[i]; let b = bind[i]; var p = r.xyz; var n = unpacked(r.w); let M = skinned(b.x, b.y);
   if (b.z != 0u && b.z < 0x80000000u) {
-    let k = (b.z & 0x1fffffffu) - 1u; let who = b.w * 6u;
+    let k = (b.z & 0x1fffffffu) - 1u; let who = b.w * 6u; let bare = b.z == 0x20000000u; /* skin of a head that no shape moves */
     if ((b.z & 0x40000000u) != 0u) { let c = bitcast<vec4f>(aux[k]).xyz; let e = F.face[who + 4u].xy; p += looking(c, e) - c; n = looking(n, e); }
-    else { for (var j = 0u; j < 16u; j++) { let a = F.face[who + j / 4u][j & 3u]; if (abs(a) < 0.002) { continue; } let two = aux[k + j / 2u]; let w = bitcast<vec2i>(select(two.zw, two.xy, (j & 1u) == 0u)); let z = bitcast<i32>((bitcast<u32>(w.x) >> 26u) | (bitcast<u32>(w.y) << 6u));
+    else { let near = F.play[b.w * ${PLAY_ROWS}u].w > 0.5; if (near) { p = played(p, &n, b.w); } for (var j = select(0u, 16u, bare); j < 16u; j++) { var a = F.face[who + j / 4u][j & 3u]; if (near) { a *= uneven(j, r.x, b.w); } if (abs(a) < 0.002) { continue; } let two = aux[k + j / 2u]; let w = bitcast<vec2i>(select(two.zw, two.xy, (j & 1u) == 0u)); let z = bitcast<i32>((bitcast<u32>(w.x) >> 26u) | (bitcast<u32>(w.y) << 6u));
       p += vec3f(vec3i(extractBits(w.x, 0u, 13u), extractBits(w.x, 13u, 13u), extractBits(z, 0u, 13u))) * (0.04 / 4095.0 * a); n += vec3f(vec3i(extractBits(w.y, 7u, 8u), extractBits(w.y, 15u, 8u), extractBits(w.y, 23u, 8u))) * (2.0 / 127.0 * a); } }
   }
   var w = (M * vec4f(p, 1.0)).xyz;

@@ -4,10 +4,12 @@
 import { SHAPES, type Face, type Look } from "./face.js";
 import type { Person } from "./person.js";
 const SOUNDS = "AA AE AH AO AW AY B CH D DH EH ER EY F G HH IH IY JH K L M N NG OW OY P R S SH T TH UH UW V W Y Z ZH".split(" ");
-const A: Record<string, Look> = {
+const RAW: Record<string, Look> = {
   aa: { jaw: 0.76, lower: 0.12 }, ae: { jaw: 0.56, wide: 0.35, lower: 0.14, upper: 0.12 }, ah: { jaw: 0.44, lower: 0.09 }, ao: { jaw: 0.56, funnel: 0.35, pucker: 0.31 }, eh: { jaw: 0.41, wide: 0.3, lower: 0.11 }, er: { jaw: 0.24, pucker: 0.43, funnel: 0.22 }, ih: { jaw: 0.24, wide: 0.3, lower: 0.1 }, iy: { jaw: 0.15, wide: 0.55, smile: 0.1, lower: 0.12, upper: 0.1 }, uh: { jaw: 0.27, pucker: 0.53 }, uw: { jaw: 0.15, pucker: 1.1 },
   shut: { press: 0.5 }, lip: { upper: 0.34, press: 0.22, jaw: 0.07 }, teeth: { jaw: 0.17, lower: 0.1, upper: 0.1 }, tip: { jaw: 0.11, lower: 0.12, upper: 0.1, wide: 0.12 }, hiss: { jaw: 0.05, lower: 0.15, upper: 0.14, wide: 0.25 }, hush: { jaw: 0.12, pucker: 0.6, funnel: 0.4 }, back: { jaw: 0.24, lower: 0.05 }, r: { jaw: 0.15, pucker: 0.53 }, w: { jaw: 0.07, pucker: 1.02 }, rest: {},
 };
+/** As people talk to one another, not to a hall: the jaw goes a finger's breadth, and it is the upper teeth that show. */
+const GO: Look = { jaw: 0.58, lower: 0.42, upper: 1.15, wide: 0.85, pucker: 0.80, funnel: 0.80 }, A: Record<string, Look> = Object.fromEntries(Object.entries(RAW).map(([n, l]) => [n, Object.fromEntries(Object.entries(l).map(([k, v]) => [k, v * (GO[k as keyof Look] ?? 1)]))]));
 /** Each sound: its mouth (two for a glide), how long in seconds, and how firmly it holds against its neighbours. */
 const SAY: Record<string, [string[], number, number]> = {
   AA: [["aa"], 0.13, 1], AE: [["ae"], 0.13, 1], AH: [["ah"], 0.08, 0.7], AO: [["ao"], 0.13, 1], AW: [["aa", "uw"], 0.17, 1], AY: [["aa", "iy"], 0.17, 1], EH: [["eh"], 0.1, 0.9], ER: [["er"], 0.12, 0.9], EY: [["eh", "iy"], 0.14, 0.9], IH: [["ih"], 0.075, 0.7], IY: [["iy"], 0.11, 0.9], OW: [["ao", "uw"], 0.15, 1], OY: [["ao", "iy"], 0.18, 1], UH: [["uh"], 0.08, 0.8], UW: [["uw"], 0.12, 1],
@@ -28,7 +30,7 @@ export async function sound(text: string): Promise<Line> {
   for (const m of text.matchAll(/[A-Za-z']+|\d|[.,!?;:—-]/g)) {
     const raw = m[0]; if (/[.,!?;:—-]/.test(raw)) { const long = /[.!?]/.test(raw) ? 0.42 : 0.2; keys.push({ at: t + long / 2, long, firm: 0.9, mouth: A.rest! }); t += long; continue; }
     const w = /\d/.test(raw) ? NUMBERS[Number(raw)]! : raw.toLowerCase().replace(/^'+|'+$/g, ""), code = dict.get(w) ?? dict.get(w.replace(/'s$/, "")), list = code ? [...code].reduce<{ s: string; loud: boolean }[]>((l, c) => { if (c === "'") l[l.length - 1]!.loud = true; else l.push({ s: SOUNDS[c.charCodeAt(0) - 65]!, loud: false }); return l; }, []) : guess(w).map((s) => ({ s, loud: false })); let loudAt = -1;
-    const start = t; for (const { s, loud } of list) { const say = SAY[s]; if (!say) continue; const [mouths, base, firm] = say, big = !small.test(w), long = base * (loud && big ? 1.22 : 1); if (loud && big && loudAt < 0) loudAt = t + long * 0.4; mouths.forEach((n, i) => { const part = long / mouths.length, k = loud && big ? 1.12 : small.test(w) ? 0.78 : 1; keys.push({ at: t + part * (i + 0.5), long: part, firm: firm * (i ? 0.8 : 1), mouth: Object.fromEntries(Object.entries(A[n]!).map(([a, b]) => [a, b * k])) }); }); t += long; }
+    const start = t; for (const { s, loud } of list) { const say = SAY[s]; if (!say) continue; const [mouths, base, firm] = say, big = !small.test(w), long = base * (loud && big ? 1.22 : 1); if (loud && big && loudAt < 0) loudAt = t + long * 0.4; mouths.forEach((n, i) => { const part = long / mouths.length, k = loud && big ? 1.22 : small.test(w) ? 0.72 : 0.94; keys.push({ at: t + part * (i + 0.5), long: part, firm: firm * (i ? 0.8 : 1), mouth: Object.fromEntries(Object.entries(A[n]!).map(([a, b]) => [a, b * k])) }); }); t += long; }
     spoken.push({ at: start, char: m.index, stress: loudAt }); t += 0.012;
   }
   return { text, keys, words: spoken, end: t + 0.15 };
@@ -58,12 +60,12 @@ export class Speaker {
       if (this.t >= 0 && !this.over) {
         on = 1; const lead = this.t + 0.045; let total = 0.12; // A mouth is in place a moment before its sound.
         for (const k of line.keys) { const far = Math.abs(lead - k.at); if (far > 0.32) continue; const w = k.firm * Math.exp(-Math.pow(far / (0.030 + k.long * 0.42), 1.7)); total += w; for (const s in k.mouth) aim[INDEX[s]!]! += k.mouth[s as keyof Look]! * w; } for (let i = 0; i < 16; i++) aim[i]! /= total;
-        while (this.stress < line.words.length && line.words[this.stress]!.at < this.t) { const w = line.words[this.stress++]!; if (w.stress >= 0 && (this.stress % 3 === 1 || line.words.length < 4)) this.browsed = 1; }
+        while (this.stress < line.words.length && line.words[this.stress]!.at < this.t) { const w = line.words[this.stress++]!; if (w.stress >= 0 && (this.stress % 3 === 1 || line.words.length < 4)) { this.browsed = 1; face.stress(); } }
       }
       if (this.over || (this.t > line.end && (!this.utter || this.t > line.end + 3))) { this.stop(); }
     }
-    // The head goes down a little on what matters, and the brows go up.
-    this.browsed *= Math.exp(-5.5 * d); const push = this.browsed * (1 - this.browsed) * 4; me.beat += (push * on - me.beat) * (1 - Math.exp(-16 * d)); aim[2]! += 0.4 * push * on;
+    // The head goes down a little on what matters; what the brows do is the face's own business (Face.stress).
+    this.browsed *= Math.exp(-5.5 * d); const push = this.browsed * (1 - this.browsed) * 4; me.beat += (push * on - me.beat) * (1 - Math.exp(-16 * d)); 
     for (let i = 0; i < 16; i++) { out[i]! += (aim[i]! - out[i]!) * (1 - Math.exp(-(aim[i]! > out[i]! ? 34 : 26) * d)); face.speech[i] = out[i]!; } face.talk += (on - face.talk) * (1 - Math.exp(-7 * d)); me.walker.talking = face.talk;
   }
 }

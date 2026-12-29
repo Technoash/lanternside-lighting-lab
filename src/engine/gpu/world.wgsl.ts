@@ -110,7 +110,7 @@ struct Surface { @location(0) colour: vec4f, @location(1) motion: vec4f };
   if ((more >= 10 && more != ${GEAR}) || made) { let r1 = cross(Wy, n); let r2 = cross(n, Wx); let det = dot(Wx, r1); let lean = (hx * r1 + hy * r2) * sign(det) / max(abs(det), 1e-14); n = normalize(n - lean * min(1.0, 0.8 / max(length(lean), 1e-6))); }` : ""}
   ${o.posed ? SOAKED : ""}
   // Between the teeth, and where the gums start, a mouth is warm and dim, not black.
-  ${o.posed ? "if (abs(rough_ - 0.2) < 0.004) { c = max(c, vec3f(0.24, 0.115, 0.105)); }" : ""}
+  ${o.posed ? `if (abs(rough_ - 0.2) < 0.004) { c = max(c, vec3f(0.24, 0.115, 0.105)); let m_ = F.folk[v.who * ${FOLK_ROWS}u + 8u]; /* The cheeks shade the teeth toward the corners of a mouth: no ray knows that, and a lit one there is a white splinter. */ if (abs(v.at.y - m_.y) < 0.03) { let side_ = abs(v.at.x - m_.x) / max(m_.w, 0.01); c *= 0.86 * mix(1.0, 0.13, smoothstep(0.22, 0.68, side_)); } }` : ""}
   if (more == 2 || more == 3) {
     let near = 1.0 - smoothstep(0.0004, 0.0016, size); if (near > 0.0) { let f = select(900.0, 1400.0, more == 2); let e = 0.0005; let a = smooth3(v.at * f); let g3 = vec3f(smooth3((v.at + vec3f(e, 0.0, 0.0)) * f) - a, smooth3((v.at + vec3f(0.0, e, 0.0)) * f) - a, smooth3((v.at + vec3f(0.0, 0.0, e)) * f) - a); n = normalize(n - (g3 - n * dot(g3, n)) * near * select(0.45, 0.22, more == 2)); if (more == 2) { c *= 1.0 - 0.10 * near * (a - 0.5); } }
   }

@@ -46,6 +46,8 @@ fn pixelAt(at: vec2i) -> Pixel {
   p.O = p.P + p.N * (select(select(0.02, 0.045, worn), close, p.skin) + dist * 0.0011) - view * (select(0.004, 0.001, p.skin) + dist * 0.0006);
   // What is held up to the eye is traced as it is drawn, and is full of small things that shade each other.
   if (dist < 1.1 && !worn && !p.skin && !p.sea) { p.O = p.P + p.N * (0.0008 + dist * 0.0012) - view * 0.0004; }
+  // Teeth: some light comes through and round the lips, so they are not cut off by them as by a wall.
+  if (dist < 1.1 && abs(p.coat.rough - 0.2) < 0.004 && close < 0.004) { p.O = p.P + p.N * 0.011 - view * 0.001; }
   if (p.sea) { p.O = p.P + vec3f(0.0, 0.03 + dist * 0.0009, 0.0) - view * (select(0.004, 0.03, dist < 12.0) + dist * 0.0006); } // Straight up: its foam may lean into the sand it lies on.
   p.u = fract(vec2f(spread(c, 0.0), spread(c.yx + 31.7, 17.0)) + onward(u32(F.eye.w))); p.pick = fract(spread(c + vec2f(19.4, 71.2), 0.0) + f32(u32(F.eye.w) * 2811092591u) / 4294967296.0); return p;
 }

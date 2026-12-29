@@ -24,16 +24,17 @@ export function short(f: File<BodyHead>, sex: "f" | "m", brow: { n: number; all:
     if (cols.length < 8) continue; const from = cols[0]![0], to = cols[cols.length - 1]![0], outer = Math.sign(e[0] - mid);
     for (const upper of [true, false]) {
       const curve = fit(cols.map((c) => [c[0], c[upper ? 2 : 1]])), edge = (a: number): number => curve[0]! + a * (curve[1]! + a * (curve[2]! + a * (curve[3]! + a * curve[4]!))), lid = near.filter((q) => (q.b > (edge(q.a) + edgeOf(cols, q.a)) / 2) === upper), side = upper ? 1 : -1;
-      const n = Math.round((upper ? (sex === "f" ? 92 : 72) : sex === "f" ? 36 : 22) * many), full = (upper ? (sex === "f" ? 0.0068 : 0.0056) : sex === "f" ? 0.0040 : 0.0034) * grown; let tuft = 0, left = 0;
-      for (let i = 0; i < n; i++) {
-        const u0 = (i + 0.5 + 0.35 * bell()) / n, a = from + (to - from) * (0.02 + 0.96 * Math.min(1, Math.max(0, u0))), u = ((a - (from + to) / 2) / ((to - from) / 2)) * outer; /* -1 by the nose, 1 at the outer corner */ if (left-- <= 0) { left = 2 + Math.floor(rnd() * 3.5); tuft = a + ((to - from) / n) * left * 0.5; }
-        const row = Math.floor(rnd() * 3), b = edge(a) + side * (0.012 + 0.020 * row), w = near8(lid, a, b); let r = 0; for (const [q, s] of w) r += q.r * s; r = Math.max(r, 1.09);
+      const n = Math.round((upper ? (sex === "f" ? 96 : 88) : sex === "f" ? 36 : 26) * many), full = (upper ? (sex === "f" ? 0.0070 : 0.0063) : sex === "f" ? 0.0040 : 0.0034) * grown; let tuft = 0, left = 0;
+      /* Between the lashes, fine short ones at the very edge: from a metre off they are the soft dark line. */ const under = upper ? Math.round(n * 0.9) : 0;
+      for (let j = 0; j < n + under; j++) {
+        const small = j >= n, i = small ? ((j - n + 0.5) / under) * n : j, u0 = (i + 0.5 + 0.35 * bell()) / n, a = from + (to - from) * (0.02 + 0.96 * Math.min(1, Math.max(0, u0))), u = ((a - (from + to) / 2) / ((to - from) / 2)) * outer; /* -1 by the nose, 1 at the outer corner */ if (left-- <= 0) { left = 2 + Math.floor(rnd() * 3.5); tuft = a + ((to - from) / n) * left * 0.5; }
+        const row = small ? 0 : Math.floor(rnd() * 3), b = edge(a) + side * (0.012 + 0.020 * row), w = near8(lid, a, b); let r = 0; for (const [q, s] of w) r += q.r * s; r = Math.max(r, 1.09);
         const ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b), O: V3 = [sa * cb, sb, ca * cb], X: V3 = [ca, 0, -sa], U: V3 = [-sa * sb, cb, -ca * sb], x0: V3 = [0, 1, 2].map((k) => e[k]! + O[k]! * (r * e[3] - 0.0002)) as V3;
-        const l = full * (0.55 + 0.45 * Math.exp(-(((u - 0.32) / 0.62) ** 2))) * (upper ? 1 : 0.8 + 0.2 * smooth(u, -0.6, 0.4)) * (0.9 + 0.13 * bell()), fan = outer * (0.62 * Math.sign(u) * Math.abs(u) ** 1.4 + 0.10) + 0.05 * bell(), curl = (sex === "f" ? 1 : 0.62) * (1 + 0.25 * bell()), gather = ((tuft - a) * r * e[3] * 0.62) / l, D: V3[] = [];
+        const l = full * (small ? 0.34 : 1) * (0.55 + 0.45 * Math.exp(-(((u - 0.32) / 0.62) ** 2))) * (upper ? 1 : 0.8 + 0.2 * smooth(u, -0.6, 0.4)) * (0.9 + 0.13 * bell()), fan = outer * (0.62 * Math.sign(u) * Math.abs(u) ** 1.4 + 0.10) + 0.05 * bell(), curl = (sex === "f" ? 1 : 0.62) * (1 + 0.25 * bell()), gather = ((tuft - a) * r * e[3] * 0.62) / l, D: V3[] = [];
         for (let s = 0; s < S; s++) { const t = s / (S - 1), go = upper ? t * (1 - 0.20 * t) : t * (1 - 0.34 * t), up = upper ? (-0.30 * t + 0.92 * t * t) * curl : -(0.22 * t + 0.50 * t * t - 0.18 * t ** 3), over = fan * t + gather * t * t; D.push([0, 1, 2].map((k) => (O[k]! * go + U[k]! * up + X[k]! * over) * l) as V3); }
         for (const d of D) { points.push(x0[0] + d[0], x0[1] + d[1], x0[2] + d[2]); out.push(...O, 0.018); }
         for (let q = 0; q < SHAPES; q++) { const m: V3 = [0, 0, 0]; for (const [p, s] of w) { const g = move(R, ((L[p.v]! & 0x1fffffff) - 1) * 4, q); for (let k = 0; k < 3; k++) m[k]! += g[k]! * s; } moves.push(...m); }
-        wide.push((upper ? (sex === "f" ? 0.000120 : 0.000100) : 0.000062) * thick * (0.85 + 0.3 * rnd()));
+        wide.push((upper ? (sex === "f" ? 0.000128 : 0.000120) : 0.000066) * thick * (0.85 + 0.3 * rnd()));
       }
     }
   }
