@@ -4,7 +4,7 @@
 import * as THREE from "three";
 import type { Joint, Pose } from "./motion.js";
 type V3 = [number, number, number];
-/** What the arms are doing meanwhile. */ export type Hold = "hang" | "fold" | "clasp" | "hips" | "hip" | "behind" | "phone" | /** A hand up for a moment: hers puts her hair back behind an ear, his rubs the back of his neck. */ "hair" | /** Forearms on the top rail of a railing or a low wall, some of the weight on them (`rail`). */ "rail";
+/** What the arms are doing meanwhile. */ export type Hold = "hang" | "fold" | "clasp" | "hips" | "hip" | "behind" | "phone" | /** A hand up for a moment: hers puts her hair back behind an ear, his rubs the back of his neck. */ "hair" | /** One hand in a trouser pocket, the thumb out; one on the strap of a bag worn across, over the left shoulder. The other hangs. Asked for, never chosen: not everybody has a pocket. */ "pocket" | "strap" | /** Forearms on the top rail of a railing or a low wall, some of the weight on them (`rail`). */ "rail";
 const TAU = Math.PI * 2, clamp = THREE.MathUtils.clamp, wrap = (a: number): number => a - TAU * Math.round(a / TAU), ease = (u: number): number => u * u * u * (u * (6 * u - 15) + 10), DEG = Math.PI / 180;
 const UP = new THREE.Vector3(0, 1, 0), X = new THREE.Vector3(1, 0, 0);
 interface Foot { x: number; z: number; yaw: number; fx: number; fz: number; fy: number; tx: number; tz: number; ty: number; /** Through a step, 0 to 1; 1 is standing. */ u: number }
@@ -32,7 +32,7 @@ export class Stance {
   begin(feet: ArrayLike<number>, at: THREE.Vector3, yaw: number): void {
     const c = Math.cos(yaw), s = Math.sin(yaw); for (const k of [0, 1] as const) { const f = this.foot[k], x = feet[k * 3]!, z = feet[k * 3 + 2]!; f.x = at.x + x * c + z * s; f.z = at.z - x * s + z * c; f.yaw = yaw + (k ? -1 : 1) * 7 * DEG; f.u = 1; }
     // The weight is on whichever is nearer under the body; the other comes up beside it.
-    this.side = Math.hypot(feet[0]!, feet[2]! - this.ball) <= Math.hypot(feet[3]!, feet[5]! - this.ball) ? 1 : -1; this.over = this.side * 0.5; this.overV = 0; this.wait = 6 + 9 * this.random(); this.since = 0; this.until = 7 + 9 * this.random(); this.hold = this.next = "hang"; this.held = 0; this.quick = 1.5; this.glance.set(0, 0); this.toward.set(0, 0); this.look = 2 + 3 * this.random(); }
+    this.side = Math.hypot(feet[0]!, feet[2]! - this.ball) <= Math.hypot(feet[3]!, feet[5]! - this.ball) ? 1 : -1; this.over = this.side * 0.5; this.overV = 0; this.wait = 6 + 9 * this.random(); this.since = 0; this.until = 7 + 9 * this.random(); this.hold = "hang"; if (this.free) this.next = "hang"; /* What was asked for on the way here is still wanted. */ this.held = 0; this.quick = 1.5; this.glance.set(0, 0); this.toward.set(0, 0); this.look = 2 + 3 * this.random(); }
   /** Both feet where they would be, at once: put down somewhere, not walked there. */
   settle(at: THREE.Vector3, yaw: number): void { this.begin([0.1, 0, this.ball, -0.1, 0, this.ball], at, yaw); this.over = this.side; const c = Math.cos(yaw), s = Math.sin(yaw); for (const k of [0, 1] as const) { this.wish(k, this.w); const f = this.foot[k]; f.x = at.x + this.w.x * c + this.w.z * s; f.z = at.z - this.w.x * s + this.w.z * c; f.yaw = yaw + this.w.yaw; } }
   /** A pose for the arms, until told otherwise; null lets them choose again. */
@@ -82,13 +82,15 @@ export class Stance {
 const E = new THREE.Euler(), V = new THREE.Vector3(), D = new THREE.Vector3(), H = new THREE.Vector3(), K = new THREE.Vector3(), N = new THREE.Vector3(), I = new THREE.Quaternion(), Z = new THREE.Vector3(0, 0, 1); void UP;
 /** Where a wrist goes in one of those poses, and where its elbow points, in the trunk's own frame: x out to its own side, y up from the shoulder, z ahead. `front` gives how far ahead the trunk comes at a height and a place across, `wide` how far out.
  * The fingers' way and the thumb's come after, in the same frame. */
+/** Does this hand take part, or hang? */ export const lies = (h: Hold, k: 0 | 1, m: boolean): boolean => h !== "hang" && !(h === "hip" && k !== (m ? 1 : 0)) && !(h === "pocket" && !k) && !(h === "strap" && k);
 export interface Lay { at: V3; elbow: V3; along: V3; thumb: V3 }
 export function lay(h: Hold, k: 0 | 1, long: number, waist: number, front: (y: number, x: number) => number, wide: (y: number) => number, back: (y: number, x: number) => number, m: boolean, brush = 0): Lay | null {
   if (h === "hair") { const b = ease(brush), w = Math.sin(Math.PI * 2 * brush); return !k ? null : m ? { at: [0.158 - 0.012 * w, 0.150 + 0.022 * w, 0.062], elbow: [0.7, -0.5, 0.8], along: [-0.62, 0.02, -0.78], thumb: [0.1, -1, -0.05] } : { at: [0.150, 0.135 - 0.03 * b, 0.105 - 0.035 * b], elbow: [0.5, -1, 0.7], along: [-0.42, 0.72 - 0.1 * b, -0.55], thumb: [0.05, -0.6, -0.8] }; }
-  if (h === "rail") return null; // where that is, only person.ts knows
+  if (h === "rail" || h === "pocket") return null; // where that is, only person.ts knows
   const over = k === 0; /* the left lies over the right */ /* High on the ribs, hers under the bust: each forearm reaches a little past the middle and no further, the lower hand on into the crook of the other arm, the upper one laid on the other upper arm (person.ts puts it there). */ if (h === "fold") { const y = -long * (m ? 0.28 : 0.335), x = over ? -0.03 : -0.045; return { at: [x, y, front(y, x) + (over ? 0.115 : 0.034)], elbow: [0.55, -1, 0.9], along: [-0.8, 0.5, -0.36], thumb: [0.4, 0.7, -0.5] }; }
   if (h === "phone") return k ? { at: [0.075, -long * 0.47, front(-long * 0.47, 0.075) + 0.215], elbow: [0.38, -1, -0.3], along: [-0.38, 0.52, 0.76], thumb: [0.86, 0.42, 0.14] } : null; /* held up before the chest, its face to theirs */
   if (h === "clasp") { const y = -long * (m ? 0.95 : 0.92), x = over ? 0.03 : 0.045; return { at: [x, y, front(Math.max(y, waist - 0.14), x) + (over ? 0.082 : 0.045)], elbow: [1, -0.25, -0.35], along: [-0.55, -0.83, over ? -0.12 : 0.02], thumb: [-0.8, 0.5, 0.3] }; }
   if (h === "behind") { const y = -long * 0.86, x = over ? 0.02 : 0.04; return { at: [x, y, back(y, x) - (over ? 0.1 : 0.055)], elbow: [1, -0.2, -0.5], along: [-0.75, -0.6, -0.05], thumb: [0, 0.8, 0.4] }; }
+  if (h === "strap") { if (k) return null; const y = -long * (m ? 0.35 : 0.36), x = m ? 0.098 : 0.066; return { at: [x, y, front(y + 0.03, x) + (m ? 0.019 : 0.014)], elbow: [0.75, -1, -0.1], along: [-0.62, 0.44, 0.38], thumb: [0.5, 0.8, -0.1] }; }
   if (h === "hips" || (h === "hip" && k === (m ? 1 : 0))) { const y = waist + (m ? 0.02 : 0.045), w = wide(y); return { at: [w + 0.028, y, -0.035], elbow: [1, 0.15, -0.55], along: [-0.18, -0.5, 0.85], thumb: [-0.35, -0.2, -0.9] }; } return null;
 }
