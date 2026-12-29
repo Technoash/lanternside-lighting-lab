@@ -104,9 +104,9 @@ fn starHash(p: vec3f) -> f32 { return fract(sin(dot(p, vec3f(127.1, 311.7, 74.7)
 /** Stars: one here and there in a net laid over the six sides of a cube, round, each its own brightness and a little of its own colour, never narrower than a pixel. */
 fn star(d: vec3f) -> vec3f {
   let a = abs(d); var p = d.xyz; var side = 0.0; if (a.y >= a.x && a.y >= a.z) { p = d.yxz; side = 2.0; } else if (a.z > a.x) { p = d.zxy; side = 4.0; } if (p.x < 0.0) { side += 1.0; }
-  let q = p.yz / abs(p.x) * 90.0; let cell = floor(q); let h = starHash(vec3f(cell, side)); if (h < 0.955) { return vec3f(0.0); } let more = vec3f(starHash(vec3f(cell, side + 7.0)), starHash(vec3f(cell, side + 13.0)), starHash(vec3f(cell, side + 19.0)));
+  let q = p.yz / abs(p.x) * 90.0; let cell = floor(q); let h = starHash(vec3f(cell, side)); if (h < 0.972) { return vec3f(0.0); } let more = vec3f(starHash(vec3f(cell, side + 7.0)), starHash(vec3f(cell, side + 13.0)), starHash(vec3f(cell, side + 19.0)));
   let at = (cell + 0.3 + 0.4 * more.xy) / 90.0; let off = length(normalize(vec3f(sign(p.x), at)) - p); let pixel = 1.0 / (F.size.y * 0.5 * length(vec3f(F.drawVP[0][1], F.drawVP[1][1], F.drawVP[2][1]))); let wide = max(0.0008, pixel * 0.8);
-  return mix(vec3f(1.0, 0.84, 0.66), vec3f(0.74, 0.86, 1.0), more.z) * (0.05 + 1.1 * pow((h - 0.955) / 0.045, 5.0)) * exp(-off * off / (wide * wide)) * pow(0.0011 / wide, 2.0);
+  return mix(vec3f(1.0, 0.84, 0.66), vec3f(0.74, 0.86, 1.0), more.z) * (0.03 + 1.0 * pow((h - 0.972) / 0.028, 9.0)) * exp(-off * off / (wide * wide)) * pow(0.0011 / wide, 2.0);
 }
 fn skyView(d: vec3f, uv: vec2f) -> vec3f {
   /* Past the last of the land and the sea: more of the same, as far as the air lets it be seen. */ if (d.y < -0.002) { let low = skyRadiance(vec3f(d.x, 0.0, d.z)); if (F.eye.y < 60.0) { return low; } let c = haze(F.ground.rgb * vec3f(0.30, 0.42, 0.50), d, F.eye.y / -d.y); let v = veil(uv, 1e6); return mix(low, mix(c, c * v.a + v.rgb, F.aloft[0].w), smoothstep(60.0, 300.0, F.eye.y)); }
