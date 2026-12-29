@@ -1,0 +1,24 @@
+// Two faults of a packed town's coast, put right in its tiles. Where the map was cut its ground curls up, which leaves a bank
+// standing in the sea: that rim is laid on the bed. And lawn that runs down a beach into the waves becomes the sand beside it.
+//   node scripts/settle-shore.mjs public/town        after seabed.mjs, whose sea.bin says where the bed is; running it twice does no harm
+import fs from "node:fs"; import path from "node:path"; import crypto from "node:crypto";
+import { MeshoptDecoder as D, MeshoptEncoder as E } from "meshoptimizer"; await D.ready; await E.ready;
+const DIR = process.argv[2], FILE = path.join(DIR, "town.json"), m = JSON.parse(fs.readFileSync(FILE)), RIM = 16, HIGH = 1.2, NEAR = 32;
+const raw = fs.readFileSync(path.join(DIR, "sea.bin")), n = raw.readUInt32LE(0), s = JSON.parse(raw.toString("latin1", 4, 4 + n)), bed = new Int16Array(raw.buffer.slice(raw.byteOffset + 4 + n, raw.byteOffset + raw.length));
+const g = m.grid ?? { x0: -400, z0: -400, size: 100, nx: 8, nz: 8 }, x1 = g.x0 + g.nx * g.size, z1 = g.z0 + g.nz * g.size, GROUND = new Set(["sand", "land", "grass"]), LAWN = new Set(["land", "grass"]);
+const cell = (i, j) => (i < 0 || j < 0 || i >= s.nx || j >= s.nz ? null : (j * s.nx + i) * 3), high = (x, z) => { const u = (x - s.x0) / s.cell, v = (z - s.z0) / s.cell, i = Math.floor(u), j = Math.floor(v), f = u - i, h = v - j, c = [cell(i, j), cell(i + 1, j), cell(i, j + 1), cell(i + 1, j + 1)]; return c.includes(null) ? null : ((bed[c[0]] * (1 - f) + bed[c[1]] * f) * (1 - h) + (bed[c[2]] * (1 - f) + bed[c[3]] * f) * h) / 100; };
+const sea = (x, z) => { const r = Math.ceil(NEAR / s.cell), a = Math.round((x - s.x0) / s.cell), b = Math.round((z - s.z0) / s.cell); for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) { const c = cell(a + i, b + j); if (c !== null && bed[c] < -30 && bed[c + 2] > 300) return true; } return false; };
+let lowered = 0, turned = 0, changed = 0;
+for (const t of m.tiles) {
+  const b = fs.readFileSync(path.join(DIR, t.file)), parts = t.meshes.map((q) => { const v = new Uint8Array(q.v[2] * 16), ix = new Uint32Array(q.i[2]); D.decodeVertexBuffer(v, q.v[2], 16, b.subarray(q.v[0], q.v[0] + q.v[1])); D.decodeIndexBuffer(new Uint8Array(ix.buffer), q.i[2], 4, b.subarray(q.i[0], q.i[0] + q.i[1])); return { q, v, ix, u: new Uint16Array(v.buffer) }; }), at = (p, i, k) => t.min[k] + (p.u[i * 8 + k] / 65535) * t.size[k]; let touched = false;
+  for (const p of parts) { if (!GROUND.has(p.q.mat)) continue; for (let i = 0; i < p.q.v[2]; i++) { const x = at(p, i, 0), y = at(p, i, 1), z = at(p, i, 2); if (Math.min(x - g.x0, x1 - x, z - g.z0, z1 - z) > RIM) continue; const h = high(x, z); if (h === null || h > -1 || y < h + 0.05) continue; p.u[i * 8 + 1] = Math.max(0, Math.min(65535, Math.round(((h - t.min[1]) / t.size[1]) * 65535))); p.v[i * 16 + 6] = 0; p.v[i * 16 + 7] = 127; lowered++; touched = true; } }
+  for (const p of parts) { if (!LAWN.has(p.q.mat)) continue; const to = parts.find((o) => o.q.mat === "sand" && o.q.layer === p.q.layer); if (!to || !to.q.v[2]) continue; const keep = [], go = [];
+    for (let k = 0; k < p.ix.length; k += 3) { const c = [p.ix[k], p.ix[k + 1], p.ix[k + 2]]; (c.every((i) => at(p, i, 1) < HIGH) && sea(at(p, c[0], 0), at(p, c[0], 2)) ? go : keep).push(...c); } if (!go.length || (!keep.length && p.ix.length === 3)) continue; if (!keep.length) keep.push(go[0], go[0], go[0]); // a mesh may not be empty
+    const as = new Map(), old = to.q.v[2], more = [...new Set(go)]; more.forEach((i, o) => as.set(i, old + o)); const v = new Uint8Array((old + more.length) * 16); v.set(to.v);
+    more.forEach((i, o) => { let best = 1e18, near = 0; for (let k = 0; k < old; k++) { const d = (at(to, k, 0) - at(p, i, 0)) ** 2 + (at(to, k, 2) - at(p, i, 2)) ** 2; if (d < best) { best = d; near = k; } } const w = (old + o) * 16; v.set(to.v.subarray(near * 16, near * 16 + 16), w); v.set(p.v.subarray(i * 16, i * 16 + 8), w); });
+    const ix = new Uint32Array(to.ix.length + go.length); ix.set(to.ix); ix.set(go.map((i) => as.get(i)), to.ix.length); Object.assign(to, { v, ix, u: new Uint16Array(v.buffer) }); to.q.v[2] = old + more.length; p.ix = Uint32Array.from(keep); turned += go.length / 3; touched = true; }
+  if (!touched) continue; changed++; const list = []; let size = 0; const push = (x) => { const o = size; list.push(Buffer.from(x)); size += x.length; return [o, x.length]; };
+  for (const p of parts) { p.q.v = [...push(E.encodeVertexBuffer(p.v, p.q.v[2], 16)), p.q.v[2]]; p.q.i = [...push(E.encodeIndexBuffer(new Uint8Array(p.ix.buffer), p.ix.length, 4)), p.ix.length]; }
+  const out = Buffer.concat(list); fs.writeFileSync(path.join(DIR, t.file), out); t.bytes = out.length; t.hash = crypto.createHash("sha1").update(out).digest("hex").slice(0, 12);
+}
+fs.writeFileSync(FILE, JSON.stringify(m)); console.log(DIR, { lowered, turned, tiles: changed });

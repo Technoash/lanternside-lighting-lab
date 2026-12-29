@@ -190,6 +190,12 @@ the beach and break by that depth, so the shape of the bed decides what the sea 
 - A strip under the pier that dips below the beach on either side of it.
 - Saw-toothed edges between sand and grass, and a dip behind the top of the beach where water would stand.
 
+- The ground curls up where the map was cut: a bank 3 m high stood in the sea along its last 10 m, and showed in the waves as green patches.
+- Lawn ran down the beach into the waves.
+
+`node scripts/settle-shore.mjs <folder>` puts the last two right in the sample town's tiles: the rim is laid on the bed, and low lawn by the open sea
+becomes the sand beside it.
+
 **Rule for the terrain**
 - The bed carries on under the sea as real ground, out to at least **8 m** deep or 300 m from land, in one piece with the beach. No step taller than 5 cm.
 - A beach falls about 1 in 20 to 1 in 40 through the waterline. Steeper and waves only slap; flatter and they die far out.
