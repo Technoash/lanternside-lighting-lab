@@ -2,7 +2,7 @@
 // round the thing the palm lies, how askew, and where the elbow is are chosen together, so that wrist, forearm and shoulder are easiest.
 // Whatever is chosen, the hand is on the thing. Whoever wants something held says every frame what it is (Hands.ask) and nothing about arms.
 import * as THREE from "three";
-import { fist, type Fist } from "../arms/fingers.js";
+import { fist, type Fist, type Hand } from "../arms/fingers.js";
 import { between, fitted, GRASPS, type Fits } from "./grips.js";
 import type { Arm } from "./hands.js";
 import type { Person } from "./person.js";
@@ -17,12 +17,19 @@ export interface Held {
 }
 /** What is easy for a wrist and what is still ordinary, in degrees: middle, how soon it is minded, and where it is minded a lot. The numbers are from measured people. */
 export const EASE = { flex: [-12, 22, -35, 25], side: [-5, 9, -18, 10], turn: [10, 38, -45, 60] } as const;
-interface Side { held: Held | null; name: string; /** Said this frame. */ now: boolean; /** Round it, askew, the elbow: chosen, and as they are. */ readonly want: number[]; readonly x: number[]; fits: Fits | null; readonly fist: Fist; /** Going over: how far, and from where, in the chest's own axes. */ t: number; readonly fromP: V; readonly fromQ: Q; /** Where the hand was last, in the chest's axes. */ readonly lastP: V; readonly lastQ: Q; been: boolean; least: number; tried: number }
+interface Side { held: Held | null; name: string; /** Said this frame. */ now: boolean; /** Round it, askew, the elbow: chosen, and as they are. */ readonly want: number[]; readonly x: number[]; fits: Fits | null; readonly fist: Fist; /** Going over: how far, and from where, in the chest's own axes. */ t: number; readonly fromP: V; readonly fromQ: Q; /** Where the hand was last, in the chest's axes. */ readonly lastP: V; readonly lastQ: Q; been: boolean; least: number; tried: number; /** A climbing hand: askew and heel up, wanted and as they are; and how it differs from what its move says. */ readonly climb: { want: number[]; x: number[]; was: boolean; flat: boolean; /** How far the palm has been let down on to it, metres, less than nothing. */ down: number; /** Where it took hold, against the edge, and how far it is brought back there. */ readonly took: V; readonly back: V; holds: boolean; readonly off: Q; readonly by: V } }
 const v = (): V => new THREE.Vector3(), DEG = 180 / Math.PI, clamp = THREE.MathUtils.clamp, smooth = THREE.MathUtils.smoothstep;
 const [T, P, F0, F, AL, PA, C, D, E, B, G, X1, X2, A1, A2, A3, A4, SH, OUT, UP, AH, REF, LP, AHEAD] = Array.from({ length: 24 }, v) as V[] as [V, V, V, V, V, V, V, V, V, V, V, V, V, V, V, V, V, V, V, V, V, V, V, V], [q1, q2, q3] = [0, 1, 2].map(() => new THREE.Quaternion()) as [Q, Q, Q], M2 = new THREE.Matrix4(), M3 = new THREE.Matrix4();
+/** An angle kept between two others. One that is past them says less the further it is, and at half a turn nothing at all: there it could as well have come from the other side, and would jump. */
+const folds = (x: number, lo: number, hi: number, by: number): number => (x < lo ? lo * (1 - by * Math.min(1, (lo - x) / (180 + lo))) : x > hi ? hi * (1 - by * Math.min(1, (x - hi) / (180 - hi))) : x);
+/** The skin of a palm that comes to lie on things, from the wrist: under the knuckles, the heel, and the middle. */
+const feet = new WeakMap<Hand, V[]>(); function soles(h: Hand): V[] { let l = feet.get(h); if (l) return l; l = []; const q = v(), best = new Map<number, [number, V]>(); for (const p of h.palmSkin) { q.copy(p).sub(h.wrist); const a = q.dot(h.along), c = q.dot(h.across), d = q.dot(h.palm); /* Not the roots of the fingers and thumb: they stand out until those bend, and then they are out of the way. */ if (a > h.joint[6]!.clone().sub(h.wrist).dot(h.along) - 0.004 || c > 0.045 || c < -0.020) continue; const n = Math.round(a / 0.022) * 10 + Math.round(c / 0.025), b = best.get(n); if (!b || d > b[0]) best.set(n, [d, q.clone()]); } for (const [, [, p]] of best) l.push(p); feet.set(h, l); return l; }
+const X3 = v(), X4 = v(), N1 = v(), q4 = new THREE.Quaternion(), q5 = new THREE.Quaternion(), /** The middle of the palm from the wrist, along and out, as moves.ts has it. */ MID = 0.072, SKIN = 0.03, /** A wrist that is leant on is bent back further than one goes by itself: about 60 at the top of a press-up on flat palms. */ PRESS = [-28, 24, -58, 28] as const;
+/** How far a shoulder comes forward for the last of a long way, metres. */ const COMES = 0.042;
 export class Reach {
-  readonly side: [Side, Side] = [0, 1].map(() => ({ held: null, name: "", now: false, want: [0, 0.3, 0], x: [0, 0.3, 0], fits: null, fist: fist(), t: 1, fromP: v(), fromQ: new THREE.Quaternion(), lastP: v(), lastQ: new THREE.Quaternion(), been: false, least: 0, tried: 0 })) as unknown as [Side, Side];
-  private l1 = 0; private l2 = 0; private flex = 0; private dev = 0; private turn = 0; private far = 0;
+  private comes = COMES;
+  readonly side: [Side, Side] = [0, 1].map(() => ({ held: null, name: "", now: false, want: [0, 0.3, 0], x: [0, 0.3, 0], fits: null, fist: fist(), t: 1, fromP: v(), fromQ: new THREE.Quaternion(), lastP: v(), lastQ: new THREE.Quaternion(), been: false, least: 0, tried: 0, climb: { want: [0, 0, 0], x: [0, 0], was: false, flat: true, down: 0, took: v(), back: v(), holds: false, off: new THREE.Quaternion(), by: v() } })) as unknown as [Side, Side];
+  private l1 = 0; private l2 = 0; private flex = 0; private dev = 0; private turn = 0; private far = 0; private ease: readonly [number, number, number, number] = EASE.flex;
   constructor(private readonly p: Person) {}
   anew(): void { for (const s of this.side) { s.been = false; s.name = ""; s.t = 1; } }
   ask(k: 0 | 1, h: Held): void { const s = this.side[k]; s.held = h; s.now = true; }
@@ -37,12 +44,12 @@ export class Reach {
   }
   /** The arm to a wrist, the elbow turned by so much from how it hangs; how much it minds. Leaves the upper arm in E, the forearm in D, the elbow's hinge in G, and the shoulder in LP. */
   private arm(k: 0 | 1, m: Arm, at: V, q: Q, by: number): number {
-    const { l1, l2 } = this, all = l1 + l2; D.copy(at).sub(SH); let d = D.length(); /* The shoulder itself comes forward for the last of the way. */ const J5 = this.p.J[k ? 9 : 5]!; A4.copy(SH).sub(J5).normalize(); LP.copy(D).addScaledVector(A4, -D.dot(A4) * 0.9).divideScalar(Math.max(d, 1e-4)).multiplyScalar(0.042 * smooth(d / all, 0.80, 1.0)).add(SH); D.copy(at).sub(LP); d = D.length(); this.far = d / all; const r0 = clamp(d, Math.abs(l1 - l2) + 0.01, all - 1e-4), x = (l1 * l1 - l2 * l2 + r0 * r0) / (2 * r0), r = Math.sqrt(Math.max(0, l1 * l1 - x * x)); D.divideScalar(Math.max(d, 1e-6));
+    const { l1, l2 } = this, all = l1 + l2; D.copy(at).sub(SH); let d = D.length(); /* The shoulder itself comes forward for the last of the way. */ const J5 = this.p.J[k ? 9 : 5]!; A4.copy(SH).sub(J5).normalize(); LP.copy(D).addScaledVector(A4, -D.dot(A4) * 0.9).divideScalar(Math.max(d, 1e-4)).multiplyScalar(this.comes * smooth(d / all, 0.80, 1.0)).add(SH); D.copy(at).sub(LP); d = D.length(); this.far = d / all; const r0 = clamp(d, Math.abs(l1 - l2) + 0.01, all - 1e-4), x = (l1 * l1 - l2 * l2 + r0 * r0) / (2 * r0), r = Math.sqrt(Math.max(0, l1 * l1 - x * x)); D.divideScalar(Math.max(d, 1e-6));
     this.hangs(D, B); B.applyQuaternion(q2.setFromAxisAngle(D, by * m.s)); E.copy(D).multiplyScalar(x).addScaledVector(B, r); G.crossVectors(B, D); D.multiplyScalar(r0).sub(E).normalize(); E.normalize(); G.addScaledVector(D, -G.dot(D)).normalize();
     // The wrist, as in hands.ts.
     A1.copy(m.hand.palm).applyQuaternion(q); A2.copy(m.hand.along).applyQuaternion(q); A3.copy(m.hand.across).applyQuaternion(q); const f = Math.atan2(-D.dot(A1), D.dot(A2)), s = Math.asin(clamp(-D.dot(A3), -1, 1)); A1.multiplyScalar(Math.cos(f)).addScaledVector(A2, Math.sin(f)); A1.addScaledVector(D, -A1.dot(D)).normalize(); A2.copy(G).multiplyScalar(m.s); const t = Math.atan2(A3.crossVectors(A2, A1).dot(D), A2.dot(A1)) * m.s; this.flex = f * DEG; this.dev = s * DEG; this.turn = t * DEG;
     const mind = (x: number, e: readonly [number, number, number, number]): number => ((x - e[0]) / e[1]) ** 2 + (Math.max(0, e[2] - x, x - e[3]) / 6) ** 2, side = E.dot(OUT) * l1, high = E.dot(UP);
-    return mind(this.flex, EASE.flex) + mind(this.dev, EASE.side) + /* As far as a wrist goes to the side at all. */ (Math.max(0, -27 - this.dev, this.dev - 17) / 3) ** 2 + mind(this.turn, EASE.turn) + /* Elbows hang, and are not in the ribs. */ (by / 0.75) ** 2 + (Math.max(0, 0.02 - side) / 0.04) ** 2 + (Math.max(0, high + 0.12) / 0.10) ** 2 + (Math.max(0, d / all - 0.97) / 0.01) ** 2;
+    return mind(this.flex, this.ease) + mind(this.dev, EASE.side) + /* As far as a wrist goes to the side at all. */ (Math.max(0, -27 - this.dev, this.dev - 17) / 3) ** 2 + mind(this.turn, EASE.turn) + /* Elbows hang, and are not in the ribs. */ (by / 0.75) ** 2 + (Math.max(0, 0.02 - side) / 0.04) ** 2 + (Math.max(0, high + 0.12) / 0.10) ** 2 + (Math.max(0, d / all - 0.97) / 0.01) ** 2;
   }
   private cost(k: 0 | 1, m: Arm, s: Side, x: readonly number[]): number { this.hand(m, s.held!, s.fits!, x[0]!, x[1]!); return this.arm(k, m, C, q1, x[2]!) + 0.25 * x[0]! * x[0]! + 1.2 * (x[1]! - 0.35) ** 2; }
   /** The easiest way to hold it: everywhere at first, and after that only near where it was. */
@@ -64,16 +71,50 @@ export class Reach {
   }
   /** A hand that somebody else has put where it is, on a weapon: it stays exactly there, and the elbow goes where the wrist minds least, in no hurry. */
   /** The hand turned about the middle of its palm toward what the wrist can do, `most` degrees at the most: askew on what it holds, and round it. Turning it moves the wrist, and that the forearm: a few times over. */
-  private easy(k: 0 | 1, m: Arm, by: number, gives: number, most: number): void {
-    if (gives < 0.001) return; const w = m.hand, mid = PA.copy(w.along).multiplyScalar(0.072).addScaledVector(w.palm, 0.03).applyQuaternion(q1).add(C); let side = 0, bend = 0;
-    for (let n = 0; n < 4; n++) { const da = (clamp(side + this.dev - clamp(this.dev, -22, 13), -most, most) - side) * gives, db = (clamp(bend + this.flex - clamp(this.flex, -42, 40), -most, most) - bend) * gives; if (Math.abs(da) + Math.abs(db) < 0.2) break; side += da; bend += db; q1.multiply(q3.setFromAxisAngle(w.palm, (-da / DEG) * m.s)).multiply(q3.setFromAxisAngle(w.across, (db / DEG) * m.s)); C.copy(w.along).multiplyScalar(-0.072).addScaledVector(w.palm, -0.03).applyQuaternion(q1).add(mid); this.arm(k, m, C, q1, by); }
+  private easy(k: 0 | 1, m: Arm, by: number, gives: number, most: number, last = false): void {
+    if (gives < 0.001) return; const w = m.hand, mid = PA.copy(w.along).multiplyScalar(0.072).addScaledVector(w.palm, 0.03).applyQuaternion(q1).add(C); let side = 0, bend = 0, roll = 0;
+    for (let n = 0; n < 9; n++) { const da = (clamp(side + this.dev - (last ? clamp(this.dev, -30, 20) : clamp(this.dev, -22, 13)), -most, most) - side) * gives, db = (clamp(bend + this.flex - (last ? clamp(this.flex, -60, 70) : clamp(this.flex, -42, 40)), -most, most) - bend) * gives; const dc = (clamp(roll + this.turn - clamp(this.turn, -84, 86), -most, most) - roll) * gives; if (Math.abs(da) + Math.abs(db) + Math.abs(dc) < 0.2) break; side += da; bend += db; roll += dc; if (dc) q1.premultiply(q3.setFromAxisAngle(D, (-dc / DEG) * m.s)); q1.multiply(q3.setFromAxisAngle(w.palm, (-da / DEG) * m.s)).multiply(q3.setFromAxisAngle(w.across, (db / DEG) * m.s)); C.copy(w.along).multiplyScalar(-0.072).addScaledVector(w.palm, -0.03).applyQuaternion(q1).add(mid); this.arm(k, m, C, q1, by); }
   }
   /* `gives`: how far (0 to 1) the hand may turn on what it holds, about the middle of its palm: askew on it, and round it. */
-  settle(k: 0 | 1, m: Arm, dt: number, fresh: boolean, gives = 0): void {
+  settle(k: 0 | 1, m: Arm, dt: number, fresh: boolean, gives = 0, to?: { way: V; much: number }): void {
     const s = this.side[k], { J, Q } = this.p, a = k ? 10 : 6; this.body(k); C.copy(J[a + 2]!); q1.copy(Q[a + 2]!); let best = 0, least = Infinity; const now = s.x[2]!; for (let i = 0; i <= 20; i++) { const by = -0.7 + i * 0.1, u = this.arm(k, m, C, q1, by) + (fresh ? 0 : 0.8 * (by - now) ** 2); if (u < least) { least = u; best = by; } }
-    s.x[2] = fresh || dt <= 0 ? best : now + clamp((best - now) * (1 - Math.exp(-9 * dt)), -2.6 * dt, 2.6 * dt); this.arm(k, m, C, q1, s.x[2]!);
-    this.easy(k, m, s.x[2]!, gives, 30);
-    this.place(k, m, q1); this.note(k);
+    /* Or where it is thrown, and there the shoulder has come along already. */ const up = to ? to.much : 0; this.comes = COMES * (1 - up); if (up > 0.001) { D.copy(C).sub(SH).normalize(); this.hangs(D, B); A1.copy(to!.way).addScaledVector(D, -to!.way.dot(D)); const w = Math.atan2(A2.crossVectors(B, A1).dot(D), B.dot(A1)) * m.s - best; best += (w - 2 * Math.PI * Math.round(w / (2 * Math.PI))) * up; }
+    s.x[2] = fresh || dt <= 0 ? best : now + clamp((best - now) * (1 - Math.exp(-(9 + 21 * up) * dt)), -(2.6 + 15 * up) * dt, (2.6 + 15 * up) * dt); this.arm(k, m, C, q1, s.x[2]!);
+    this.easy(k, m, s.x[2]!, gives, 30); /* And however it was fitted: a hand slips on it by a few degrees before a wrist goes past what wrists do. */ if (gives < 0.999) this.easy(k, m, s.x[2]!, 1, 14, true);
+    this.place(k, m, q1); this.note(k); this.comes = COMES;
+  }
+  /**
+   * A climbing hand stays where it took hold. When the body swings away and the arm is at its full length, the move drags the hand off with it; here it is
+   * kept, and the shoulder comes forward for it (`arm`). `there` and `back` turn a place in the world to one against the edge, and back.
+   */
+  stays(k: 0 | 1, dt: number, on: number, fresh: boolean, there: (v: V) => V, back: (v: V) => V): void {
+    const c = this.side[k].climb, { J } = this.p, a = k ? 10 : 6, w = J[a + 2]!; this.body(k); const all = this.l1 + this.l2, taut = w.distanceTo(SH) > all * 0.975, was = c.holds; c.holds = on > 0.999; X3.set(0, 0, 0); if (c.holds && (!was || !taut || fresh)) there(c.took.copy(w)); else if (c.holds) back(X3.copy(c.took)).sub(w).clampLength(0, 0.12);
+    if (fresh || dt <= 0) c.back.copy(X3); else { X4.copy(X3).sub(c.back).multiplyScalar(1 - Math.exp(-40 * dt)).clampLength(0, 3 * dt); c.back.add(X4); } if (c.back.lengthSq() < 1e-8) return; w.add(c.back);
+  }
+  /**
+   * A hand of somebody climbing. Its move (moves.ts) says where and when; how it lies there is chosen here. `on`: 0 to 1, how much of it is on
+   * something, coming up to it early. With weight on it, a palm on a `flat` top is turned about on it, fingers out to the side or in, and its heel comes up,
+   * until the wrist can bear it; one hooked over an edge turns only a little. In the air it goes as its forearm does.
+   */
+  climbs(k: 0 | 1, m: Arm, dt: number, on: number, fresh: boolean, gap: ((v: V) => number) | null): void {
+    const s = this.side[k], c = s.climb, { J, Q } = this.p, a = k ? 10 : 6, w = m.hand, soon = dt > 0 && !fresh; this.body(k); X3.copy(m.way[0]).multiplyScalar(MID).addScaledVector(m.way[1], SKIN).applyQuaternion(Q[a + 2]!).add(J[a + 2]!); /* The poses reckon a palm by the bones; what lies on a wall is its skin. */ q4.copy(Q[a + 2]!); q4.slerp(q3.copy(q4).multiply(turned(w.along, w.palm, m.way[0], m.way[1], q5)), on); N1.copy(w.palm).applyQuaternion(q4); const flat = N1.y < (c.flat ? -0.44 : -0.49);
+    const lays = (x: readonly number[]): number => { /* Turned about the way the palm looks, then its heel raised, and lifted so that neither knuckles nor heel go in. */ q1.copy(q4).multiply(q3.setFromAxisAngle(w.palm, -x[0]! * m.s)).multiply(q3.setFromAxisAngle(w.across, -x[1]! * m.s)); C.copy(w.along).multiplyScalar(-MID).addScaledVector(w.palm, -SKIN).applyQuaternion(q1).add(X3); const down = X4.copy(w.along).applyQuaternion(q1).dot(N1); C.addScaledVector(N1, -Math.max(0.026 * down, -0.055 * down)); return this.arm(k, m, C, q1, x[2]!); };
+    if (on > 0.001) { const lo = flat ? [-3, 0, -0.9] : [-0.4, -0.3, -0.9], hi = flat ? [3, 0.8, 1.5] : [0.4, 0.5, 1.5], x = c.want, y = [0, 0, 0]; this.ease = PRESS; const cost = (z: readonly number[]): number => lays(z) + (z[0]! / 0.9) ** 2 + (z[1]! / 0.28) ** 2; let least = Infinity; const all = !c.was || c.flat !== flat;
+      if (all) { for (let i = 0; i < 7; i++) for (let j = 0; j < 3; j++) for (let n = 0; n < 5; n++) { y[0] = lo[0]! + ((hi[0]! - lo[0]!) * i) / 6; y[1] = lo[1]! + ((hi[1]! - lo[1]!) * j) / 2; y[2] = lo[2]! + ((hi[2]! - lo[2]!) * n) / 4; const u = cost(y) + (soon ? 0.6 * ((y[0]! - c.x[0]!) ** 2 + (y[2]! - s.x[2]!) ** 2) : 0); if (u < least) { least = u; for (let e = 0; e < 3; e++) x[e] = y[e]!; } } } else least = cost(x);
+      for (let step = all ? 0.25 : 0.12; step > 0.012; step *= 0.4) for (let n = 0; n < (all ? 4 : 1); n++) for (let i = 0; i < 3; i++) for (const d of [step, -step]) { const was = x[i]!; x[i] = clamp(was + d, lo[i]!, hi[i]!); const u = cost(x); if (u < least - 1e-4) { least = u; break; } x[i] = was; }
+      if (!c.was) { c.x[0] = x[0]!; c.x[1] = x[1]!; } c.was = true; c.flat = flat; this.ease = EASE.flex; const most = 5.5 * dt; for (let i = 0; i < 2; i++) c.x[i]! += clamp((x[i]! - c.x[i]!) * (1 - Math.exp(-14 * dt)), -most, most);
+    } else c.was = false;
+    // In the air: as near to how the move has it as a wrist goes.
+    let by = s.x[2]!; { q1.copy(q4); C.copy(J[a + 2]!); let best = 0, least = Infinity; if (on < 0.999) for (let i = 0; i <= 12; i++) { const e = -0.7 + i * 0.15, u = this.arm(k, m, C, q1, e) + (soon ? 0.8 * (e - by) ** 2 : 0); if (u < least) { least = u; best = e; } } const to = on > 0.001 ? best * (1 - on) + c.want[2]! * on : best; by = s.x[2] = soon ? by + clamp((to - by) * (1 - Math.exp(-11 * dt)), -4.5 * dt, 4.5 * dt) : to; }
+    if (on < 0.999) for (let n = 0; n < 3; n++) { this.arm(k, m, C, q1, by); const t = this.turn - folds(this.turn, -62, 72, 1), f = this.flex - folds(this.flex, -40, 38, 1), d = this.dev - clamp(this.dev, -20, 12); if (Math.abs(t) + Math.abs(f) + Math.abs(d) < 0.3) break; q1.multiply(q3.setFromAxisAngle(w.palm, (-d / DEG) * m.s)).multiply(q3.setFromAxisAngle(w.across, (f / DEG) * m.s)).premultiply(q3.setFromAxisAngle(D, (-t / DEG) * m.s)); }
+    q5.copy(q1); if (on > 0.001) { lays([c.x[0]!, c.x[1]!, by]); X4.copy(C); } else { X4.copy(J[a + 2]!); q1.copy(q5); } C.copy(J[a + 2]!).lerp(X4, on); q5.slerp(q1, on);
+    // How it differs from the move, and that never in a jump.
+    q3.copy(q4).invert().multiply(q5); if (soon) { const r = c.off.angleTo(q3); if (r > 1e-4) c.off.slerp(q3, Math.min(1, Math.max(1 - Math.exp(-16 * dt), 0), (9 * dt) / r)); } else c.off.copy(q3); X4.copy(C).sub(J[a + 2]!); if (soon) c.by.lerp(X4, 1 - Math.exp(-20 * dt)); else c.by.copy(X4);
+    q5.copy(q4).multiply(c.off); C.copy(J[a + 2]!).add(c.by); q1.copy(q5);
+    // Whatever that comes to, no wrist goes further than wrists do: about the middle of the palm if it is on something.
+    for (let n = 0; n < 5; n++) { this.arm(k, m, C, q1, by); const t = this.turn - folds(this.turn, -86, 86, 1 - on), f = this.flex - folds(this.flex, -59, 60, 1 - on), d = this.dev - clamp(this.dev, -27, 18); if (Math.abs(t) + Math.abs(f) + Math.abs(d) < 0.3) break; X4.copy(w.along).multiplyScalar(MID).addScaledVector(w.palm, SKIN).applyQuaternion(q1); q1.multiply(q3.setFromAxisAngle(w.palm, (-d / DEG) * m.s)).multiply(q3.setFromAxisAngle(w.across, (f / DEG) * m.s)).premultiply(q3.setFromAxisAngle(D, (-t / DEG) * m.s)); C.addScaledVector(X4, on).addScaledVector(X4.copy(w.along).multiplyScalar(MID).addScaledVector(w.palm, SKIN).applyQuaternion(q1), -on); }
+    /* The skin of the palm lies on what is there: out of it if it is in, and down on to it if turning the hand has taken it off. */ if (gap && on > 0.001) { const lie = (): number => { let dips = -1; for (const a of soles(w)) dips = Math.max(dips, 0.001 - gap(X4.copy(a).applyQuaternion(q1).add(C))); return clamp(dips, -0.06, 0.06); }, d = lie(), to = on > 0.98 ? Math.min(0, d) : 0; /* Out at once, down in its own time. */ c.down = soon ? c.down + clamp((to - c.down) * (1 - Math.exp(-14 * dt)), -0.5 * dt, 0.5 * dt) : to; C.addScaledVector(N1, d > 0 ? -d * on : -Math.max(c.down, d)); } else c.down = 0;
+    this.arm(k, m, C, q1, by); this.place(k, m, q1); this.note(k); s.name = "";
   }
   /** For fitting a hold: what the wrist and arm mind with the hand just there, and the wrist's angles. */
   settled(k: 0 | 1, m: Arm, at: V, q: Q): { much: number; angles: [number, number, number]; short: number } { this.body(k); q1.copy(q); C.copy(at); let best = 0, least = Infinity; for (let i = 0; i <= 20; i++) { const by = -0.7 + i * 0.1, u = this.arm(k, m, C, q1, by); if (u < least) { least = u; best = by; } } this.arm(k, m, C, q1, best); return { much: least, angles: [this.flex, this.dev, this.turn], short: Math.max(0, at.distanceTo(SH) - this.l1 - this.l2) }; }

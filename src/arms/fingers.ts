@@ -84,6 +84,17 @@ export function grasp(h: Hand, gap: (p: THREE.Vector3) => number, most: ArrayLik
   } return p;
 }
 
+/** One finger let down on whatever is under a hand that lies on it, as far as it goes until it touches: over an edge it hooks, on a slab it lies flat, under a raised heel it is bent back. A few microseconds, for a hand that is moving. */
+export function letDown(h: Hand, p: Fist, f: number, gap: (p: THREE.Vector3) => number, hooks = 0.75): void {
+  const q = new THREE.Vector3(), clear = (first: number): boolean => { curl(h, p, SPARE, f); for (let j = first; j < 3; j++) for (const x of h.pads[f * 3 + j]!) if (gap(q.copy(x).applyMatrix4(SPARE[f * 3 + j]!)) < 0.0004) return false; return true; }, i = f * 3, set = (u: number): void => { closing(f, Math.max(-1, u), p.bend); /* With the heel up a knuckle is pushed back further than it goes by itself. */ if (u < -1) p.bend[i] = 0.92 * u; };
+  /* The root of the finger may lie on it however the finger goes. */ set(-1.7); const from0 = clear(0) ? 0 : 1; let lo = -1.7, hi = 1; for (let u = -1.7; u <= hooks; u += 0.17) { set(u); if (!clear(from0)) { hi = u; break; } lo = u; hi = Math.min(hooks, u + 0.17); } for (let n = 0; n < 4; n++) { const mid = (lo + hi) / 2; set(mid); if (clear(from0)) lo = mid; else hi = mid; } set(lo);
+  for (let j = 1; j < 3; j++) { const from = p.bend[i + j]!, most = [0, 1.5, 0.9][j]! * hooks; let a = from, b = Math.max(from, most); for (let x = from + 0.2; x < b; x += 0.2) { p.bend[i + j] = x; if (!clear(j)) { b = x; break; } a = x; } for (let n = 0; n < 3; n++) { const mid = (a + b) / 2; p.bend[i + j] = mid; if (clear(j)) a = mid; else b = mid; } p.bend[i + j] = a; }
+}
+/** One finger hooked over an edge: a little more or less curled than it was, whichever brings its end nearer, and as far down as it then goes. */
+export function hooked(h: Hand, p: Fist, f: number, gap: (p: THREE.Vector3) => number): void {
+  const q = new THREE.Vector3(), i = f * 3, was = p.bend[i + 1]!, best = [0, 0, 0]; let least = Infinity; const off = (j: number): number => { let l = 9; for (const x of h.pads[i + j]!) l = Math.min(l, gap(q.copy(x).applyMatrix4(SPARE[i + j]!))); return l; };
+  for (const by of [0, 0.22, -0.22]) { const c = Math.min(1.5, Math.max(-0.2, was + by)); p.bend[i + 1] = c; p.bend[i + 2] = 0.1 + 0.4 * c; let lo = -1.3, hi = 0.9; for (let n = 0; n < 6; n++) { const mid = (lo + hi) / 2; p.bend[i] = mid; curl(h, p, SPARE, f); if (Math.min(off(1), off(2)) > 0.0004) lo = mid; else hi = mid; } p.bend[i] = lo; curl(h, p, SPARE, f); const u = off(2) + 0.0015 * Math.abs(c - 0.5); if (u < least - 1e-5) { least = u; best[0] = lo; best[1] = c; best[2] = p.bend[i + 2]!; } } for (let j = 0; j < 3; j++) p.bend[i + j] = best[j]!;
+}
 /** The thumb laid against something: its end toward `goal`, its own pads touching, and none of it inside. */
 export function laid(h: Hand, p: Fist, goal: THREE.Vector3, gap: (p: THREE.Vector3) => number, near?: Fist): void {
   const like = near ? [near.bend[0]!, near.bend[1]!, near.bend[2]!, near.spread[0]!, near.lift ?? 0] : [0, 0, 0.15, 0, 0], x = [...like], q = new THREE.Vector3();

@@ -59,7 +59,8 @@ export class Climber {
     const { p } = this, w = p.walker, a = read_(this.fit, p.J, p.Q), b = read_(this.fit, this.J0, this.Q0), dt = Math.max(1e-3, this.dt0), far = a.hip.distanceTo(b.hip) > 1, rate = (x: V, y: V): V => (far ? w.vel.clone().setY(0) : x.clone().sub(y).divideScalar(dt).clampLength(0, 9)).applyAxisAngle(UP, -h.yaw), v = speed ? speed.clone().applyAxisAngle(UP, -h.yaw) : rate(a.hip, b.hip); if (!speed) { v.x = lerp(v.x, 0, 0.3); v.y = clamp(v.y, -1.2, 1.2); }
     const foot = [0, 1].map((k) => rate(a.foot[k]!.p, b.foot[k]!.p)), hand = [0, 1].map((k) => rate(a.hand[k]!.p, b.hand[k]!.p)); this.local(a); const go = w.want.x * Math.sin(h.yaw) + w.want.z * Math.cos(h.yaw); return { b: this.body, hold: h, feel: this.feel, now: a, v, foot, hand, down: [0, 1].map((k) => p.standing(k)), yaw: wrap(w.yaw - h.yaw), go: Math.max(0, go), skirt: p.inSkirt }; }
   private matrix(b: Block): THREE.Matrix4 { return M2.compose(b.root.position, b.root.quaternion, ONE); }
-  private toWorld(v: V): V { return v.applyAxisAngle(UP, this.yaw).add(this.at); }
+  /** A place in the world as it is against the edge: left, up, into it. */ beside(v: V): V { return v.sub(this.at).applyAxisAngle(UP, -this.yaw); }
+  /** And back again. */ toWorld(v: V): V { return v.applyAxisAngle(UP, this.yaw).add(this.at); }
   private local(o: Pose): void { Q.setFromAxisAngle(UP, -this.yaw); const p = (v: V): V => v.sub(this.at).applyQuaternion(Q); p(o.hip); for (const q of [...o.back, ...o.clav]) q.premultiply(Q); for (const l of [...o.foot, ...o.hand]) { p(l.p); l.q.premultiply(Q); l.pole.applyQuaternion(Q); } }
   /** One step on. True while the body is ours and there is no walking. */
   step(dt: number): boolean {

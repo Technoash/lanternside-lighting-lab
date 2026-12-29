@@ -3,7 +3,7 @@
 import * as THREE from "three";
 import type { Person } from "../town/person.js";
 import { clench, type Fist, type Hand } from "./fingers.js";
-export interface Stance { /** The way the body faces for the aim, and how far up. */ yaw: number; pitch: number; /** How much of the chest goes to it, 0 to 1. */ much: number; /** The left shoulder forward by this. */ blade: number; lean: number; /** Head over to the stock. */ tilt: number }
+export interface Stance { /** The way the body faces for the aim, and how far up. */ yaw: number; pitch: number; /** How much of the chest goes to it, 0 to 1. */ much: number; /** The left shoulder forward by this. */ blade: number; lean: number; /** Head over to the stock. */ tilt: number; /** The chest leaning over to the left. */ over?: number }
 const smooth = THREE.MathUtils.smoothstep, wrap = (a: number): number => a - Math.PI * 2 * Math.round(a / (Math.PI * 2));
 /** Bones from here to the arms' ends hang on the chest. */ const FIRST = 1, LAST = 12;
 export class Holder {
@@ -12,7 +12,7 @@ export class Holder {
   private swing(from: number, pivot: THREE.Vector3, q: THREE.Quaternion): void { const { J, Q } = this.p; for (let b = from; b <= LAST; b++) { Q[b]!.premultiply(q); J[b]!.sub(pivot).applyQuaternion(q).add(pivot); } }
   /** Chest and head. */
   turn(s: Stance): void {
-    const { J, Q } = this.p, want = Qa.setFromEuler(E.set(s.lean - s.pitch * 0.62, s.yaw - s.blade, 0, "YXZ")), now = Q[2]!, f = V1.set(0, 0, 1).applyQuaternion(now), own = Qb.setFromAxisAngle(UP, Math.atan2(f.x, f.z)).invert().multiply(now); // What the walk does with the chest, but for the way it faces: a part of it stays.
+    const { J, Q } = this.p, want = Qa.setFromEuler(E.set(s.lean - s.pitch * 0.62, s.yaw - s.blade, -(s.over ?? 0), "YXZ")), now = Q[2]!, f = V1.set(0, 0, 1).applyQuaternion(now), own = Qb.setFromAxisAngle(UP, Math.atan2(f.x, f.z)).invert().multiply(now); // What the walk does with the chest, but for the way it faces: a part of it stays.
     want.multiply(Qc.identity().slerp(own, 0.38)); const all = Qd.copy(want).multiply(Qc.copy(now).invert()); if (all.w < 0) all.set(-all.x, -all.y, -all.z, -all.w); const D = Qe.identity().slerp(all, s.much), half = Qf.identity().slerp(D, 0.45); P0.copy(J[1]!); this.swing(FIRST, P0, half); P0.copy(J[2]!); this.swing(2, P0, Qc.copy(D).multiply(half.invert()));
     const head = Qa.setFromEuler(E.set(-s.pitch * 0.92 + 0.02, s.yaw, s.tilt, "YXZ")), was = Q[4]!; const up = Qb.copy(was).slerp(head, s.much), neck = Qc.copy(Q[3]!).slerp(up, 0.45 * s.much); P0.copy(J[4]!).sub(J[3]!).applyQuaternion(Qd.copy(Q[3]!).invert()); Q[3]!.copy(neck); J[4]!.copy(P0.applyQuaternion(neck)).add(J[3]!); Q[4]!.copy(up); const e = this.p.body.head.eyes, a = this.p.body.head.skeleton[4]!.at; this.eyes.set((e[0]![0] + e[1]![0]) / 2 - a[0], (e[0]![1] + e[1]![1]) / 2 - a[1], (e[0]![2] + e[1]![2]) / 2 - a[2]).applyQuaternion(up).add(J[4]!);
   }
