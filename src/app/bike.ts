@@ -14,7 +14,7 @@ import { Ride } from "../town/ride.js";
 import { tyreOf, type Tyre } from "../town/surfaces.js";
 import type { Block, Mode, Town } from "../town/town.js";
 import type { Follow } from "./follow.js";
-import type { Near } from "./touch.js";
+import type { Hands, Mountable } from "./mounts.js";
 interface Mover { part: PartName; group: THREE.Group; prev: THREE.IUniform<THREE.Matrix4>; meshes: THREE.Mesh[] }
 const /** Clicks a turn of the free wheel. */ PAWLS = 18, TAU = Math.PI * 2, DOWN = new THREE.Vector3(0, -1, 0), X = new THREE.Vector3(1, 0, 0), M = new THREE.Matrix4(), S = new THREE.Vector3(), Q = new THREE.Quaternion(), ONE = new THREE.Vector3(1, 1, 1), smooth = THREE.MathUtils.smoothstep;
 const folded = (to: readonly [number, number, number]): THREE.Quaternion => new THREE.Quaternion().setFromUnitVectors(DOWN, new THREE.Vector3(...to).sub(new THREE.Vector3(...DIM.stand.at)).normalize()), LEG = [folded(DIM.stand.up), folded(DIM.stand.down)] as const;
@@ -51,11 +51,10 @@ export class Bike implements Block {
   instances(): Instance[] { const colour = pack565(this.paint.r, this.paint.g, this.paint.b); return this.movers.filter((m) => m.meshes[0] !== this.links[0]).map((m) => ({ structure: this.placed[m.part], matrix: m.group.matrixWorld, colour })); }
   beams(): DynamicLight[] { if (this.lit < 0.02) return []; const b = this.ride.bars; return [{ position: new THREE.Vector3(0, 0.782, 0.545).applyMatrix4(b), direction: new THREE.Vector3(0, -0.13, 1).transformDirection(b), colour: new THREE.Color(1, 0.92, 0.78), power: 26 * this.lit, cone: 0.86 }]; }
 }
-/** What the player is asking, in the terms controls.ts has. */
-export interface Hands { go: number; side: number; fast: boolean; yaw: number; space: boolean; lt: number; rt: number; /** Where they would walk. */ want: THREE.Vector3; keys: Set<string>; held: Set<string> }
-/** From how far one is walked up to: with the car's own button, only when it is plainly the bicycle that is meant. */ const REACH = 4.6, BESIDE = 2.6;
-export class Bikes {
-  readonly list: Bike[] = []; /** Something worth telling the player. */ say: (t: string) => void = () => {}; private told = new Set<string>(); private readonly down = new Set<string>(); private asked: { ask: Ask; look: number; walk: THREE.Vector3; who: Person } | null = null; private readonly goal = new THREE.Vector3(); private readonly vel = new THREE.Vector3(); private far = 0; onFoot: (p: Person, at: THREE.Vector3) => void = () => {}; /** For the buttons under a thumb. */ onNear: (s: Near) => void = () => {}; private was: Near = ""; private for: Person | null = null; /** Somebody was walked or ridden this frame. */ private acted = false;
+/** From how far one is walked up to. */ const REACH = 4.6;
+export class Bikes implements Mountable {
+  readonly what = "bike"; holds(p: Person): boolean { return this.of(p) !== undefined; } gap(p: Person): number { const b = this.near(p); return b ? Math.max(0, b.ride.cycle.at.distanceTo(p.at) - 0.6) : Infinity; } tell(): void { this.hint("near", "E gets on the bicycle (Y on a controller)."); }
+  readonly list: Bike[] = []; /** Something worth telling the player. */ say: (t: string) => void = () => {}; private told = new Set<string>(); private readonly down = new Set<string>(); private asked: { ask: Ask; look: number; walk: THREE.Vector3; who: Person } | null = null; private readonly goal = new THREE.Vector3(); private readonly vel = new THREE.Vector3(); private far = 0; onFoot: (p: Person, at: THREE.Vector3) => void = () => {};
   constructor(private readonly viewer: Viewer, private readonly town: Town) {
     const model = makeBike(), placed = {} as Record<PartName, Placed>; for (const n of PARTS) placed[n] = viewer.rays.place(model.rays[n].structure, model.rays[n].quant)!;
     for (const c of [[0.030, 0.135, 0.120], [0.42, 0.115, 0.045]] as const) { const b = new Bike(viewer, model, placed, new THREE.Color().setRGB(c[0], c[1], c[2]), town); b.root.visible = false; b.ride.onTouch = (what, at) => { if (what === "stand") b.knocks++; else if (what === "foot" && b.own) this.onFoot(b.own, at); }; this.list.push(b); }
@@ -65,19 +64,19 @@ export class Bikes {
   private near(p: Person, d = REACH): Bike | undefined { let best: Bike | undefined; for (const b of this.list) { const l = b.ride.cycle.at.distanceTo(p.at); if (b.root.visible && !b.ride.who && l < d && this.deep(b) < 0.5) { best = b; d = l; } } return best; }
   private hint(k: string, t: string): void { if (this.told.has(k)) return; this.told.add(k); this.say(t); }
   /** Get on, get off, or let go of it. False when there is none here to do that with. */
-  key(p: Person | undefined, reach = REACH): boolean { if (!p) return false; const b = this.of(p); if (b) { if (b.ride.phase === "ride") this.hint("off", "Walk to wheel it along. The same key again stands it there; Space or A gets back on."); b.ride.key(); return true; } const n = this.near(p, reach); if (!n || p.walker.act) return false; n.ride.take(p, true); this.hint("on", "W to pedal, S to brake, A and D to steer, Shift to stand on the pedals, B for the bell."); return true; }
+  key(p: Person | undefined): boolean { if (!p) return false; const b = this.of(p); if (b) { if (b.ride.phase === "ride") this.hint("off", "Walk to wheel it along. The same key again stands it there; Space or A gets back on."); b.ride.key(); return true; } const n = this.near(p); if (!n || p.walker.act) return false; n.ride.take(p, true); this.hint("on", "W to pedal, S to brake, A and D to steer, Shift to stand on the pedals, B for the bell."); return true; }
   /** A controller's button, if it means something to somebody on a bicycle. */
-  button(p: Person | undefined, b: string): boolean { if (b === "y") return this.key(p, BESIDE); const mine = this.of(p); if (!mine) return false; if (b === "b") { this.ring(mine); return true; } return b === "lt" || b === "a"; }
+  button(p: Person | undefined, b: string): boolean { const mine = this.of(p); if (!mine) return false; if (b === "b") { this.ring(mine); return true; } return b === "lt" || b === "a"; }
   ring(b: Bike): void { if (b.ride.riding) b.rings++; }
   /** The player's hands, once a frame, before anything moves. True while they are a rider's. */
   act(dt: number, p: Person, h: Hands, cam: THREE.PerspectiveCamera, follow: Follow): boolean {
-    const once = (k: string, on: boolean): boolean => { const was = this.down.has(k); if (on) this.down.add(k); else this.down.delete(k); return on && !was; }; if (once("e", h.keys.has("KeyE"))) this.key(p); const bell = once("b", h.keys.has("KeyB")), space = once("s", h.space), b = this.of(p), is: Near = b ? "ride" : !p.walker.act && this.near(p) ? "near" : ""; this.acted = true; if (p !== this.for) { this.for = p; this.was = ""; } if (is !== this.was) this.onNear((this.was = is)); if (!b) { if (!p.walker.act && this.near(p)) this.hint("near", "E gets on the bicycle (Y on a controller)."); return false; } const r = b.ride, c = r.cycle; if (bell) this.ring(b); if (r.phase === "coming" && h.want.lengthSq() > 0.02) { r.key(); return false; } if (space) r.mount();
+    const once = (k: string, on: boolean): boolean => { const was = this.down.has(k); if (on) this.down.add(k); else this.down.delete(k); return on && !was; }; const bell = once("b", h.keys.has("KeyB")), space = once("s", h.space), b = this.of(p); if (!b) return false; const r = b.ride, c = r.cycle; if (bell) this.ring(b); if (r.phase === "coming" && h.want.lengthSq() > 0.02) { r.key(); return false; } if (space) r.mount();
     const riding = r.riding; this.asked = { ask: { go: Math.min(1, Math.max(0, h.go) + h.rt), back: Math.min(1, Math.max(0, -h.go) + h.lt), turn: -h.side, hard: h.space && r.phase === "ride", stand: h.fast }, look: h.yaw + Math.PI - c.yaw, walk: h.want, who: p };
     // Low and close when it is slow, higher and farther back when it is fast.
     const v = Math.abs(c.speed), quick = smooth(v, 2, 7), to = riding ? 0.15 + 1.15 * quick : 0.1; this.far += (to - this.far) * (1 - Math.exp(-1.8 * dt)); this.goal.copy(riding ? c.at : p.walker.goal); this.vel.set(Math.sin(c.yaw) * c.speed, 0, Math.cos(c.yaw) * c.speed); if (!riding) this.vel.copy(p.walker.vel); follow.step(dt, cam, { at: riding ? c.at : p.at, goal: this.goal, vel: this.vel, tall: riding ? 1.30 + 0.16 * quick : 1.42, far: this.far, swing: riding ? 2.4 : 1 }, this.town); return true;
   }
   step(dt: number, air: Air, dark: boolean, first: boolean): void {
-    for (const b of this.list) { if (!b.root.visible) continue; const a = this.asked?.who === b.ride.who ? this.asked : null; b.ride.flood(this.deep(b), dt); b.ride.step(dt, a?.ask ?? NONE, air, b.terrain, a?.look ?? 0, a?.walk); b.pose(dt, dark); b.commit(first); } /* Said once, not every frame: being told redraws the buttons. */ if (!this.acted) this.for = null; this.acted = false; this.asked = null;
+    for (const b of this.list) { if (!b.root.visible) continue; const a = this.asked?.who === b.ride.who ? this.asked : null; b.ride.flood(this.deep(b), dt); b.ride.step(dt, a?.ask ?? NONE, air, b.terrain, a?.look ?? 0, a?.walk); b.pose(dt, dark); b.commit(first); } this.asked = null;
   }
   /** Somebody is about to be somewhere else: they let go. */
   leave(p: Person): void { const b = this.of(p); if (b) b.place(b.ride.cycle.at.clone(), b.ride.cycle.yaw); }

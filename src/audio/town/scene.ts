@@ -2,6 +2,7 @@
 import type { AudioEngine, Handle } from "../engine.js";
 import { clamp, curveAt, random, smoothstep, towards, type Curve, type Vec3 } from "../model/math.js";
 import type { Values } from "../model/types.js";
+import { Afloats, type Floating } from "./afloat.js";
 import { Around, treesOf } from "./around.js";
 import { Gearbox } from "./gearbox.js";
 import type { Shoe } from "./made.js";
@@ -18,7 +19,7 @@ export interface Flown { of: "prop" | "rotor" | "quad" | "jet" | "fan"; at: Vec3
 /** What the lab hands over, once. Functions are asked again every frame. */
 export interface World {
   town: Walls & { here(x: number, z: number): boolean }; protos: Parameters<typeof treesOf>[0];
-  car: Car; traffic: Car[]; parked: Car[]; people: Someone[]; passers: () => Passer[]; bikes?: readonly Cyclist[]; driving: () => boolean; flying?: () => Flown | null; hour: () => number; /** The clock the wind blows by. */ clock: () => number;
+  car: Car; traffic: Car[]; parked: Car[]; people: Someone[]; passers: () => Passer[]; bikes?: readonly Cyclist[]; boats?: () => readonly Floating[]; driving: () => boolean; flying?: () => Flown | null; hour: () => number; /** The clock the wind blows by. */ clock: () => number;
   /** The sea as it stands now, where there is one: how high it is, the ground under it, how much the wave there is breaking, and how tall it stands. */ sea?: { at(x: number, z: number): { height: number; bed: number; breaking: number; swell: number } } | null;
   /** A material's name in, what a foot meets out. */ made: (mat: string) => string; grip: Record<string, Ground>;
 }
@@ -37,7 +38,7 @@ export class Scene {
   readonly box = new Gearbox(); private readonly beds = new Map<string, Handle>(); private others: Other[] = []; private readonly rained = new Map<Car, Handle>(); private readonly cycles = new Map<Cyclist, { h: Handle | null; rings: number; knocks: number }>(); private engine_: Handle | null = null; private tyres: Handle | null = null;
   private heading: number | null = null; private left = 99; private skid = 0; private pick = 0; private drip = 0; private sing = 4; private readonly dice = random(77); private readonly feet = new Map<Passer, { was: number; made: string; stale: number }>(); private readonly fell = new Map<Someone, { y: number; v: number }>(); private wasHeavy = false; private wasIn = false; private quiet = 0;
   /** Metres of water over your ears. */ under = 0; /** How hard the waves are breaking in each quarter. */ readonly falling = [0, 0, 0, 0];
-  private readonly audio: AudioEngine; private readonly w: World;
+  private readonly boats = new Afloats(); private readonly audio: AudioEngine; private readonly w: World;
   constructor(audio: AudioEngine, w: World) {
     this.audio = audio; this.w = w; this.rays = new RayAcoustics(w.town, w.made); this.around = new Around(treesOf(w.protos), w.made, (x, z) => w.town.here(x, z)); this.rays.also = (cast) => this.around.feel(cast); audio.acoustics = this.rays;
   }
@@ -47,7 +48,7 @@ export class Scene {
   frame(eye: Vec3, dt: number, s: { rain: number; wet: number; wind: number }): void {
     const { w, rays, around, audio } = this, hour = w.hour(); around.step(eye, dt);
     const over = rays.over.floors > 0, shut = over && rays.sky < 0.45 ? smoothstep((0.45 - rays.sky) / 0.2) : 0, k = towards(dt, 0.3); this.indoors += (shut - this.indoors) * k; this.covered += ((over ? 1 : 0) - this.covered) * k; const inside = this.indoors > (this.wasIn ? 0.35 : 0.6); if (inside !== this.wasIn) { this.wasIn = inside; audio.snapshot("indoors", inside); } const heavy = s.rain > (this.wasHeavy ? 0.6 : 0.72); if (heavy !== this.wasHeavy) { this.wasHeavy = heavy; audio.snapshot("heavy-rain", heavy); }
-    this.water(eye); this.rain(eye, s.rain, dt); this.air(eye, s.wind, dt, hour, s.rain); this.drive(dt, s); this.bicycles(s.wet); this.fly(eye, dt, s.wet); this.traffic(eye, dt, s.wet); this.crowd(eye, dt); this.falls(dt);
+    this.water(eye); this.rain(eye, s.rain, dt); this.air(eye, s.wind, dt, hour, s.rain); this.drive(dt, s); this.bicycles(s.wet); if (this.w.boats) this.boats.step(audio, this.w.boats(), eye, s.wind); this.fly(eye, dt, s.wet); this.traffic(eye, dt, s.wet); this.crowd(eye, dt); this.falls(dt);
   }
 
   private rain(eye: Vec3, rain: number, dt: number): void {

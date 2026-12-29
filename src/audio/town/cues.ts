@@ -5,6 +5,7 @@ import { cue, layer } from "../model/defaults.js";
 import type { Cue, Layer, When } from "../model/types.js";
 import { glide } from "../graph/slot.js";
 import liveUrl from "./live.js?url";
+import { afloatBank, afloatCues } from "./afloat.js";
 import { BIRDS, CLOTHS, recipes, SHOES, TAKES, type Floor, type Shoe, type Top } from "./made.js";
 
 /** Something from live.js. `slow`: seconds each control takes to follow, unless it is named in `quick`. */
@@ -19,7 +20,7 @@ const elsewhere: Workshop = (rate) => new Promise<Ready[]>((done, fail) => { if 
 export function townBank(bank = new SoundBank()): SoundBank {
   bank.module(liveUrl).workshop(elsewhere); for (const [name, make] of recipes()) bank.samples(name, make);
   for (const on of RAIN_ON) bank.instrument(`rain.${on}`, live("rain", 4, 0.25, { on })); bank.instrument("rain.own", live("rain", 1, 0.25, { on: "car" }));
-  return bank.instrument("wind.leaves", live("wind", 4, 0.12, { of: "leaves" })).instrument("wind.air", live("wind", 4, 0.12, { of: "air" })).instrument("sea", live("sea", 4, 0.5, {}, { c0: 0.07, c1: 0.07, c2: 0.07, c3: 0.07 })).instrument("under", live("under", 4, 0.15)).instrument("hum", live("hum", 4, 0.8))
+  return afloatBank(bank).instrument("wind.leaves", live("wind", 4, 0.12, { of: "leaves" })).instrument("wind.air", live("wind", 4, 0.12, { of: "air" })).instrument("sea", live("sea", 4, 0.5, {}, { c0: 0.07, c1: 0.07, c2: 0.07, c3: 0.07 })).instrument("under", live("under", 4, 0.15)).instrument("hum", live("hum", 4, 0.8))
     .instrument("engine", live("engine", 1, 0.03)).instrument("road", live("road", 1, 0.05)).instrument("passing", live("passing", 1, 0.05)).instrument("bike", live("bike", 1, 0.04)).instrument("air", live("air", 4, 0.12))
     .instrument("craft.prop", live("craft", 1, 0.06, { of: "prop" })).instrument("craft.rotor", live("craft", 1, 0.06, { of: "rotor" })).instrument("craft.quad", live("craft", 1, 0.04, { of: "quad" })).instrument("craft.jet", live("craft", 1, 0.08, { of: "jet" })).instrument("craft.fan", live("craft", 1, 0.12, { of: "fan" })).instrument("horn.reed", live("horn", 1, 0.03, { of: "reed" })).instrument("horn.shaker", live("horn", 1, 0.03, { of: "shaker" }));
 }
@@ -60,6 +61,7 @@ const CABIN: Layer["params"] = [{ from: "inside", to: "level", curve: [[0, 0], [
 const craft = (of: string, name: string, loud: number, size: number, tell: Layer["params"][number]): Cue => cue(`craft-${of}`, { name, channel: "cars", loud, priority: 2, loop: true, fadeIn: 0.15, fadeOut: 0.5, max: 1, full: "refuse", size, near: Math.max(1.5, size * 1.4), far: of === "quad" ? 250 : 4000, layers: [layer({ sounds: [`craft.${of}`] })], params: [straight("turn", 0, 1.3), straight("load", 0, 1.3), straight("speed", 0, 400), straight("pitch", 0.5, 2), tell, ...CABIN] });
 
 export const townCues = (): Cue[] => [
+  ...afloatCues(),
   bed("rain-street", "Rain on the street", "weather", 64, "rain.street", [straight("rain"), RAIN, ...quarters]), bed("rain-leaves", "Rain on leaves", "weather", 62, "rain.leaves", [straight("rain"), RAIN, ...quarters]), bed("rain-roof", "Rain on the roof over you", "shelter", 60, "rain.roof", [straight("rain"), RAIN, ...quarters]),
   bed("rain-cloth", "Rain on an awning", "shelter", 63, "rain.cloth", [straight("rain"), RAIN, ...quarters]), bed("rain-glass", "Rain on windows", "shelter", 56, "rain.glass", [straight("rain"), RAIN, ...quarters]),
   cue("rain-car", { name: "Rain on a car", channel: "weather", loud: 61, loop: true, fadeIn: 0.5, fadeOut: 0.6, max: 3, full: "refuse", size: 3, near: 1.5, far: 25, layers: [layer({ sounds: ["rain.own"] })], params: [straight("rain"), RAIN] }),

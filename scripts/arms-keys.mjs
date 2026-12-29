@@ -6,6 +6,8 @@ const ok = (name, good, note = "") => { if (!good) bad++; console.log(good ? "ok
 page.setDefaultTimeout(120000); page.on("pageerror", (e) => ok("no errors", false, e.message));
 await page.addInitScript(() => { const pad = (window.fake = { connected: true, mapping: "standard", index: 0, id: "made up", axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) }); navigator.getGamepads = () => [pad]; document.hasFocus = () => true; });
 await page.goto(`http://localhost:${PORT}/${WORLD ? `#${WORLD}` : ""}`); await page.waitForFunction(() => window.proto && document.getElementById("load").parentElement.hidden);
+// The crowd comes a few seconds after the town does, later still on a busy machine.
+await page.waitForFunction(() => proto.town.bodies.some((b) => b.struck && b.who.live), null, { timeout: 60000 }).catch(() => {});
 await page.evaluate(async () => { const q = proto; q.pause(true); await q.go("High Street"); q.controls.mode = "him"; window.run = (s) => { for (let i = 0; i < s * 60; i++) { q.tick(1 / 60); } }; window.is = () => { const a = q.arms, s = a.now, h = document.getElementById("arms"); return { id: a.id, clip: a.rig?.handling?.name ?? null, mag: s?.mag, spare: s?.spare, first: a.first, hud: h.hidden ? "" : h.innerText.replace(/\s+/g, " ") }; }; window.push = (i, on) => { fake.buttons[i] = { pressed: on, value: on ? 1 : 0 }; }; run(0.5); });
 const run = (s) => page.evaluate((s) => { run(s); return is(); }, s), order = await page.evaluate(() => proto.arms.order);
 for (let i = 0; i < 10; i++) { await page.keyboard.press(`Digit${(i + 1) % 10}`); const r = await run(2.4); ok(`key ${(i + 1) % 10} takes up the ${order[i]}`, r.id === order[i], r.hud); }

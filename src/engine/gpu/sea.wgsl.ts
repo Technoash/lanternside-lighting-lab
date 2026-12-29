@@ -4,6 +4,8 @@
 import { CHOP, PERIOD, type Bed } from "../../town/sea.js";
 import { SURFACE_WGSL } from "./light.wgsl.js";
 import { WATER_ROUGH, WEAR_WGSL } from "./surfaces.wgsl.js";
+import { HULLS_LOOK, trails, WAKE_LOOK } from "./wake.wgsl.js";
+/** Most places that can be stirred in one frame. */ export const STIRS = 48;
 /** Points along a square's side, and how far apart they are in each, in metres. */ export const SIDE = 512, APART = [0.2, 1, 5] as const;
 /** The surface as drawn: rings about the camera, closer together near it, cut like a cake. */ export const RINGS = 640, SLICES = 56, IN_SLICE = 8;
 /** What a pixel of the sea keeps in its colour: foam in the first, and a mark in the second that says sea and not pond. */
@@ -50,10 +52,10 @@ fn seaSum(q: vec2f, g: Ground, t: f32, size: f32) -> vec2f {
   return vec2f(swell + second + chop, breaking);
 }`;
 /** First the height of every point: with it, how much it breaks, which way the waves go there, and the bed. */
-export const seaHeights = (b: Bed): string => SURFACE_WGSL + sum(b) + /* wgsl */ `
+export const seaHeights = (b: Bed): string => SURFACE_WGSL + sum(b) + WAKE_LOOK + /* wgsl */ `
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
   let k = i32(id.x) / ${SIDE}; let c = vec2i(i32(id.x) % ${SIDE}, i32(id.y)); let q = F.seaAt[k].xy + vec2f(c) * F.seaAt[k].z; let g = groundAt(q); if (g.bed > 3.0) { textureStore(oSum, id.xy, vec4f(-9.0, 0.0, 0.0, g.bed)); return; }
-  let s = seaSum(q, g, F.air.w, F.sea.x); let way = g.lean + WAY / FAST; textureStore(oSum, id.xy, vec4f(s, atan2(way.y, way.x), g.bed));
+  var s = seaSum(q, g, F.air.w, F.sea.x); if (k < 2) { s.x += wakeAt(q) * smoothstep(0.05, 0.9, -g.bed); } let way = g.lean + WAY / FAST; textureStore(oSum, id.xy, vec4f(s, atan2(way.y, way.x), g.bed));
 }`;
 /** Then what needs its neighbours or the last frame: how it leans, foam, and wet sand. */
 export const SEA_CARRY = SURFACE_WGSL + /* wgsl */ `
@@ -62,14 +64,14 @@ fn wasPlace(q: vec2f, k: i32) -> vec2f { return ((q - F.seaWas[k].xy) / F.seaWas
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
   let k = i32(id.x) / ${SIDE}; let c = vec2i(i32(id.x) % ${SIDE}, i32(id.y)); let o = k * ${SIDE}; let at = vec2i(id.xy); let apart = F.seaAt[k].z; let q = F.seaAt[k].xy + vec2f(c) * apart; let s = textureLoad(heights, at, 0); let dt = clamp(F.clock.x, 0.0, 0.1);
   let l = textureLoad(heights, vec2i(max(c.x - 1, 0) + o, c.y), 0).x; let r = textureLoad(heights, vec2i(min(c.x + 1, ${SIDE - 1}) + o, c.y), 0).x; let d = textureLoad(heights, vec2i(at.x, max(c.y - 1, 0)), 0).x; let u = textureLoad(heights, vec2i(at.x, min(c.y + 1, ${SIDE - 1})), 0).x;
-  var lean = vec2f(r - l, u - d) / (2.0 * apart); let covered = smoothstep(0.0, 0.03, s.x - s.w); var foam = 0.0; var wet = covered; var before = s.x; let k1 = select(-1, wasAt(q, k), F.sea.w < 0.5);
+  var lean = vec2f(r - l, u - d) / (2.0 * apart); let covered = smoothstep(0.0, 0.03, s.x - s.w); var foam = 0.0; var wet = covered; /* how lately a hull has churned it: kept as wetness past 1 */ var slick = 0.0; var before = s.x; let k1 = select(-1, wasAt(q, k), F.sea.w < 0.5);
   if (k1 >= 0) {
     before = textureSampleLevel(seaWas, linear, wasPlace(q, k1), 0.0).x; let rise = (s.x - before) / max(dt, 0.004); let way = vec2f(cos(s.z), sin(s.z)); let go = way * clamp(s.x * 1.3, -0.7, 1.7) * covered; let q1 = q - go * dt; let k2 = max(wasAt(q1, k), 0); let old = textureSampleLevel(seaWas, linear, wasPlace(q1, k2), 0.0).w; let oldWet = textureSampleLevel(shoreWas, linear, wasPlace(q, k1), 0.0).y;
     // White is made on the front of a wave that is falling over, and by wind where the sea is steep. It thins out behind.
-    let made = s.y * smoothstep(0.12, 0.75, rise) * smoothstep(-0.12, 0.10, s.x) + smoothstep(0.30, 0.55, length(lean)) * 0.5 + /* and all along the edge of what runs up the sand */ s.y * smoothstep(0.005, 0.05, rise) * (1.0 - smoothstep(0.02, 0.09, s.x - s.w)) * 0.8; let thin = 1.0 - smoothstep(0.0, 0.5, s.x - s.w); foam = max(old * exp(-dt / mix(4.6, 2.4, thin)), saturate(made)) * mix(exp(-dt / 0.5), 1.0, covered); wet = max(covered, oldWet * exp(-dt / 45.0));
+    let made = s.y * smoothstep(0.12, 0.75, rise) * smoothstep(-0.12, 0.10, s.x) + smoothstep(0.30, 0.55, length(lean)) * 0.5 + /* and all along the edge of what runs up the sand */ s.y * smoothstep(0.005, 0.05, rise) * (1.0 - smoothstep(0.02, 0.09, s.x - s.w)) * 0.8; let thin = 1.0 - smoothstep(0.0, 0.5, s.x - s.w); slick = max(0.0, oldWet - 1.0) * exp(-dt / 14.0) * covered; foam = max(old * exp(-dt / (mix(4.6, 2.4, thin) * (1.0 + 2.4 * slick))), saturate(made)) * mix(exp(-dt / 0.5), 1.0, covered); wet = max(covered, min(oldWet, 1.0) * exp(-dt / 45.0));
   }
   // Whatever has stirred the water since the last frame: hands, feet, a hull. It is drawn as foam, and dies away as foam does.
-  if (k < 2 && covered > 0.0) { let n = u32(stirs[0].x); for (var i = 1u; i <= n; i++) { let e = stirs[i]; let d = distance(q, e.xy) / e.z; if (d < 1.0) { foam = max(foam, e.w * (1.0 - d * d)); } } }
+  if (k < 2 && covered > 0.0) { let n = u32(stirs[0].x); for (var i = 1u; i <= n; i++) { let e = stirs[i]; let d = distance(q, e.xy) / e.z; if (d < 1.0) { foam = max(foam, e.w * (1.0 - d * d)); } }${trails(STIRS + 1)} } wet += slick;
   if (s.w > 3.0) { lean = vec2f(0.0); foam = 0.0; wet = 0.0; }
   textureStore(oSea, at, vec4f(s.x, lean, foam)); textureStore(oShore, at, vec4f(s.w, wet, before, s.y));
 }`;
@@ -79,7 +81,7 @@ fn hash2(p: vec2f) -> f32 { let q = fract(p * vec2f(0.1031, 0.1130)); let r = q 
 fn smooth2(p: vec2f) -> f32 { let i = floor(p); let f = fract(p); let u = f * f * (3.0 - 2.0 * f); return mix(mix(hash2(i), hash2(i + vec2f(1.0, 0.0)), u.x), mix(hash2(i + vec2f(0.0, 1.0)), hash2(i + 1.0), u.x), u.y); }
 fn spot2(p: vec2f) -> vec2f { return vec2f(hash2(p), hash2(p + 19.19)); }
 ${WEAR_WGSL.slice(WEAR_WGSL.indexOf("/** Rings where drops land"))}
-${seaLook("linear")}
+${seaLook("linear")}${HULLS_LOOK}
 struct Out { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) now: vec4f, @location(2) was: vec4f };
 @vertex fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) slice: u32) -> Out {
   let ring = v / ${IN_SLICE + 1}u; let col = v % ${IN_SLICE + 1}u + slice * ${IN_SLICE}u; let a = f32(col) * ${(Math.PI * 2 / (SLICES * IN_SLICE)).toFixed(8)}; let near = max(1.2, abs(F.eye.y)) * 0.5; let r = near * (exp(f32(ring) * log(1.0 + F.seaAt[0].w / near) / ${RINGS}.0) - 1.0);
@@ -100,7 +102,7 @@ fn lace(q: vec2f, thick: f32, px: f32, t: f32) -> f32 {
 fn heaped(q: vec2f, t: f32) -> f32 { return (smooth2(q * 1.7 - t * 0.5) - 0.35) * 0.16 + (smooth2(q * 4.9 + t * 0.4) - 0.5) * 0.07; }
 @fragment fn fs(v: Out) -> Surface {
   let q = v.at.xz; let ax = dpdx(q); let ay = dpdy(q); let px = max(length(ax), length(ay)); let small = min(length(ax), length(ay)); let size = sqrt(px * small); let gap = distance(v.at, F.eye.xyz); let w = waterAt(q, log2(max(size, 1e-4) / 0.12) / 2.32);
-  if (w.shore.x > w.now.x + mix(3.0, 0.0, smoothstep(50.0, 110.0, gap))) { discard; }
+  if (w.shore.x > w.now.x + mix(3.0, 0.0, smoothstep(50.0, 110.0, gap)) || insideHull(v.at)) { discard; }
   // The waves themselves, and on them the ripples that are too small to be shape.
   var lean = w.now.yz * saturate(24.0 / max(px, 0.01)); /* a film on the sand lies as the sand does, and no wave leans past what it can hold */ lean *= mix(0.12, 1.0, smoothstep(0.0, 0.22, w.now.x - w.shore.x)); lean *= min(1.0, 0.85 / max(length(lean), 1e-4)); let t = F.air.w; let blow = 0.35 + 0.35 * min(length(F.wind.xz), 4.0); var len = 2.3; var steep = 0.045 * blow; let calm = 0.35 + 0.65 * smoothstep(0.1, 1.5, w.now.x - w.shore.x);
   for (var i = 0; i < 8; i++) { let n = f32(i); let a = 0.62 + (fract(n * 0.61803 + 0.35) - 0.5) * 2.6; let d = vec2f(cos(a), sin(a)); let k = 6.2832 / len; let push = smooth2(q / (len * 1.9) + n * 7.3) * 6.0; let group = 0.35 + 1.3 * smooth2(q / (len * 3.3) - t * 0.07 + n * 3.1); let p = dot(d, q) * k - sqrt(9.81 * k + 0.00007 * k * k * k) * t + push; lean += d * steep * group * calm * cos(p) * (0.6 + 0.4 * sin(p)) * saturate(len / (size * 5.0) - 0.4); len *= 0.62; steep *= 1.0; }

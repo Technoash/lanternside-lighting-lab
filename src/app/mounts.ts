@@ -1,0 +1,27 @@
+// One key gets on, into and off whatever there is: a bicycle, a boat. Whoever has hold of something lets go of that; anybody
+// else gets the nearest thing in reach. Anything new to be got into joins the list and nothing else has to know.
+import type * as THREE from "three";
+import type { Person } from "../town/person.js";
+import type { Follow } from "./follow.js";
+/** What the player is asking, in the terms controls.ts has. */
+export interface Hands { go: number; side: number; fast: boolean; yaw: number; space: boolean; lt: number; rt: number; /** Where they would walk. */ want: THREE.Vector3; keys: ReadonlySet<string>; held: ReadonlySet<string> }
+/** Is there something to be got onto, or somebody on it? */ export type Near = "" | "near" | "ride"; export type What = "bike" | "boat";
+export interface Mountable {
+  readonly what: What; /** This one has them. */ holds(p: Person): boolean; /** Metres to the nearest they could take, Infinity if there is none. */ gap(p: Person): number; /** On, off, in or out. */ key(p: Person): boolean; /** Say once what the key would do here. */ tell(p: Person): void;
+  /** The player's hands, once a frame. True while they are its. */ act(dt: number, p: Person, h: Hands, cam: THREE.PerspectiveCamera, follow: Follow): boolean; /** Another of the controller's buttons. */ button(p: Person, b: string): boolean; leave(p: Person): void;
+}
+/** With a controller the same button also takes the car, so there it has to be plain which is meant. */ const BESIDE = 2;
+export class Mounts {
+  onNear: (s: Near, what: What) => void = () => {}; private down = false; private was = ""; private for: Person | null = null; /** Somebody was walked or carried this frame. */ private acted = false;
+  constructor(private readonly list: Mountable[]) {}
+  private on(p: Person): Mountable | undefined { return this.list.find((m) => m.holds(p)); }
+  private nearest(p: Person, most = Infinity): Mountable | undefined { if (p.walker.act) return undefined; let best: Mountable | undefined; for (const m of this.list) { const g = m.gap(p); if (g < most) { most = g; best = m; } } return best; }
+  key(p: Person | undefined, most?: number): boolean { return Boolean(p && (this.on(p) ?? this.nearest(p, most))?.key(p)); }
+  button(p: Person | undefined, b: string): boolean { return b === "y" ? this.key(p, BESIDE) : Boolean(p && this.on(p)?.button(p, b)); }
+  act(dt: number, p: Person, h: Hands, cam: THREE.PerspectiveCamera, follow: Follow): boolean {
+    this.acted = true; const e = h.keys.has("KeyE"); if (e && !this.down) this.key(p); this.down = e; const on = this.on(p), m = on ?? this.nearest(p), is = m ? `${on ? "ride" : "near"} ${m.what}` : ""; if (p !== this.for) { this.for = p; this.was = "?"; } if (is !== this.was) { this.was = is; this.onNear(on ? "ride" : m ? "near" : "", m?.what ?? "bike"); } if (!on) m?.tell(p); return on?.act(dt, p, h, cam, follow) ?? false;
+  }
+  /** Once a frame, after the player. What is near is said once, not every frame, for it draws the buttons again; and once more when somebody has been away in a car or flying. */
+  step(): void { if (!this.acted) this.for = null; this.acted = false; }
+  leave(p: Person): void { for (const m of this.list) m.leave(p); }
+}

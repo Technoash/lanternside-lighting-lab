@@ -3,7 +3,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as THREE from "three";
-import { Bikes, type Hands } from "../src/app/bike.js";
+import { Bikes } from "../src/app/bike.js";
+import { Boats } from "../src/app/boats.js";
+import { Mounts, type Hands } from "../src/app/mounts.js";
 import { touch } from "../src/app/touch.js";
 import type { Controls } from "../src/app/controls.js";
 
@@ -19,9 +21,17 @@ test("drawing the buttons again never lets go of a key the keyboard holds", () =
 test("a button held down when the buttons change is let go of", () => {
   const { keys, thumbs, acts } = stage(); thumbs.show("air"); const more = acts.kids.find((b) => b.value === "KeyW")!; more.send("pointerdown"); assert.ok(keys.has("KeyW")); thumbs.show("her"); assert.ok(!keys.has("KeyW"));
 });
-test("a bicycle says it is near once, not every frame, and again after somebody has been away", () => {
-  const town = { waters: null } as never, bikes = Object.assign(Object.create(Bikes.prototype) as Bikes, { list: [{ root: { visible: true }, ride: { who: null, cycle: { at: new THREE.Vector3(0.5, 0, 0) }, flood() {}, step() {} }, pose() {}, commit() {} }], town, was: "", for: null, asked: null, acted: false, down: new Set(), told: new Set(), say() {} }) as Bikes; let said: string[] = []; bikes.onNear = (s) => said.push(s);
-  const p = { at: new THREE.Vector3(), walker: { act: null } } as never, hands = { go: 1, side: 0, fast: false, yaw: 0, space: false, lt: 0, rt: 0, want: new THREE.Vector3(0, 0, 1), keys: new Set(["KeyW"]), held: new Set<string>() } as Hands;
-  for (let i = 0; i < 60; i++) { bikes.act(1 / 30, p, hands, null as never, null as never); bikes.step(1 / 30, {} as never, false, false); } assert.deepEqual(said, ["near"]);
-  said = []; bikes.step(1 / 30, {} as never, false, false); bikes.act(1 / 30, p, hands, null as never, null as never); assert.deepEqual(said, ["near"]);
+/** Just enough of one of each to stand beside: the bicycle at x = 0, the boat at x = 20. */
+const beside = (): { mounts: Mounts; bikes: Bikes; said: string[] } => {
+  const bikes = Object.assign(Object.create(Bikes.prototype) as Bikes, { what: "bike", list: [{ root: { visible: true }, ride: { who: null, cycle: { at: new THREE.Vector3(0.5, 0, 0) }, flood() {}, step() {} }, pose() {}, commit() {} }], town: { waters: null }, asked: null, down: new Set(), told: new Set(), say() {} }) as Bikes;
+  const hull = { lines: { z0: -2, z1: 2 }, sheer: () => 0.9 }, boats = Object.assign(Object.create(Boats.prototype) as Boats, { what: "boat", list: [{ root: { visible: true }, at: new THREE.Vector3(20, 0, 0), heading: 0, crews: [{ who: null }], craft: { kind: "launch", hull }, body: { over: false } }], told: new Set(), say() {} }) as Boats;
+  const mounts = new Mounts([bikes, boats]), said: string[] = []; mounts.onNear = (s, what) => said.push(`${s} ${what}`); return { mounts, bikes, said };
+};
+test("a bicycle or a boat says it is near once, not every frame, and again after somebody has been away; the keys held stay held", () => {
+  const { mounts, bikes, said } = beside(), { keys, thumbs } = stage(), say = mounts.onNear; mounts.onNear = (s, what) => { say(s, what); thumbs.show("her", s, what); }; keys.add("KeyW").add("KeyS");
+  const p = { at: new THREE.Vector3(), walker: { act: null } } as never as { at: THREE.Vector3 }, hands = { go: 1, side: 0, fast: false, yaw: 0, space: false, lt: 0, rt: 0, want: new THREE.Vector3(0, 0, 1), keys, held: new Set<string>() } as Hands;
+  const walk = (): void => { for (let i = 0; i < 60; i++) { mounts.act(1 / 30, p as never, hands, null as never, null as never); mounts.step(); bikes.step(1 / 30, {} as never, false, false); } };
+  walk(); assert.deepEqual(said.splice(0), ["near bike"]); mounts.step(); walk(); assert.deepEqual(said.splice(0), ["near bike"]);
+  p.at.x = 10; walk(); p.at.x = 21.5; walk(); assert.deepEqual(said.splice(0), [" bike", "near boat"]); mounts.step(); walk(); assert.deepEqual(said.splice(0), ["near boat"]); assert.deepEqual([...keys], ["KeyW", "KeyS"]);
+  thumbs.show("her", "ride", "boat"); assert.equal(keys.size, 2);
 });

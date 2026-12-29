@@ -55,9 +55,9 @@ export function shapesOf(name: string, parts: Part[], q: Built["quant"], scale =
 export class Solids {
   private readonly cells = new Map<number, Solid[]>(); count = 0;
   private key(i: number, j: number): number { return (i + 4096) * 8192 + j + 4096; }
-  add(shapes: Shape[], mat: string, x: number, y: number, z: number, yaw: number, k: number): void {
-    const c = Math.cos(yaw), s = Math.sin(yaw);
-    for (const a of shapes) { const far = (a.r || Math.hypot(a.hx, a.hz)) * k, q: Solid = { x: x + (a.x * c + a.z * s) * k, z: z + (-a.x * s + a.z * c) * k, y, top: y + a.top * k, c, s, hx: a.hx * k, hz: a.hz * k, r: a.r * k, far, thin: Math.max(a.r, a.hx, a.hz) * k < 0.5, mat }; this.count++; for (let i = Math.floor((q.x - far) / SIZE); i <= Math.floor((q.x + far) / SIZE); i++) for (let j = Math.floor((q.z - far) / SIZE); j <= Math.floor((q.z + far) / SIZE); j++) { const n = this.key(i, j), l = this.cells.get(n); if (l) l.push(q); else this.cells.set(n, [q]); } }
+  add(shapes: Shape[], mat: string, x: number, y: number, z: number, yaw: number, k: number): Solid[] {
+    const c = Math.cos(yaw), s = Math.sin(yaw), made: Solid[] = [];
+    for (const a of shapes) { const far = (a.r || Math.hypot(a.hx, a.hz)) * k, q: Solid = { x: x + (a.x * c + a.z * s) * k, z: z + (-a.x * s + a.z * c) * k, y, top: y + a.top * k, c, s, hx: a.hx * k, hz: a.hz * k, r: a.r * k, far, thin: Math.max(a.r, a.hx, a.hz) * k < 0.5, mat }; this.count++; made.push(q); for (let i = Math.floor((q.x - far) / SIZE); i <= Math.floor((q.x + far) / SIZE); i++) for (let j = Math.floor((q.z - far) / SIZE); j <= Math.floor((q.z + far) / SIZE); j++) { const n = this.key(i, j), l = this.cells.get(n); if (l) l.push(q); else this.cells.set(n, [q]); } } return made;
   }
   private readonly found: Solid[] = [];
   /** Whatever may be within `r` of a place. The list is used again by the next to ask. */

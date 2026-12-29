@@ -96,7 +96,7 @@ export class Town {
   wayside: Wayside | null = null;
   async loadFar(inland: [number, number] | null = null, bed?: (x: number, z: number) => number | null): Promise<void> {
     const s = this.manifest.far, [b] = await this.ask({ url: this.url(s.file), key: s.hash, packs: [{ spec: s, rays: false }], collide: false }), g = this.grid, c = (this.country = new Country({ parts: b!.parts, quant: b!.quant, town: [g.x0, g.z0, g.x0 + g.nx * g.size, g.z0 + g.nz * g.size], inland, ...(bed && { bed }) }));
-    for (const p of b!.parts) if (!/^(grass|land|sand)$/.test(p.mat)) this.root.add(this.mesh(p, b!.quant, this.material(p.mat)));
+    for (const p of b!.parts) if (!/^(grass|land|sand|water)$/.test(p.mat)) /* its water is in the town's own list, and would lie flat through every trough of the sea */ this.root.add(this.mesh(p, b!.quant, this.material(p.mat)));
     Object.assign(specOf("country"), { colour: c.sand, car: [...c.map.at, 0] }); const pair = this.material("country"); for (const shape of c.geometry) { const m = new THREE.Mesh(shape, pair[this.mode]); m.userData.pair = pair; m.matrixAutoUpdate = false; m.receiveShadow = true; m.renderOrder = 1; /* last: its colour is dear to work out, and from a street nearly all of it is hidden */ this.drawn.add(m); this.root.add(m); }
     this.wayside = new Wayside(c, (m) => this.material(m), this.rays, () => WILD.map((w) => this.protos.filter((p) => w.test(p.name) && p.placed)) as [Proto[], Proto[]], () => this.at.set(1e9, 1e9, 1e9)); for (const m of this.wayside.meshes) { this.drawn.add(m); this.root.add(m); }
   }
