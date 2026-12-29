@@ -7,7 +7,7 @@ import { Solids } from "./solids.js";
 import type { Town } from "./town.js";
 type T3 = [number, number, number];
 /** How many shapes it is, and how long it takes when startled and when only disturbed, seconds. */
-export const RISE = 12, UP = [0.95, 1.35] as const;
+export const RISE = 24, UP = [0.95, 1.35] as const;
 const DOWN = new THREE.Vector3(0, -1, 0), V = new THREE.Vector3(), D = new THREE.Vector3();
 
 /** Their bones on the way from `rest`, a way of sitting, to `end`, the walk as the feet pass; and how far in front of the seat's middle they then are. */
