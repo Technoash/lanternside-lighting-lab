@@ -2,13 +2,13 @@ import type { Quant, Structure } from "../engine/rays/format.js";
 export interface PartSpec { mat: string; layer: string; v: [number, number, number]; i: [number, number, number] }
 export interface PackSpec extends Quant { meshes: PartSpec[] }
 export interface TileSpec extends PackSpec { name: string; file: string; bytes: number; hash: string }
-export interface LampSpec { at: number[]; n: number[]; area: number; c: number[]; inside: boolean }
+export interface LampSpec { at: number[]; n: number[]; area: number; c: number[]; inside: boolean; /** As bright as this many of its kind. */ k?: number }
 export interface Manifest { /** How this world is cut into tiles, if not as Lanternside is. */ grid?: { x0: number; z0: number; size: number; nx: number; nz: number };
   tile: number; tiles: TileSpec[]; far: TileSpec; props: { file: string; bytes: number; hash: string };
   protos: { name: string; near: PackSpec; far?: PackSpec; at: number[][] }[];
-  lamps: LampSpec[]; roads: { id: string; name: string; line: number[][] }[];
+  lamps: LampSpec[]; roads: { id: string; name: string; line: number[][]; /** For people on foot: no cars come this way. */ foot?: boolean }[]; /** Where somebody stands and stays: x, y, z, and the way they face. */ stood?: number[][]; /** Pans and pots that steam: x, y, z, and how much. */ steam?: number[][];
   buildings: { name: string; type: string; rect?: number[]; baseY: number; storeys?: number }[];
-  water: { at: number[]; pts: number[] }[]; start: { at: number[]; look: number[] };
+  water: { at: number[]; pts: number[]; /** How much mud it carries, 0 to 1. */ silt?: number }[]; start: { at: number[]; look: number[] };
 }
 /** A block someone drops into a tile: the "generated map changed" case. */
 export interface ExtraBox { min: number[]; max: number[] }

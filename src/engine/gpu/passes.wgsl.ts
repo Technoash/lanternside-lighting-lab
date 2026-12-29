@@ -2,7 +2,7 @@
 // (lighting/trace.ts, probes.ts, denoise.ts, compose.ts, render/exposure.ts, output.ts):
 // change one, change the other. Row 0 is the bottom of the picture throughout, as in
 // WebGL; only the last pass turns it over.
-import { CELL, CELL_Y, GRID, GRID_MIN } from "../lighting/lights.js";
+import { cellOf, GRID } from "../lighting/lights.js";
 import { DIM, PROBE_RAYS as RAYS } from "../lighting/probes.js";
 import { LEAF_ROUGH, WATER_ROUGH } from "./surfaces.wgsl.js";
 import { seaLook } from "./sea.wgsl.js";
@@ -10,7 +10,7 @@ import { RAYS_WGSL, SKY_VIEW_WGSL, SKY_WGSL, SURFACE_WGSL } from "./light.wgsl.j
 
 /** Whether somebody in the water is near this pixel. */ const BESIDE = `fn beside(c: vec2i) -> bool { let a = vec2f(c) - F.bathers[0].xy; let b = vec2f(c) - F.bathers[1].xy; return dot(a, a) < F.bathers[0].z || dot(b, b) < F.bathers[1].z; }\n`;
 const PIXEL = seaLook("skySamp") + BESIDE + /* wgsl */ `
-struct Pixel { at: vec2i, P: vec3f, N: vec3f, O: vec3f, view: vec3f, coat: Coat, u: vec2f, pick: f32, sky: bool, skin: bool, worn: bool, thin: bool, leaf: bool, water: bool, sea: bool, metal: bool, gap: f32 };
+struct Pixel { at: vec2i, P: vec3f, N: vec3f, O: vec3f, view: vec3f, coat: Coat, u: vec2f, pick: f32, sky: bool, skin: bool, worn: bool, silt: f32, thin: bool, leaf: bool, water: bool, sea: bool, metal: bool, wet: bool, gap: f32 };
 // Skin's roughness is a number nothing else in the town has: that is how a pass knows it.
 const SKIN = 0.531;
 // Sun through what is thin (an ear, the edge of a nose), and only from behind: where skin merely turns from the sun the ray is out again at once, and that is no thin place. How thick it is along the way to the light is a ray's answer too.
@@ -34,7 +34,7 @@ fn skirtOf(P: vec3f, N: vec3f) -> f32 {
 fn pixelAt(at: vec2i) -> Pixel {
   var p: Pixel; p.at = at; let depth = textureLoad(gDepth, at, 0); p.sky = depth <= 0.0; if (p.sky) { return p; }
   let c = vec2f(at) + 0.5; p.P = worldAt(c / F.size.xy, depth); var view = p.P - F.eye.xyz; let dist = length(view); view /= dist; p.view = view; p.gap = dist;
-  let turned_ = textureLoad(gMotion, at, 0).xy; p.metal = metalAt(turned_); p.N = octDecode(turned_); let seen = textureLoad(gColour, at, 0); p.sea = abs(seen.a - encodeSurface(${WATER_ROUGH}, 0.0)) < 0.002 && seen.g > 0.5;
+  let turned_ = textureLoad(gMotion, at, 0).xy; p.metal = metalAt(turned_); p.wet = wetAt(turned_); p.N = octDecode(turned_); let seen = textureLoad(gColour, at, 0); p.sea = abs(seen.a - encodeSurface(${WATER_ROUGH}, 0.0)) < 0.002 && seen.g > 0.5; p.silt = seen.b * seen.b;
   // The far side of a wave still faces up, not down: what is turned away is only turned back to the edge. From under the water it is the surface's other side.
   if (dot(p.N, view) > 0.0) { if (p.sea && F.sea.z <= 0.0) { p.N = normalize(p.N - view * (dot(p.N, view) + 0.03)); } else { p.N = -p.N; } }
   p.coat = decodeSurface(textureLoad(gColour, at, 0).a);
@@ -84,7 +84,7 @@ fn lampOnFoam(p: Pixel, u: vec3f) -> vec3f {
 }
 /** Lamps on ripples: the share of slopes that throw each to the eye, as for the sun. "s": how much they lean. */
 fn glints(p: Pixel, s: f32, u: vec3f) -> vec3f {
-  let c = vec3i(floor((p.P - vec3f(${GRID_MIN.map((v) => v.toFixed(1)).join(", ")})) / vec3f(${CELL}.0, ${CELL_Y}.0, ${CELL}.0))); var xi = u.x; var total = 0.0; var pick = vec3f(0.0); var L = vec3f(0.0); let lamps = i32(F.more.y); let inside = all(c >= vec3i(0)) && all(c < vec3i(${GRID.join(", ")})); let b = u32((c.z * ${GRID[1]} + c.y) * ${GRID[0]} + c.x) * 3u;
+  let c = ${cellOf("p.P")}; var xi = u.x; var total = 0.0; var pick = vec3f(0.0); var L = vec3f(0.0); let lamps = i32(F.more.y); let inside = all(c >= vec3i(0)) && all(c < vec3i(${GRID.join(", ")})); let b = u32((c.z * ${GRID[1]} + c.y) * ${GRID[0]} + c.x) * 3u;
   for (var i = 0; i < lamps + select(0, 12, inside); i++) {
     var l: Lamp; if (i < lamps) { l = beamAt(i, p.P, vec3f(0.0)); } else { let j = u32(i - lamps); let pair = lightGrid[b + (j >> 2u)]; let id = (select(pair.y, pair.x, (j & 2u) == 0u) >> ((j & 1u) * 16u)) & 0xffffu; if (id == 65535u) { break; } l = lampAt(id, p.P, vec3f(0.0)); }
     if (dot(l.e, vec3f(0.33)) <= 0.0) { continue; } let H = normalize(normalize(l.at - p.P) - p.view); if (H.y < 0.2) { continue; } let lean = H.xz / H.y - p.N.xz / max(p.N.y, 0.2);
@@ -128,8 +128,8 @@ fn fromBelow(p: Pixel) -> vec4f {
 }
 fn under(p: Pixel, v: vec2f) -> vec3f {
   if (p.sea) { return seaUnder(p, v); }
-  let d = normalize(refract(p.view, p.N, 0.75)); let h = trace(p.O - p.N * 0.04, d, 24.0); let sun = F.keyColour.rgb * max(0.0, F.keyDir.y) * cloudOver(p.P); let sky = skyRadiance(vec3f(0.0, 1.0, 0.0)); let glow = (sun * 0.35 + sky) * vec3f(0.010, 0.042, 0.050); if (!h.found) { return glow; }
-  let gone = exp(-h.t * vec3f(0.42, 0.13, 0.10)); let deep = max(0.0, h.t * -d.y); let at = p.P + d * h.t; let t = F.air.w * 0.7; let w = at.xz * 3.4 + grain2(at.xz * 0.9) * 2.0; let net = pow(saturate(1.0 - abs(sin(w.x + sin(w.y * 1.3 + t) * 1.2 + t * 0.6) + sin(w.y * 1.15 + sin(w.x * 1.2 - t) * 1.1)) * 0.75), 3.0) * exp(-deep * 0.5) * smoothstep(0.03, 0.4, deep) * (1.0 - smoothstep(12.0, 45.0, p.gap));
+  let d = normalize(refract(p.view, p.N, 0.75)); let h = trace(p.O - p.N * 0.04, d, 24.0); let sun = F.keyColour.rgb * max(0.0, F.keyDir.y) * cloudOver(p.P); let sky = skyRadiance(vec3f(0.0, 1.0, 0.0)); /* A river carries silt: it is seen into for less than a metre, and throws back a fifth of the day itself, greener than the mud it is. */ let glow = (sun * 0.35 + sky) * vec3f(0.010, 0.042, 0.050) * (1.0 - p.silt) + (sun * keySeen(p.O, v) + sky) * vec3f(0.290, 0.345, 0.265) * p.silt; if (!h.found) { return glow; }
+  let gone = exp(-h.t * (vec3f(0.42, 0.13, 0.10) + 2.6 * p.silt)); let deep = max(0.0, h.t * -d.y); let at = p.P + d * h.t; let t = F.air.w * 0.7; let w = at.xz * 3.4 + grain2(at.xz * 0.9) * 2.0; let net = pow(saturate(1.0 - abs(sin(w.x + sin(w.y * 1.3 + t) * 1.2 + t * 0.6) + sin(w.y * 1.15 + sin(w.x * 1.2 - t) * 1.1)) * 0.75), 3.0) * exp(-deep * 0.5) * smoothstep(0.03, 0.4, deep) * (1.0 - smoothstep(12.0, 45.0, p.gap));
   // Whatever the land is made of, its bed is silt: grass and paths stop at the water's edge.
   let bed = h.normal.y > 0.5; let ground = select(h.albedo, mix(h.albedo, vec3f(0.27, 0.245, 0.175) * (0.8 + 0.4 * grain2(at.xz * 0.7)), smoothstep(0.02, 0.45, deep)), bed);
   let sunk = lampUnder(p, at, deep, vec3f(fract(p.pick), fract(v + 0.37)));
@@ -150,11 +150,23 @@ fn bounced(p: Pixel, i: i32) -> vec4f { if (p.sea) { /* For the sea, what falls 
   if (p.leaf) { B *= 1.7; } return vec4f(B, clamp(h.t / reach, 0.0, 1.0));
 }
 fn glossy(p: Pixel) -> bool { return F.flags.z > 0.5 && p.coat.rough < select(0.4, 0.7, p.metal) && p.coat.glow == 0.0; }
+/**
+ * One of the small slopes of wet ground, and how much of the light it throws on reaches the eye. A lamp in it is drawn out toward whoever looks, and the more the lower
+ * they look along it, because the slopes lean every way and not because the mirror is blurred: a round blur makes a cloud of a lamp, and never a streak.
+ */
+struct Slope { way: vec3f, share: f32 };
+fn wetSlope(p: Pixel) -> Slope {
+  let s = 0.62 * max(p.coat.rough - 0.021, 0.004); /* 0.13 on tarmac with a film on it, next to nothing in a pool */ let r = min(sqrt(-2.0 * log(1.0 - 0.995 * p.u.x)), 2.8) * s; let a = 6.2831853 * p.u.y; let H = normalize(p.N + vec3f(cos(a) * r, 0.0, sin(a) * r)); let c = dot(-p.view, H); if (c <= 0.01) { return Slope(vec3f(0.0, 1.0, 0.0), 0.0); }
+  let d = reflect(p.view, H); let nl = dot(d, p.N); if (nl <= 0.004) { return Slope(d, 0.0); } let nv = max(-dot(p.view, p.N), 0.02); let k = 1.0 - c; let k0 = 1.0 - nv;
+  // What stands in the way of a low look or a low lamp is the next slope along.
+  let q = 2.0 * s * s; let hides = 1.0 / (1.0 + 0.5 * (sqrt(1.0 + q * (1.0 - nv * nv) / (nv * nv)) - 1.0) + 0.5 * (sqrt(1.0 + q * (1.0 - nl * nl) / (nl * nl)) - 1.0));
+  return Slope(d, min(hides * c / (nv * max(dot(H, p.N), 0.3)) * (0.04 + 0.96 * k * k * k * k * k) / (0.04 + 0.96 * k0 * k0 * k0 * k0 * k0) /* compose() has counted this for flat ground */, 5.0));
+}
 /** Its light, and one more than how far away what it shows is. */
 fn mirrored(p: Pixel) -> vec4f {
   if (p.sea && F.sea.z > 0.0) { return fromBelow(p); }
-  let N = p.N;
-  var r = coneDir(reflect(p.view, N), p.u, p.coat.rough * p.coat.rough * 1.5); if (dot(r, p.N) < 0.01) { r = normalize(r + p.N * 0.05); }
+  let N = p.N; var share = 1.0; var most = 6.0;
+  var r = coneDir(reflect(p.view, N), p.u, p.coat.rough * p.coat.rough * 1.5); if (p.wet) { let s = wetSlope(p); if (s.share <= 0.0) { return vec4f(0.0, 0.0, 0.0, 2.0); } r = s.way; share = s.share; most = 24.0; } if (dot(r, p.N) < 0.01) { r = normalize(r + p.N * 0.05); }
   // The sea leans every way: what would look into it looks along it.
   if (p.water && r.y < 0.012) { r = normalize(vec3f(r.x, 0.012 - r.y * 0.3, r.z)); }
   var lamps = vec3f(0.0); if (p.water) { lamps = glints(p, 0.05 + 0.04 * smoothstep(8.0, 160.0, p.gap), vec3f(fract(p.pick + 0.29), p.u)); }
@@ -163,8 +175,8 @@ fn mirrored(p: Pixel) -> vec4f {
     let s = 0.014 + 0.075 * smoothstep(8.0, 160.0, p.gap); var c = vec3f(0.0); for (var k = 0; k < 5; k++) { let a = f32(k) * 2.39996; let w = sqrt(f32(k) * 0.45) * s; let n = normalize(N + vec3f(cos(a) * w, 0.0, sin(a) * w)); var q = reflect(p.view, n); q.y = max(abs(q.y), 0.012); c += min(skyRadiance(normalize(q)), vec3f(6.0)); } c *= 0.2;
     let H = normalize(F.keyDir.xyz - p.view); let lean = H.xz / max(H.y, 0.05) - N.xz / max(N.y, 0.2); if (F.keyDir.y > 0.0) { c += min(F.keyColour.rgb * 3.14 * exp(-dot(lean, lean) / (2.0 * s * s)) / (6.2832 * s * s) / (4.0 * pow(H.y, 4.0) * max(-p.view.y, 0.06)), vec3f(30.0)) * cloudOver(p.P); } return vec4f(c + lamps, 261.0); }
   if (!m.found) { // The sun itself, as wide as the surface makes it.
-    let tight = select(mix(900.0, 90.0, saturate(p.coat.rough * 3.0)), clamp(2.0 / pow(p.coat.rough, 4.0), 24.0, 900.0), p.metal); let sun = F.keyColour.rgb * (tight * 0.5) * pow(saturate(dot(r, F.keyDir.xyz)), tight); return vec4f(min(skyRadiance(r), vec3f(6.0)) + min(sun, vec3f(select(14.0, 40.0, p.water))) * cloudOver(p.P), 261.0); }
-  let at = p.O + r * m.t + m.normal * 0.02; return vec4f(lamps + mix(min(m.albedo * lightSeen(at, m.normal, indoors(m)) + emissionOf(m), vec3f(6.0)), skyRadiance(normalize(vec3f(r.x, 0.03, r.z))), 1.0 - exp(-m.t * 0.0002)), 1.0 + m.t);
+    let tight = select(mix(900.0, 90.0, saturate(p.coat.rough * 3.0)), clamp(2.0 / pow(p.coat.rough, 4.0), 24.0, 900.0), p.metal); let sun = F.keyColour.rgb * (tight * 0.5) * pow(saturate(dot(r, F.keyDir.xyz)), tight); return vec4f((min(skyRadiance(r), vec3f(6.0)) + min(sun, vec3f(select(14.0, 40.0, p.water))) * cloudOver(p.P)) * share, 261.0); }
+  let at = p.O + r * m.t + m.normal * 0.02; return vec4f(lamps + mix(min(m.albedo * lightSeen(at, m.normal, indoors(m)) + emissionOf(m), vec3f(most)), skyRadiance(normalize(vec3f(r.x, 0.03, r.z))), 1.0 - exp(-m.t * 0.0002)) * share, 1.0 + m.t);
 }`;
 const HEAD = `@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {\n  if (any(id.xy >= vec2u(F.size.xy))) { return; } let at = vec2i(id.xy); let vUv = (vec2f(id.xy) + 0.5) / F.size.xy;`;
 const traced = SURFACE_WGSL + RAYS_WGSL() + PIXEL;
@@ -410,7 +422,7 @@ var<workgroup> part: array<vec2f, 64>;
   var f = 0.0; var fw = 0.0; for (var i = 0; i < 81; i++) { let o = (vec2f(f32(i % 9), f32(i / 9)) - 4.0) / 4.0; let d = textureLoad(gDepth, vec2i((vec2f(0.5, 0.52) + o * vec2f(0.075, 0.10)) * F.size.xy), 0); let z = 1.0 / select(viewDepthOf(d), 400.0, d <= 0.0); /* Much the nearest counts, or a cheek with a street behind it puts the focus between the two, on nothing. */ let near = 0.05 + z; let k = (1.2 - dot(o, o) * 0.5) * near * near * near; f += z * k; fw += k; } eye4.y = mix(eye4.y, f / fw, min(1.0, F.keyDir.w * 3.0));
   let s = F.stillVP * vec4f(F.keyDir.xyz, 0.0); var seen = 0.0; if (s.w > 0.0 && F.keyColour.r > 0.2) { let at = s.xy / s.w * 0.5 + 0.5; for (var i = 0; i < 25; i++) { let q = at + (vec2f(f32(i % 5), f32(i / 5)) - 2.0) * vec2f(0.004, 0.007); if (all(q > vec2f(0.0)) && all(q < vec2f(1.0)) && textureLoad(gDepth, vec2i(q * F.size.xy), 0) <= 0.0) { seen += smoothstep(8.0, 30.0, dot(textureSampleLevel(picture, linear, at, 0.0).rgb, vec3f(0.33))) / 25.0; } } } eye4.z = mix(eye4.z, seen, min(1.0, F.keyDir.w * 8.0));
   // An eye that opened for every cloud would hide it. It lets some of the shade stand: most under a passing cloud, less under a sky grey all over.
-  let day = smoothstep(0.2, 1.0, F.keyColour.r); let dim = mix(0.66, 0.86, saturate(F.cloudy.w * 3.0 - 2.0)); eye4.w = mix(eye4.w, mix(mix(1.0, mix(dim, 1.0, cloudOver(F.eye.xyz)), day), 1.6, day * F.aloft[1].w) /* and inside one it is dazzled: all round is white, not grey */, min(1.0, F.keyDir.w * 3.0));
+  let day = smoothstep(0.2, 1.0, F.keyColour.r); let dim = mix(0.66, mix(1.35, 0.86, saturate(F.rain.x * 4.0)), saturate(F.cloudy.w * 3.0 - 2.0)) /* with no sun anywhere the sky is the brightest thing there is, and nobody finds a grey day dark until it rains */; eye4.w = mix(eye4.w, mix(mix(1.0, mix(dim, 1.0, cloudOver(F.eye.xyz)), day), 1.6, day * F.aloft[1].w) /* and inside one it is dazzled: all round is white, not grey */, min(1.0, F.keyDir.w * 3.0));
 }`;
 /** Tone mapping, sharpening (RCAS, from AMD FidelityFX ffx_fsr1.h, MIT: notice in upscale/fsr3.ts) and the encode, onto the canvas. */
 export const OUTPUT = /* wgsl */ `

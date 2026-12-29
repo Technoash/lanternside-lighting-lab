@@ -75,16 +75,19 @@ fn thick(q: vec2f, h: f32, fine: bool) -> f32 {
  * Light toward the eye from a place in a cloud, `n` thick, at `h`; `c` is how nearly the eye looks at the sun. Needs what `Lit` holds: the sun, the sky overhead, the sky away from the sun.
  */
 const LIGHT = (cover: string): string => /* wgsl */ `
-struct Lit { sun: vec3f, above: vec3f, round: vec3f, glare: f32, c: f32, grey: f32 };
-fn litBy(c: f32, above: vec3f, round: vec3f) -> Lit { return Lit(F.keyColour.rgb, above, round, (phaseM(c, 0.72) * 0.7 + phaseM(c, -0.22) * 0.3) * 12.566, c, saturate(${cover} * 1.6 - 0.9)); }
+struct Lit { sun: vec3f, above: vec3f, round: vec3f, glare: f32, c: f32, grey: f32, town: vec3f, moon: f32 };
+/** \`y\`: how steeply it is looked up at. By night a low sky is lit by the town under it, dull and warm, and most toward the horizon, where there is most town. */
+fn litBy(c: f32, y: f32, above: vec3f, round: vec3f) -> Lit { let low = 1.0 - saturate(y); return Lit(F.keyColour.rgb, above, round, (phaseM(c, 0.72) * 0.7 + phaseM(c, -0.22) * 0.3) * 12.566, c, saturate(${cover} * 1.6 - 0.9), vec3f(0.017, 0.0112, 0.0074) * (0.30 + 0.70 * low * low * low) * smoothstep(0.0, 0.5, F.zenith.w), 1.0 - smoothstep(0.035, 0.09, max(F.keyColour.r, F.keyColour.b))); }
 fn glowAt(q: vec2f, h: f32, n: f32, lit: Lit, looks: i32) -> vec3f {
   // Toward the sun: how much cloud is in the way.
   let L = F.keyDir.xyz; let up = max(L.y, 0.06); var deep = 0.0; var s = select(45.0, 70.0, looks < 5); for (var j = 0; j < looks; j++) { deep += thick(q + L.xz * s, h + up * s, j < looks - 3) * s * select(0.75, 1.0, looks < 5); s *= select(1.9, 2.6, looks < 5); }
   let k = saturate((h - ${BASE}.0) / ${TOP - BASE}.0); let o = 0.055 * deep; let ext = 0.055 * n;
   // Light bounces about inside: each further bounce dimmer, deeper, and less sure of its direction.
-  let into = exp(-o) * lit.glare + exp(-o * 0.28) * 0.50 * mix(1.0, lit.glare, 0.35) + exp(-o * 0.07) * 0.24; let edge = 1.0 - 0.55 * exp(-ext * 260.0) * (1.0 - saturate(lit.c));
+  var into = exp(-o) * lit.glare + exp(-o * 0.28) * 0.50 * mix(1.0, lit.glare, 0.35) + exp(-o * 0.07) * 0.24;
+  // By day the sky fills in what the sun leaves dark. The moon has no such help, and its light at the thin edges alone would draw a bright line round every cloud: only what has wandered about inside is kept.
+  into = mix(into, exp(-o * 0.28) * 0.16 + exp(-o * 0.07) * 0.24, lit.moon * 0.92); let edge = 1.0 - 0.55 * exp(-ext * 260.0) * (1.0 - saturate(lit.c));
   let S = lit.sun * into * edge * mix(0.30, 0.46, smoothstep(500.0, 1700.0, F.eye.y) /* seen from above, their lit tops are the brightest thing there is */) + mix(lit.round * 0.55 + lit.sun * max(L.y, 0.0) * 0.05, lit.above * 1.25, sqrt(k)) * mix(0.72, 0.5, lit.grey) * (0.35 + 0.65 * exp(-n * 2.0));
-  return mix(S, vec3f(dot(S, vec3f(0.25, 0.55, 0.20))) * vec3f(0.96, 0.99, 1.05), saturate(${cover} * 3.0 - 3.0) * 0.8 /* light that has been through a rain cloud has lost its blue */);
+  return mix(S, vec3f(dot(S, vec3f(0.25, 0.55, 0.20))) * mix(vec3f(0.96, 0.99, 1.05), vec3f(0.875, 1.012, 1.09), F.craft.z) /* under a dry overcast it is a little green */, saturate(${cover} * 3.0 - 3.0) * 0.8 /* light that has been through a rain cloud has lost its blue */) + lit.town * (1.0 - 0.65 * k);
 }
 /** Ice, high up: thin streaks along the wind. How much of it is at a place on its own sheet. */
 fn ice(q0: vec2f) -> f32 { let q = q0 / 60000.0; let r = vec2f(q.x * 0.83 + q.y * 0.55, -q.x * 0.55 + q.y * 0.83); let a = textureSampleLevel(noise, skySamp, vec3f(r.x * 0.9, 0.61, r.y * 3.4), 0.0).a; let b = textureSampleLevel(noise, skySamp, vec3f(r.x * 5.0 + a * 0.3, 0.37, r.y * 15.0), 0.0).r; return smoothstep(0.44, 0.85, a) * (0.25 + 0.75 * b) * 0.42; }
@@ -96,7 +99,7 @@ const ICE = 8200;
 export const CLOUD_MAP = DOME_WGSL + SETUP + density("NOW.build.x") + LIGHT("NOW.build.x") + /* wgsl */ `
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
   let at = id.xy + vec2u(0u, u32(NOW.strip.x)); let size = textureDimensions(oClouds); if (any(at >= size)) { return; } let uv = (vec2f(at) + 0.5) / vec2f(size); if (length(uv - 0.5) > 0.4915) { textureStore(oClouds, at, vec4f(0.0, 0.0, 0.0, 1.0)); return; }
-  var d = domeAt(uv); d = normalize(vec3f(d.x, max(d.y, 0.0015), d.z)); let c = dot(d, F.keyDir.xyz); let air = textureSampleLevel(airMap, skySamp, uv, 0.0).rgb + night(d); let above = textureSampleLevel(airMap, skySamp, vec2f(0.5), 0.0).rgb + night(vec3f(0.0, 1.0, 0.0)); let L = F.keyDir.xyz; let round = textureSampleLevel(airMap, skySamp, domeOf(normalize(vec3f(-L.x, 0.25, -L.z))), 0.0).rgb + night(d); let lit = litBy(c, above, round); let E = NOW.eye.xyz;
+  var d = domeAt(uv); d = normalize(vec3f(d.x, max(d.y, 0.0015), d.z)); let c = dot(d, F.keyDir.xyz); let air = textureSampleLevel(airMap, skySamp, uv, 0.0).rgb + night(d); let above = textureSampleLevel(airMap, skySamp, vec2f(0.5), 0.0).rgb + night(vec3f(0.0, 1.0, 0.0)); let L = F.keyDir.xyz; let round = textureSampleLevel(airMap, skySamp, domeOf(normalize(vec3f(-L.x, 0.25, -L.z))), 0.0).rgb + night(d); let lit = litBy(c, d.y, above, round); let E = NOW.eye.xyz;
   var t0 = 0.0; if (E.y < ${BASE}.0) { t0 = climb(d.y, ${BASE}.0 - E.y, 1.0); } let t1 = min(climb(d.y, ${TOP}.0 - E.y, 1.0), t0 + 9000.0); var C = vec3f(0.0); var T = 1.0; var far = 0.0; var weight = 0.0;
   if (NOW.build.x > 0.0 && t0 < 60000.0 && E.y < ${TOP}.0) {
     // Long steps through clear air, asking only whether there is cloud; at the first sign of it back to where the last step left off, and on in short ones, shorter the thicker it is. A cloud hides itself within
@@ -121,7 +124,7 @@ export const CLOUD_MAP = DOME_WGSL + SETUP + density("NOW.build.x") + LIGHT("NOW
 export const CLOUD_RAYS = SETUP + density("F.cloudy.w") + LIGHT("F.cloudy.w") + /* wgsl */ `
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
   if (any(id.xy >= textureDimensions(oNew))) { return; } let f = u32(F.eye.w); let odd = array<vec2u, 4>(vec2u(0u, 0u), vec2u(1u, 1u), vec2u(1u, 0u), vec2u(0u, 1u))[f & 3u]; let uv = (vec2f(id.xy * 2u + odd) + 0.5) / vec2f(textureDimensions(cloudWas)); let d = normalize(rayAt(uv + F.jitter.xy / F.size.xy)); let E = F.eye.xyz; let L = F.keyDir.xyz; let c = dot(d, L);
-  let above = textureSampleLevel(airMap, skySamp, vec2f(0.5), 0.0).rgb + night(vec3f(0.0, 1.0, 0.0)); let round = textureSampleLevel(airMap, skySamp, domeOf(normalize(vec3f(-L.x, 0.25, -L.z))), 0.0).rgb + night(vec3f(d.x, max(d.y, 0.0), d.z)); let lit = litBy(c, above, round);
+  let above = textureSampleLevel(airMap, skySamp, vec2f(0.5), 0.0).rgb + night(vec3f(0.0, 1.0, 0.0)); let round = textureSampleLevel(airMap, skySamp, domeOf(normalize(vec3f(-L.x, 0.25, -L.z))), 0.0).rgb + night(vec3f(d.x, max(d.y, 0.0), d.z)); let lit = litBy(c, d.y, above, round);
   let bend = 1.0 - smoothstep(500.0, 2500.0, E.y); var t0 = 0.0; var t1 = -1.0;
   if (E.y < ${BASE}.0) { if (d.y > 0.0) { t0 = climb(d.y, ${BASE}.0 - E.y, bend); t1 = climb(d.y, ${TOP}.0 - E.y, bend); } } else if (E.y < ${TOP}.0) { if (d.y > 0.0) { t1 = climb(d.y, ${TOP}.0 - E.y, bend); } else { t1 = climb(d.y, ${BASE}.0 - E.y - 0.01, bend); if (t1 < 0.0) { t1 = 60000.0; } } } else if (d.y < 0.0) { t0 = climb(d.y, ${TOP}.0 - E.y, bend); t1 = climb(d.y, ${BASE}.0 - E.y, bend); }
   t1 = min(t1, 70000.0); var C = vec3f(0.0); var T = 1.0; var far = 0.0; var weight = 0.0; var first = 0.0;

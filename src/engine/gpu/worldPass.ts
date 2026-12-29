@@ -12,7 +12,7 @@ import { MARK } from "../../arms/steel.wgsl.js";
 import { GLASS, MATERIAL_FLOATS, worldWgsl } from "./world.wgsl.js";
 /** Matrices rewritten every frame, for whatever is not instanced; the instanced sets follow and stay. */
 const LOOSE = 8192, MATERIALS = 4096;
-interface Shape { buffers: { buffer: GPUBuffer; offset: number }[]; layouts: GPUVertexBufferLayout[]; key: string; index: GPUBuffer | null; wide: boolean; count: number }
+interface Shape { buffers: { buffer: GPUBuffer; offset: number }[]; layouts: GPUVertexBufferLayout[]; key: string; index: GPUBuffer | null; wide: boolean; count: number; /** Which writing of a moving one the card has. */ live?: number }
 interface Draw { mesh: THREE.Mesh; shape: Shape; pipeline: GPURenderPipeline; first: number; copies: number; late: boolean; order: number }
 const over = { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" } as const, OVER = { color: over, alpha: over };
 type Attribute = THREE.BufferAttribute | THREE.InterleavedBufferAttribute;
@@ -72,11 +72,11 @@ export class WorldPass {
   private buffer(data: ArrayBufferView, usage: number): GPUBuffer { const b = this.device.createBuffer({ size: (data.byteLength + 3) & ~3, usage: usage | GPUBufferUsage.COPY_DST, mappedAtCreation: true }); new Uint8Array(b.getMappedRange()).set(new Uint8Array(data.buffer, data.byteOffset, data.byteLength)); b.unmap(); return b; }
   /** Whether blades stand on the lawns, which then draw what is under them (grass.wgsl.ts). */ grassy = false;
   shape(g: THREE.BufferGeometry): Shape {
-    let s = this.shapes.get(g); if (s) return s; const names = ["position", "normal", "tint", "leafUv"].filter((n) => g.hasAttribute(n)), made = new Map<ArrayBufferLike, GPUBuffer>();
+    let s = this.shapes.get(g); if (s) { /* Moved on the processor: position and normal are the first two, and written anew. */ if (g.userData.live !== undefined && s.live !== g.userData.live) { s.live = g.userData.live as number; ["position", "normal"].forEach((n, i) => this.device.queue.writeBuffer(s!.buffers[i]!.buffer, 0, (g.getAttribute(n) as THREE.BufferAttribute).array as Float32Array<ArrayBuffer>)); } return s; } const names = ["position", "normal", "tint", "leafUv"].filter((n) => g.hasAttribute(n)), made = new Map<ArrayBufferLike, GPUBuffer>();
     s = { buffers: [], layouts: [], key: "", index: null, wide: false, count: 0 };
     for (const n of names) {
       const a = g.getAttribute(n) as Attribute, inter = a instanceof THREE.InterleavedBufferAttribute, array = (inter ? a.data.array : a.array) as Uint16Array, bytes = array.BYTES_PER_ELEMENT, stride = (inter ? a.data.stride : a.itemSize) * bytes;
-      const format: GPUVertexFormat = array instanceof Uint16Array ? "unorm16x4" : (array as unknown) instanceof Int8Array ? "snorm8x4" : (array as unknown) instanceof Uint8Array ? "unorm8x4" : a.itemSize === 2 ? "float32x2" : "float32x3";
+      const format: GPUVertexFormat = array instanceof Uint16Array ? "unorm16x4" : (array as unknown) instanceof Int8Array ? "snorm8x4" : (array as unknown) instanceof Uint8Array ? "unorm8x4" : a.itemSize === 2 ? "float32x2" : a.itemSize === 4 ? "float32x4" : "float32x3";
       let b = made.get(array.buffer); if (!b) made.set(array.buffer, (b = this.buffer(array, GPUBufferUsage.VERTEX))); s.buffers.push({ buffer: b, offset: 0 }); s.layouts.push({ arrayStride: stride, attributes: [{ shaderLocation: ["position", "normal", "tint", "leafUv"].indexOf(n), offset: (inter ? a.offset : 0) * bytes, format }] }); s.key += `${n[0]}${format}${stride}`;
     }
     if (g.index) { s.index = this.buffer(g.index.array, GPUBufferUsage.INDEX); s.wide = g.index.array instanceof Uint32Array; s.count = g.index.count; } else s.count = g.getAttribute("position").count;
@@ -131,8 +131,9 @@ export class WorldPass {
     if (this.scheduleVersion !== this.scheduleTexture.version) { this.scheduleVersion = this.scheduleTexture.version; const s = this.scheduleTexture.image; q.writeTexture({ texture: this.schedule }, s.data as unknown as Uint8Array<ArrayBuffer>, { bytesPerRow: s.width * 4 }, [s.width, s.height]); }
   }
   /** The see-through panes in view: their draws, gathered after the rest so one upload serves both. */
-  gatherGlass(scene: THREE.Scene): void { this.panes.length = 0; this.movingGlass = false; for (const root of scene.children) for (const o of root.children) { const mesh = o as THREE.Mesh; const own = mesh.userData.pane as [number, number, number] | undefined; /* what kind it is, where it is not a town's window (craft.wgsl.ts) */ if (root.visible && mesh.visible && (!mesh.frustumCulled || this.frustum.intersectsObject(mesh))) { if (own?.[0] === 1) this.movingGlass = true; this.panes.push({ shape: this.shape(mesh.geometry), first: this.put(mesh.matrixWorld, own?.[0] ?? 0, own?.[1], own?.[2]), moves: own?.[0] === 1 }); } } this.device.queue.writeBuffer(this.matrices, 0, this.loose, 0, this.used * 16); }
-  private readonly panes: { shape: Shape; first: number; moves: boolean }[] = []; /** Whether any of it is on something that moves. */ movingGlass = false;
+  gatherGlass(scene: THREE.Scene): void { this.panes.length = 0; this.movingGlass = false; for (const root of scene.children) for (const o of root.children) { const mesh = o as THREE.Mesh; const own = mesh.userData.pane as [number, number, number] | undefined; /* what kind it is, where it is not a town's window (craft.wgsl.ts) */ if (root.visible && mesh.visible && (!mesh.frustumCulled || this.frustum.intersectsObject(mesh))) { if (own?.[0] === 1) this.movingGlass = true; this.panes.push({ shape: this.shape(mesh.geometry), first: this.put(mesh.matrixWorld, own?.[0] ?? 0, own?.[1], own?.[2]), moves: own?.[0] === 1, film: own?.[0] === 4 }); } } this.device.queue.writeBuffer(this.matrices, 0, this.loose, 0, this.used * 16); }
+  private readonly panes: { shape: Shape; first: number; moves: boolean; film: boolean }[] = []; /** Whether any of it is on something that moves. */ movingGlass = false;
+  /** Clothes of clear plastic among them. */ films(): { at: GPUBuffer; normal: GPUBuffer; index: GPUBuffer; count: number }[] { return this.panes.filter((p) => p.film).map(({ shape: s }) => ({ at: s.buffers[0]!.buffer, normal: s.buffers[1]!.buffer, index: s.index!, count: s.count })); }
   get hasGlass(): boolean { return this.panes.length > 0; }
   private one(pass: GPURenderPassEncoder, s: Shape, first: number, copies: number, slots: number): void {
     for (let i = 0; i < slots; i++) pass.setVertexBuffer(i, s.buffers[i]!.buffer, s.buffers[i]!.offset); if (s.index) { pass.setIndexBuffer(s.index, s.wide ? "uint32" : "uint16"); pass.drawIndexed(s.count, copies, 0, 0, first); } else pass.draw(s.count, copies, 0, first);

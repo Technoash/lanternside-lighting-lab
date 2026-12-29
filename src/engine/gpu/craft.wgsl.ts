@@ -2,6 +2,7 @@
 // cabin windows with the cabin behind them, and the screens in the cockpit. craft/models.ts makes the shapes; the two agree
 // on where things are. Nobody's livery: the names are this town's own.
 import { long, word, type Written } from "./glyphs.js";
+import { cellOf, GRID } from "../lighting/lights.js";
 /** Material.more.z, in the order craft/build.ts gives them. */
 export const CRAFT_HULL = 23, CRAFT_WING = 24, CRAFT_SCREEN = 25, CRAFT_PANE = 26, CRAFT_FAN = 27;
 /** A name on both sides of something: forward of which it starts and where its foot is, how tall, and how far it leans. It reads from left to right on either side. */
@@ -94,14 +95,42 @@ export const CRAFT_USE = /* wgsl */ `if (more >= ${CRAFT_HULL} && more <= ${CRAF
     else { let s = craftSkin(more, v.own + m.car.yzw, v.tint, normalize(v.ownN), D, m.colour.rgb, m.glow.rgb, i32(m.car.x), fine); c = s.c; e = s.e; rough_ = s.rough; }
   }`;
 /** Panes that move, and what hangs in the air: the glass pass's other kinds (GLASS in world.wgsl.ts). */
-export const PANE_CANOPY = 1, PANE_DISC = 2, PANE_TRAIL = 3;
+export const PANE_CANOPY = 1, PANE_DISC = 2, PANE_TRAIL = 3, PANE_FILM = 4;
 export const CRAFT_GLASS_VS = /* wgsl */ `
   if (kind == ${PANE_TRAIL} && M[2].y < 0.0) { /* A burner's flame: a sheet across the view that covers all of it, whichever way it is seen; what is in it is worked out along each line of sight. */
     let mid = M[3].xyz + M[0].xyz * 0.5; let L = length(M[0].xyz); let D = M[0].xyz / L; let to = mid - F.eye.xyz; let far = max(length(to), 0.1); let e = to / far; let c = dot(D, e); let sn = sqrt(max(0.0, 1.0 - c * c)); let R = M[1].x * 0.7; let side = normalize(cross(D, e) + vec3f(1e-5, 2e-5, 0.0)); let up = normalize(cross(e, side)); let near = far / max(far - L * 0.5 * abs(c) - R, far * 0.2);
     w = mid + (up * (pos.x - 0.5) * (L * sn + 2.0 * R) + side * (pos.y - 0.5) * 2.0 * R) * near; n = -e; own = vec3f(pos.xy, 0.0); extra = vec4f(3.0, f32(i), 0.0, M[2].y); }
   else if (kind == ${PANE_TRAIL}) { /* A stretch of vapour from one place to the next, turned to face the eye. */ let P = M[3].xyz + M[0].xyz * pos.x; let side = normalize(cross(M[0].xyz, P - F.eye.xyz) + vec3f(1e-6)); w = P + side * (pos.y - 0.5) * mix(M[1].x, M[1].y, pos.x); n = side; own = vec3f(pos.xy, 0.0); extra = vec4f(3.0, M[1].z, M[2].x, M[2].y); }
+  else if (kind == ${PANE_FILM}) { /* Cloth of clear plastic, already in the world (town/raincoat.ts); round it and down it in metres come with it. */ w = pos.xyz; n = nrm.xyz; own = vec3f(pos.w, nrm.w, 0.0); extra = vec4f(4.0, 0.0, 0.0, 1.0); }
   else if (kind > 0) { let L = vec3f(length(M[0].xyz), length(M[1].xyz), length(M[2].xyz)); n = M[0].xyz / L.x * nrm.x + M[1].xyz / L.y * nrm.y + M[2].xyz / L.z * nrm.z; own = pos.xyz * L; extra = vec4f(f32(kind), M[1].w, M[2].w, L.x); }`;
+/** The spots: 1 where one is printed. */
+export const SPOTS_WGSL = /* wgsl */ `
+fn spots(own: vec2f, size: f32) -> f32 { let cell = own / 0.105; let g0 = vec2f(cell.x + 0.5 * (floor(cell.y) % 2.0), cell.y); let i0 = floor(g0); let d = length((fract(g0) - 0.5 - 0.28 * (vec2f(hash2(i0 + 3.1), hash2(i0 + 17.7)) - 0.5)) * 0.105) - 0.022; return 1.0 - smoothstep(-size * 0.7, size * 0.7 + 1e-4, d); }`;
+/**
+ * Thin milky plastic with spots printed on it. It lets most of what is behind it through, and less the more edge on it is seen; what it stops it scatters, from whichever side the
+ * light came, and mostly onward: with a lamp behind it, it glows. Its creases are smooth, so each throws back a spark of every lamp.
+ */
+export const FILM_WGSL = SPOTS_WGSL + /* wgsl */ `
+fn creases(q: vec2f) -> f32 { let a = q * vec2f(15.0, 8.0); let bent = a + smooth2(a * 0.7 + 3.0) * 1.8; return abs(smooth2(bent) - 0.5) * 0.030 + abs(smooth2(bent.yx * 2.7 + 11.0) - 0.5) * 0.010 + abs(smooth2(bent * 6.1 + 31.0) - 0.5) * 0.0032; }
+fn film(P: vec3f, n0: vec3f, d: vec3f, own: vec2f, size: f32, at: vec2f) -> vec4f {
+  /* A sheet seen from its inner side is seen through another: what it does with light is kept, but no ray is spent on it. */ let within = dot(d, n0) > 0.0; let n = n0 * -sign(dot(d, n0)); let T = normalize(cross(vec3f(0.0, 1.0, 0.001), n)); let B = cross(n, T); let e = max(0.0025, size); let h = creases(own); var tilt = vec2f(creases(own + vec2f(e, 0.0)) - h, h - creases(own + vec2f(0.0, e))) / e * 0.9;
+  let wet = F.air.x * 0.8; let bead = beads(own, size * 0.5, wet); tilt = mix(tilt, bead.xy * 0.8, bead.z); var N = normalize(n + T * tilt.x + B * tilt.y); if (dot(N, d) > -0.05) { N = normalize(N - d * (dot(N, d) + 0.05)); }
+  let c = max(-dot(n, d), 0.10); let ink = spots(own, size);
+  let stops = mix(1.0 - exp(-(0.15 + 0.16 * length(tilt)) / c), 1.0 - exp(-1.5 / c), ink); let tone = mix(vec3f(0.90, 0.92, 0.93), vec3f(0.80, 0.34, 0.03), smoothstep(0.0, 0.25, ink) /* where an edge is half ink, what is seen is mostly ink */);
+  // From both sides: half of what it stops goes on through.
+  let before = probeLight(P + n * 0.12, n, 0.667); var soft = 0.5 * (before + probeLight(P - n * 0.12, -n, 0.667)); let kd = dot(n, F.keyDir.xyz); if (F.keyDir.y > -0.02 && F.keyColour.r + F.keyColour.b > 0.05 * (before.r + before.b)) { soft += 0.5 * abs(kd) * F.keyColour.rgb * cloudOver(P) * transmitted(P + n * 0.03 * sign(kd), F.keyDir.xyz, 200.0); }
+  var spark = vec3f(0.0); let g = ${cellOf("P")};
+  if (all(g >= vec3i(0)) && all(g < vec3i(${GRID.join(", ")}))) { let b = u32((g.z * ${GRID[1]} + g.y) * ${GRID[0]} + g.x) * 3u;
+    // A ray for the strongest only: a coat is several sheets deep, and a dozen rays from each of them cost as much as the rest of the picture.
+    var most = 0.0; for (var k = 0u; k < 12u; k++) { let pair = lightGrid[b + (k >> 2u)]; let id = (select(pair.y, pair.x, (k & 2u) == 0u) >> ((k & 1u) * 16u)) & 0xffffu; if (id == 65535u) { break; } let l = lampAt(id, P, vec3f(0.0)); most = max(most, l.e.r + l.e.g + l.e.b); }
+    for (var k = 0u; k < 12u; k++) {
+    let pair = lightGrid[b + (k >> 2u)]; let id = (select(pair.y, pair.x, (k & 2u) == 0u) >> ((k & 1u) * 16u)) & 0xffffu; if (id == 65535u) { break; } let l = lampAt(id, P, vec3f(0.0)); let sum = l.e.r + l.e.g + l.e.b; if (sum < 0.004) { continue; }
+    let to = l.at - P; let far = length(to); let L = to / far; let side = dot(n, L); let onward = pow(max(dot(L, d), 0.0), 10.0) * 2.2; let back = pow(max(dot(N, normalize(L - d)), 0.0), 260.0) * 6.0 * step(0.0, side); var open = vec3f(1.0); if (sum > 0.03 && sum > 0.999 * most && far > 0.5 && !within) { open = transmitted(P + n * 0.03 * sign(side), L, far - 0.35); }
+    soft += l.e * open * (0.5 * abs(side) + onward); spark += l.e * open * back; } }
+  let k = 1.0 + dot(N, d); let share = 0.04 + 0.7 * k * k * k * k * k; let r = reflect(d, N); /* Looked at squarely it shows a twentieth of what is before it, and what lies about does for that. */ var seen = vec4f(before, 1.0); if (share > 0.09 && !within) { seen = shownIn(P + n * 0.03, r); } let mirror = mix(skyRadiance(r), seen.rgb, seen.w) * share + spark; let a = saturate(stops + share + 0.12 * bead.z); return vec4f((soft * tone * stops + min(mirror, vec3f(8.0))) / max(a, 0.02), a);
+}`;
 export const CRAFT_GLASS_FS = /* wgsl */ `
+  if (v.extra.x > 3.5) { return film(v.at, n, d, v.own.xy, size, v.clip.xy); }
   if (v.extra.x > 2.5 && v.extra.w < 0.0) { /* A burner's flame: blue-white where it is hottest, just inside the pipe; bright knots where the gas springs in and out; round them a red skirt that is torn and runs out to a ragged tip. Gathered along the line of sight, down to whatever stands in it. */
     let M = matrices[u32(v.extra.y)]; let L = length(M[0].xyz); let D = M[0].xyz / L; let O = F.eye.xyz - M[3].xyz; let R0 = M[1].x * 0.5; let seen = length(v.at - F.eye.xyz) * v.clip.z / max(textureLoad(gDepth, vec2i(v.clip.xy), 0), 1e-9);
     let dd = dot(d, D); let od = dot(O, D); let o = O - D * od; let b = d - D * dd; let A = max(dot(b, b), 1e-6); let B = dot(o, b); let C = dot(o, o) - R0 * R0 * 1.82 /* tongues stand out past the pipe's own width */; let q = B * B - A * C; if (q <= 0.0) { discard; } var t0 = (-B - sqrt(q)) / A; var t1 = (-B + sqrt(q)) / A;

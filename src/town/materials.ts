@@ -4,14 +4,14 @@
 import { clothCode, GEAR } from "../police/gear.wgsl.js";
 import { cutSpec } from "../clothes/weave.wgsl.js";
 import { weaveCode } from "../engine/gpu/fabric.wgsl.js";
-export type Detail = "none" | "asphalt" | "paving" | "brick" | "grass" | "rough" | "wood" | "tiles";
+export type Detail = "none" | "asphalt" | "paving" | "brick" | "grass" | "rough" | "wood" | "tiles" | "zigzag";
 export interface SurfaceSpec { colour: [number, number, number]; roughness: number; metalness: number; detail: Detail; metres: number; class: number; /** Drawn from behind as well. */ both?: boolean; /** 1: rain wets it. 2: skin. 3: cloth. 4: an eye. 5: a lawn, with blades on it. 6: leaves. 7: water. 8: lettering. 9: fields and woods beyond the town. 19: what stands in them. */ more?: number; car?: number[] }
 /** What a ray does on a triangle: the low bits of the packed triangle's class. */
 export const CLASS = { plain: 0, leaf: 1, glow: 2, window: 3, painted: 4 } as const;
 const s = (colour: [number, number, number], roughness: number, detail: Detail = "none", metres = 2, cls: number = CLASS.plain, metalness = 0): SurfaceSpec => ({ colour, roughness, metalness, detail, metres, class: cls });
 /** How far off trees and hedges out in the country have shrunk away (wayside.ts). */ export const WAYSIDE = 1500;
 const TABLE: Record<string, SurfaceSpec> = {
-  asphalt: s([0.115, 0.115, 0.12], 0.95, "asphalt", 1.7), paving: s([0.42, 0.4, 0.37], 0.9, "paving", 2.4), concrete: s([0.5, 0.48, 0.45], 0.9, "rough", 3),
+  asphalt: s([0.115, 0.115, 0.12], 0.95, "asphalt", 1.7), paving: s([0.42, 0.4, 0.37], 0.9, "paving", 2.4), pavers: s([0.36, 0.205, 0.138], 0.9, "zigzag", 1.76), concrete: s([0.5, 0.48, 0.45], 0.9, "rough", 3),
   grass: s([0.13, 0.19, 0.06], 1, "grass", 3), brick: s([0.42, 0.24, 0.17], 0.95, "brick", 2.1), plaster: s([0.72, 0.7, 0.66], 0.95, "rough", 3),
   slab: s([0.5, 0.49, 0.47], 0.9, "rough", 4), roof: s([0.12, 0.12, 0.13], 0.95, "asphalt", 1.7), gravel: s([0.38, 0.35, 0.3], 1, "asphalt", 2.5), setts: s([0.36, 0.33, 0.3], 0.95, "tiles", 1.4),
   sand: s([1, 1, 1], 1, "rough", 2), paint: s([1, 1, 1], 0.6), metal: s([1, 1, 1], 0.45, "none", 1, CLASS.plain, 0.3), glass: s([0.06, 0.08, 0.09], 0.08), water: { ...s([0.02, 0.05, 0.06], 0.0572), more: 7 },
@@ -29,7 +29,7 @@ Object.assign(TABLE, {
 } satisfies Record<string, SurfaceSpec | undefined>);
 // Walls have an inside too: from a room whose lining stops short, you see the back of the bricks and not the street.
 for (const w of ["brick", "plaster", "concrete", "slab"]) TABLE[w]!.both = true;
-for (const wets of ["asphalt-worn", "flags", "cobbles", "asphalt", "paving", "setts", "lines", "gravel"]) TABLE[wets]!.more = 1;
+for (const wets of ["pavers", "asphalt-worn", "flags", "cobbles", "asphalt", "paving", "setts", "lines", "gravel"]) TABLE[wets]!.more = 1;
 Object.assign(TABLE, { "person.skin": { ...s([1, 1, 1], 0.531), more: 2 }, "person.cloth": { ...s([1, 1, 1], 0.98), more: 3, both: true }, "person.leather": s([1, 1, 1], 0.5), "person.rubber": s([1, 1, 1], 0.62), "person.eye": { ...s([1, 1, 1], 0.05), more: 4 }, "person.gear": { ...s([1, 1, 1], 0.5), more: GEAR }, "person.visor": s([1, 1, 1], 0.07), "person.wet": s([1, 1, 1], 0.2), "crowd.cloth": { ...s([1, 1, 1], 0.95), both: true }, "crowd.shoe": s([1, 1, 1], 0.5), "crowd.hair": { ...s([1, 1, 1], 0.55), both: true } });
 TABLE["car.paint"]!.more = 20; TABLE["car.side"]!.more = 21; TABLE["car.top"]!.more = 22;
 for (const m of ["grass", "land"]) TABLE[m]!.more = 5;

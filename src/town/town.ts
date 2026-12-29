@@ -8,6 +8,7 @@ import { MeshBVH } from "three-mesh-bvh";
 import type { Placed, RayScene } from "../engine/rays/rayScene.js";
 import { patchGbuffer, patchSurface, type SurfaceUniforms } from "../engine/render/surface.js";
 import { detailTexture } from "./details.js";
+import { lampOf } from "../engine/lighting/lamps.js";
 import { boardsIn, Signs } from "./signs.js";
 import { type Place, placesOf, seatOf } from "./seats.js";
 import { shapesOf, Solids } from "./solids.js";
@@ -27,6 +28,8 @@ const GRID = { x0: -400, z0: -400, size: 100, nx: 8, nz: 8 };
 
 /** Tiles held at once: more than either of these towns has, and as many as the rays' tables have room for. */
 const KEPT = 72;
+/** A place on the side of a wall or a railing, and which way it faces. */
+export interface Side { x: number; z: number; nx: number; nz: number }
 export class Town {
   private readonly grid: typeof GRID;
   /** The tile a place is in. */
@@ -112,7 +115,7 @@ export class Town {
       const group = new THREE.Group(); group.matrixAutoUpdate = false; const interiors: THREE.Mesh[] = []; let triangles = 0;
       for (const p of b!.parts) { triangles += p.index.length / 3; if (isClearGlass(p.mat)) { const m = this.mesh(p, b!.quant, { rays: this.glassMaterial, maps: this.glassMaterial }); this.drawn.delete(m); this.glass.add(m); m.userData.tile = spec.name; continue; } const m = this.mesh(p, b!.quant, isDecal(p.layer) ? this.decal() : this.material(p.mat)); if (isDecal(p.layer)) { m.castShadow = false; m.renderOrder = 1; } if (p.layer === "interior") interiors.push(m); group.add(m); }
       const old = this.tiles.get(spec.name); if (old) this.drop(spec.name);
-      const boards = b!.parts.filter((p) => p.mat === "signage.face").flatMap((p) => boardsIn(p.vertices, p.index, b!.quant.min, b!.quant.size)).filter((x) => x.w > 0.9); const set = boards.map((board) => { const words = Signs.shop(board.at, this.manifest.buildings); return { board, words, face: Signs.face(words) }; }).sort((a, c) => c.board.w * c.board.h - a.board.w * a.board.h), kept: typeof set = []; for (const s of set) if (!kept.some((k) => k.words === s.words && k.board.n.dot(s.board.n) > 0.5 && k.board.at.distanceTo(s.board.at) < 14)) kept.push(s); if (kept.length) this.words(this.signs.letter(kept), spec.name);
+      const boards = b!.parts.filter((p) => p.mat === "signage.face" || p.mat === "glow").flatMap((p) => boardsIn(p.vertices, p.mat === "glow" ? p.index.filter((_, i) => lampOf(p.vertices[p.index[i - (i % 3)]! * 16 + 10]! / 255) === "board") : p.index, b!.quant.min, b!.quant.size)).filter((x) => x.w > 0.9); const set = boards.map((board) => { const words = Signs.shop(board.at, this.manifest.buildings); return { board, words, face: Signs.face(words) }; }).sort((a, c) => c.board.w * c.board.h - a.board.w * a.board.h), kept: typeof set = []; for (const s of set) if (!kept.some((k) => k.words === s.words && k.board.n.dot(s.board.n) > 0.5 && k.board.at.distanceTo(s.board.at) < 14)) kept.push(s); if (kept.length) this.words(this.signs.letter(kept), spec.name);
       const placed = b!.structure ? this.rays.place(b!.structure, b!.quant) : null; this.built.ms += b!.ms; this.built.tiles++; if (b!.cached) this.built.cached++;
       let collision: Loaded["collision"] = null;
       if (b!.collision) { const c = b!.collision, g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(c.positions, 3)); g.setIndex(new THREE.BufferAttribute(c.index, 1)); const bvh = MeshBVH.deserialize({ roots: c.roots, index: c.index, indirectBuffer: c.order } as never, g, { setIndex: false } as never); const glass = b!.parts.filter((p) => isClearGlass(p.mat) && p.index.length); let panes: MeshBVH | null = null;
@@ -175,12 +178,19 @@ export class Town {
   private readonly bin = new THREE.Box3();
   /** Is any of the town in a box, however it is turned? */
   filled(m: THREE.Matrix4, half: THREE.Vector3): boolean { const r = half.length(), b = this.bin.setFromCenterAndSize(this.o.set(0, 0, 0), half.clone().multiplyScalar(2)), x = m.elements[12]!, y = m.elements[13]!, z = m.elements[14]!; for (const t of this.tiles.values()) { const c = t.collision; if (!c || x < c.box.min.x - r || x > c.box.max.x + r || y < c.box.min.y - r || y > c.box.max.y + r || z < c.box.min.z - r || z > c.box.max.z + r) continue; if (c.bvh.intersectsBox(b, m) || c.panes?.intersectsBox(b, m)) return true; } return false; }
-  /** Keep a body its own width from the furniture and other people: it is moved out, no faster than it could walk, and what it was doing toward them is taken off its speed. What comes no higher than a step is stepped on. */
-  apart(p: THREE.Vector3, v: THREE.Vector3, dt: number, me: unknown): void {
+  /** Keep a body its own width from the furniture and other people: it is moved out, no faster than it could walk, and what it was doing toward them is taken off its speed. What comes no higher than a step is stepped on. Gives back the side of what it stands against, for its feet. */
+  apart(p: THREE.Vector3, v: THREE.Vector3, dt: number, me: unknown): Side | null {
+    let side: Side | null = null;
     const most = (Math.hypot(v.x, v.z) + 1.5) * dt, off = (x: number, z: number, deep: number): void => { let k = Math.min(deep, most); const into = v.x * x + v.z * z; /* Not into a wall on the other side. */ for (const up of [0.5, 1.2]) k = Math.min(k, Math.max(0, (this.wall(OUT.set(p.x, p.y + up, p.z), WAY.set(x, 0, z), k + 0.22) ?? 9) - 0.22)); p.x += x * k; p.z += z * k; if (into < 0) { v.x -= x * into; v.z -= z * into; } };
     for (const q of this.solids.near(p.x, p.z, REACH)) { if (q.top < p.y + 0.26 || q.y > p.y + 1.6) continue; const deep = REACH - Solids.gap(q, p.x, p.z); if (deep <= 0) continue; const n = Solids.out(q, p.x, p.z, this.o); off(n.x, n.z, deep); }
+    // Bars, which rays go between: as far off as from a wall. High enough that no step of a stair is in the way.
+    for (const up of [0.72, 1.05]) { const q = this.near(OUT.set(p.x, p.y + up, p.z), 0.34, this.o); if (!q) continue; const x = p.x - q.x, z = p.z - q.z, l = Math.hypot(x, z); if (l > 0.02 && Math.abs(q.y - p.y - up) < l) { side ??= { x: q.x, z: q.z, nx: x / l, nz: z / l }; if (l < 0.28) off(x / l, z / l, 0.28 - l); } }
     for (const b of this.bodies) { if (b.who === me || Math.abs(b.at.y - p.y) > 1.6) continue; const x = p.x - b.at.x, z = p.z - b.at.z, l = Math.hypot(x, z), deep = b.r + 0.3 - l; if (deep > 0 && l > 1e-4) off(x / l, z / l, deep); }
+    return side;
   }
+  private readonly nearest = { point: new THREE.Vector3(), distance: 0, faceIndex: 0 };
+  /** The nearest point of the town within `r` of a place, or null. A railing is mostly gaps: rays go between its bars, and this does not. */
+  near(o: THREE.Vector3, r: number, out: THREE.Vector3): THREE.Vector3 | null { let far = r, met = false; for (const t of this.tiles.values()) { const c = t.collision; if (!c || c.box.distanceToPoint(o) > far) continue; for (const g of [c.bvh, c.panes]) { const h = g?.closestPointToPoint(o, this.nearest, 0, far); if (h && h.distance < far) { far = h.distance; out.copy(h.point); met = true; } } } return met ? out : null; }
   /** How far to a wall or a window, and nothing that could be moved. */
   wall(o: THREE.Vector3, d: THREE.Vector3, far: number): number | null { return (this.cast(o, d, far) ?? this.pane(o, d, far))?.distance ?? null; }
   /** The nearest thing a body can't pass: the town, its glass, street furniture, cars, and people other than `me`. For a camera, only what is standing still and is wider than a post, or each one going by would push it about. */

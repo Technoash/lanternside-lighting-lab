@@ -7,7 +7,7 @@ import { CUT_POSED, WEAVE_WGSL } from "../../clothes/weave.wgsl.js";
 import { FABRIC_WGSL } from "./fabric.wgsl.js";
 import { FOLK_ROWS, FOLK_USE, FOLK_WGSL } from "./folk.wgsl.js";
 import { CAR_SIDE, CAR_TOP, CAR_USE, CAR_WGSL } from "./car.wgsl.js";
-import { CRAFT_GLASS_FS, CRAFT_GLASS_VS, CRAFT_USE, CRAFT_WGSL } from "./craft.wgsl.js";
+import { CRAFT_GLASS_FS, CRAFT_GLASS_VS, CRAFT_USE, CRAFT_WGSL, FILM_WGSL } from "./craft.wgsl.js";
 import { GLYPHS_WGSL } from "./glyphs.js";
 import { BOAT, BOAT_USE, BOAT_WGSL } from "./boat.wgsl.js";
 import { GROWTH_WGSL, GUST_WGSL, LAWN } from "./grass.wgsl.js";
@@ -85,10 +85,10 @@ struct Surface { @location(0) colour: vec4f, @location(1) motion: vec4f };
 @fragment fn fs(v: Out${o.leaf || o.both ? ", @builtin(front_facing) front: bool" : ""}) -> Surface {
   ${o.leaf ? `let sprig = textureSampleBias(leafMap, repeated, v.leaf, F.lens.w * 0.5); let hole = select(${HOLE}, 0.5, i32(materials[v.material].more.z) == ${LETTERS}); let cut = select(sprig.a, textureSampleBias(letters, repeated, v.leaf, F.lens.w).a, i32(materials[v.material].more.z) == ${LETTERS}); if (cut < hole) { discard; }` : ""}
   ${o.posed ? "let Wx = dpdx(v.world); let Wy = dpdy(v.world); let Rx = dpdx(v.at); let Ry = dpdy(v.at);" : ""}
-  let size = length(fwidth(v.at)); let m = materials[v.material]; let kind = i32(m.glow.w); var c = m.colour.rgb; var e = m.glow.rgb; if (kind == 2) { e = glowRadiance(v.tint.r, v.tint.b); } else if (kind == 3) { e = paneRadiance(v.tint.r, v.tint.g); } else { c *= v.tint * v.tint; }
+  let size = length(fwidth(v.at)); let m = materials[v.material]; let kind = i32(m.glow.w); var c = m.colour.rgb; var e = m.glow.rgb; if (kind == 2) { e = glowRadiance(v.tint.r, v.tint.b); if (lampCode(v.tint.b) >= 0) { e *= v.tint.g; /* paper is brighter by its bulb */ } } else if (kind == 3) { e = paneRadiance(v.tint.r, v.tint.g); } else { c *= v.tint * v.tint; }
   ${o.detail ? "let a = abs(v.n); let at = select(select(v.at.xy, v.at.zy, a.x > a.z), v.at.xz, a.y > a.x && a.y > a.z) * m.more.y; let gx = dpdx(at) * exp2(F.lens.w); let gy = dpdy(at) * exp2(F.lens.w); let grain = textureSampleBias(details, rich, at, i32(m.more.x), F.lens.w); c *= grain.rgb * 2.0;" : ""}
   var rough_ = m.colour.a; let more = i32(m.more.z); ${o.moves ? CAR_USE + CRAFT_USE + BOAT_USE : ""}
-  let g = max(e.r, max(e.g, e.b)); if (g > 0.004) { c = e / g; } var n = normalize(v.n)${o.leaf || o.both ? " * select(-1.0, 1.0, front)" : ""}; var rough = rough_; var metal = false; var g_ = g; ${o.moves ? `n = normalize(n + vec3f(0.0, dent * 0.4, 0.0) + carve); ${STEEL_USE} ${GEAR_MOVED} ${CABIN_USE}` : ""}
+  var soaked_ = false; let g = max(e.r, max(e.g, e.b)); if (g > 0.004) { c = e / g; } var n = normalize(v.n)${o.leaf || o.both ? " * select(-1.0, 1.0, front)" : ""}; var rough = rough_; var metal = false; var g_ = g; ${o.moves ? `n = normalize(n + vec3f(0.0, dent * 0.4, 0.0) + carve); ${STEEL_USE} ${GEAR_MOVED} ${CABIN_USE}` : ""}
   ${o.detail ? LAWN + FAR_LAND : ""}
   ${o.detail ? WORN : ""}
   // Where the town stands by the sea at nought: grass gives way to sand as the ground comes down to it, and what the waves reach is dark.
@@ -101,8 +101,9 @@ struct Surface { @location(0) colour: vec4f, @location(1) motion: vec4f };
   ${o.moves ? CAR_WET : o.detail || o.leaf || o.posed ? "" : PANE_WET}
   ${o.posed ? "" : `let wet = select(0.0, F.air.x * under(v.at), more == 1 && F.air.x > 0.0 && n.y > 0.9);
   if (wet > 0.0) {
-    let q = v.at.xz; let dip = smooth2(q * 0.42) * 0.6 + smooth2(q * 1.3 + 7.0) * 0.28 + smooth2(q * 5.1) * 0.12; let pool = smoothstep(0.52, 0.60, dip) * wet; let mid = dot(c, vec3f(0.33)); c *= mix(1.0, mix(0.72, 0.42, saturate(1.0 - abs(sqrt(mid) - 0.5) * 2.2)) - 0.08 * pool, wet);
-    rough = mix(rough, mix(0.23 - 0.11 * smoothstep(0.30, 0.52, dip), 0.025, pool), wet); n = normalize(mix(n, vec3f(0.0, 1.0, 0.0), pool)); ${o.detail ? "{ let o = rings(q, F.air.w, size) * mix(0.10, 0.34, pool); n = normalize(n + vec3f(o.x, 0.0, o.y)); }" : ""}
+    soaked_ = wet > 0.25; let q = v.at.xz; let dip = smooth2(q * 0.42) * 0.6 + smooth2(q * 1.3 + 7.0) * 0.28 + smooth2(q * 5.1) * 0.12; let near_ = 1.0 - smoothstep(0.006, 0.03, size); /* The road is rough under it: pools have ragged edges, with stones standing out of them. */ let pool = smoothstep(0.535, 0.60, dip + (smooth2(q * 27.0) * 0.65 + smooth2(q * 61.0 + 5.0) * 0.35 - 0.5) * 0.11 * near_) * wet; let mid = dot(c, vec3f(0.33)); c *= mix(1.0, mix(0.50, 0.36, saturate(1.0 - abs(sqrt(mid) - 0.5) * 2.2)) - 0.08 * pool, wet);
+    /* Between the pools a thin film runs over the stones, in long ragged threads the way the ground falls. Close to, each stone is a slope of its own and throws a lamp somewhere else: that is what breaks a streak into sparks. Farther off they are smaller than a pixel, and are roughness again. Where no film lies the stones are only damp: dark, with hardly a shine, but for a long way off, where what is seen is their wet tops. */ let runs_ = smoothstep(0.50, 0.72, smooth2(q * vec2f(3.1, 0.55) + smooth2(q * 0.8) * 1.6) * 0.65 + smooth2(q * vec2f(11.0, 2.3)) * 0.35) * (1.0 - pool); let stones = (1.0 - smoothstep(0.003, 0.012, size)) * (1.0 - pool) * (1.0 - 0.55 * runs_) * wet;
+    rough = mix(rough, mix(mix(mix(0.42, 0.20, smoothstep(0.004, 0.022, size)), 0.10, max(runs_, 0.75 * smoothstep(0.49, 0.55, dip))), 0.025, pool), wet); if (stones > 0.01) { let e = max(0.004, size); let h = smooth2(q * 41.0) * 0.6 + smooth2(q * 97.0) * 0.28; let hx = smooth2((q + vec2f(e, 0.0)) * 41.0) * 0.6 + smooth2((q + vec2f(e, 0.0)) * 97.0) * 0.28; let hz = smooth2((q + vec2f(0.0, e)) * 41.0) * 0.6 + smooth2((q + vec2f(0.0, e)) * 97.0) * 0.28; n = normalize(n - vec3f(hx - h, 0.0, hz - h) / e * 0.0085 * stones); } n = normalize(mix(n, vec3f(0.0, 1.0, 0.0), pool)); if (near_ > 0.0) { /* And air is never still: a pool shivers a little. */ let s = q * 9.0 + vec2f(F.air.w * 0.25, 0.0); let a = smooth2(s); n = normalize(n + vec3f(smooth2(s + vec2f(0.25, 0.0)) - a, 0.0, smooth2(s + vec2f(0.0, 0.25)) - a) * 0.05 * near_ * pool); } ${o.detail ? "{ let o = rings(q, F.air.w, size) * mix(0.10, 0.34, pool); n = normalize(n + vec3f(o.x, 0.0, o.y)); }" : ""}
   }`}
   // Close up: pores and fine creases, or a weave, fading out before they are smaller than a pixel.
   ${o.posed ? EYE : ""}
@@ -116,7 +117,7 @@ struct Surface { @location(0) colour: vec4f, @location(1) motion: vec4f };
   }
   // Some roughnesses are names (skin, cloth, leaves, water): whatever drifts past one, wetting or drying, must not be taken for it.
   if (more < 2 || more == 5 || more == 9${o.moves ? " || more >= 20" : o.posed ? ` || more == ${GEAR}` : ""}) { for (var i = 0; i < 4; i++) { let named = array<f32, 4>(0.531, 0.98, 0.8665, 0.0572)[i]; if (abs(rough - named) < 0.009) { rough = named + select(0.0125, -0.0125, i == 1); } } }
-  return Surface(vec4f(sqrt(clamp(c, vec3f(0.0), vec3f(1.0))), encodeSurface(rough, g_)), vec4f(octEncode(n) + vec2f(select(0.0, METAL, metal), 0.0), (v.now.xy / v.now.w - v.was.xy / v.was.w) * 0.5));
+  return Surface(vec4f(sqrt(clamp(c, vec3f(0.0), vec3f(1.0))), encodeSurface(rough, g_)), vec4f(octEncode(n) + vec2f(select(0.0, METAL, metal), select(0.0, WET, soaked_ && rough < 0.4 && n.y > 0.8)), (v.now.xy / v.now.w - v.was.xy / v.was.w) * 0.5));
 }`;
 export const GLASS = IN_LENS_WGSL + RAYS_WGSL(160) + "\n" + NOISE_WGSL + WET_WGSL + /* wgsl */ `
 struct Out { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) n: vec3f, @location(2) own: vec3f, @location(3) @interpolate(flat) extra: vec4f };
@@ -138,6 +139,7 @@ fn askedAt(p: vec2f, z: f32) -> vec4f {
   for (var k = 0; k < 4; k++) { let o = vec2i(k & 1, k >> 1u); let s = textureLoad(asked, clamp(i + o, vec2i(0), end), 0); if (abs(abs(s.w) - z) > 0.03 * z + 0.01) { continue; } let g = select(1.0 - f, f, o == vec2i(1)); let w = g.x * g.y + 1e-3; all_ += w; if (s.w > 0.0) { sum += s.rgb * w; met += w; } }
   if (all_ < 0.05) { return vec4f(0.0, 0.0, 0.0, -1.0); } return vec4f(sum / max(met, 1e-4), met / all_);
 }
+${FILM_WGSL}
 @fragment fn fs(v: Out) -> @location(0) vec4f {
   let size = length(fwidth(v.at)); let hidden = (v.clip.z < textureLoad(gDepth, vec2i(v.clip.xy), 0) && !(v.extra.x > 2.5 && v.extra.w < 0.0)) || inLens(v.clip.xy / F.size.xy) != (F.optic[2].w > 0.5); let d = normalize(v.at - F.eye.xyz); let n = normalize(v.n); let k = 1.0 - abs(dot(d, n)); let N = n * -sign(dot(d, n)); let r = reflect(d, N); let share = shareOf(k);
   if (hidden) { discard; } ${CRAFT_GLASS_FS}

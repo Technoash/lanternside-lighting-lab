@@ -3,14 +3,17 @@
 // fires one ray at it, so ten lamps cost what one does.
 import * as THREE from "three";
 import { lampLevel, glowKindOf, litShare, type GlowKind } from "../time/schedule.js";
+import { LAMPS } from "./lamps.js";
 import { RawTexture } from "../rays/raw.js";
 import type { LampSpec } from "../../town/types.js";
 
+/** Which cell of the lamps' grid a place falls in, in the card's words. The grid goes round and round. */ export const cellOf = (P: string): string => `lampCell(vec3i(floor((${P} - vec3f(${GRID_MIN.map((v) => v.toFixed(1)).join(", ")})) / vec3f(${CELL}.0, ${CELL_Y}.0, ${CELL}.0))))`;
+export const CELL_WGSL = (): string => `fn lampCell(c: vec3i) -> vec3i { let n = vec3i(${GRID.join(", ")}); return vec3i(((c.x % n.x) + n.x) % n.x, c.y, ((c.z % n.z) + n.z) % n.z); }\n`;
 export const CELL = 8, CELL_Y = 4, GRID = [104, 16, 104] as const, GRID_MIN = [-416, -4, -416] as const, SLOTS = 12;
 const GW = 1024, LW = 1024;
 const KIND: Record<GlowKind, { power: number; reach: number; colour: [number, number, number] } | null> = {
   street: { power: 26, reach: 28, colour: [1, 0.76, 0.48] }, porch: { power: 2.2, reach: 9, colour: [1, 0.72, 0.42] }, sign: { power: 1.6, reach: 7, colour: [1, 0.85, 0.65] },
-  interior: { power: 8, reach: 13, colour: [1, 0.83, 0.62] }, signal: null, always: { power: 7, reach: 12, colour: [1, 0.9, 0.75] },
+  interior: { power: 8, reach: 13, colour: [1, 0.83, 0.62] }, signal: null, always: { power: 7, reach: 12, colour: [1, 0.9, 0.75] }, ...LAMPS,
 };
 const KINDS: GlowKind[] = ["street", "porch", "sign", "interior", "signal", "always"];
 interface Light { p: THREE.Vector3; n: THREE.Vector3; kind: GlowKind; random: number; k: number }
@@ -30,18 +33,18 @@ export class LightField {
       const kind = glowKindOf(l.c[2]!), spec = KIND[kind]; if (!spec) continue;
       const id = [Math.round(l.at[0]! / 1.2), Math.round(l.at[1]! / 1.2), Math.round(l.at[2]! / 1.2), kind].join();
       const had = seen.get(id); if (had) { had.k = Math.min(1.6, had.k + 0.2); continue; }
-      const light: Light = { p: new THREE.Vector3(...(l.at as [number, number, number])), n: new THREE.Vector3(...(l.n as [number, number, number])).normalize(), kind, random: l.c[0]!, k: 1 };
+      const light: Light = { p: new THREE.Vector3(...(l.at as [number, number, number])), n: new THREE.Vector3(...(l.n as [number, number, number])).normalize(), kind, random: l.c[0]!, k: l.k ?? 1 };
       seen.set(id, light); this.lights.push(light);
     }
     const rows = Math.max(1, Math.ceil((this.lights.length * 3) / LW));
     this.data = new Float32Array(rows * LW * 4); this.table = new RawTexture(renderer, "rgba32f", LW, rows);
     const cells = GRID[0] * GRID[1] * GRID[2], best: { i: number; w: number }[][] = Array.from({ length: cells }, () => []);
     this.lights.forEach((l, i) => {
-      const { reach, power } = KIND[l.kind]!, lo = [0, 1, 2].map((k) => Math.max(0, Math.floor((l.p.getComponent(k) - reach - GRID_MIN[k]!) / (k === 1 ? CELL_Y : CELL)))), hi = [0, 1, 2].map((k) => Math.min(GRID[k]! - 1, Math.floor((l.p.getComponent(k) + reach - GRID_MIN[k]!) / (k === 1 ? CELL_Y : CELL))));
+      const { reach, power } = KIND[l.kind]!, lo = [0, 1, 2].map((k) => Math.max(k === 1 ? 0 : -1e6, Math.floor((l.p.getComponent(k) - reach - GRID_MIN[k]!) / (k === 1 ? CELL_Y : CELL)))), hi = [0, 1, 2].map((k) => Math.min(k === 1 ? GRID[1] - 1 : 1e6, Math.floor((l.p.getComponent(k) + reach - GRID_MIN[k]!) / (k === 1 ? CELL_Y : CELL)))), round = (i: number, n: number): number => ((i % n) + n) % n;
       for (let x = lo[0]!; x <= hi[0]!; x++) for (let y = lo[1]!; y <= hi[1]!; y++) for (let z = lo[2]!; z <= hi[2]!; z++) {
         const c = [GRID_MIN[0] + (x + 0.5) * CELL, GRID_MIN[1] + (y + 0.5) * CELL_Y, GRID_MIN[2] + (z + 0.5) * CELL];
         const d = Math.max(0, Math.hypot(c[0]! - l.p.x, c[1]! - l.p.y, c[2]! - l.p.z) - 4); if (d > reach) continue;
-        const list = best[(z * GRID[1] + y) * GRID[0] + x]!; list.push({ i, w: power / (1 + d * d) });
+        /* What lies past the edge comes in at the other side: a lamp is asked how far off it is anyway. */ const list = best[(round(z, GRID[2]) * GRID[1] + y) * GRID[0] + round(x, GRID[0])]!; list.push({ i, w: power / (1 + d * d) });
       }
     });
     const ids = new Uint16Array(GW * Math.ceil((cells * 3) / GW) * 4).fill(65535);

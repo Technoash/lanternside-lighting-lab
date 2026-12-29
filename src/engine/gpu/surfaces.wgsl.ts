@@ -62,7 +62,7 @@ fn rings(q0: vec2f, t: f32, px: f32) -> vec2f {
 }`;
 /** After the detail pattern has been laid on: wear, relief and leaves. Works on c, n and rough. */
 export const WORN = /* wgsl */ `
-  let layer = i32(m.more.x); let flat_ = a.y > a.x && a.y > a.z; let q2 = at / max(m.more.y, 1e-4); var lift = 0.0; var bite = array<f32, 7>(0.55, 0.9, 1.15, 0.0, 0.5, 0.45, 0.6)[layer];
+  let layer = i32(m.more.x); let flat_ = a.y > a.x && a.y > a.z; let q2 = at / max(m.more.y, 1e-4); var lift = 0.0; var bite = array<f32, 8>(0.55, 0.9, 1.15, 0.0, 0.5, 0.45, 0.6, 1.1)[layer];
   if (more == ${LEAFY}) {
     let near = 1.0 - smoothstep(0.014, 0.036, size); c = m.colour.rgb * v.tint * v.tint; let big = smooth2(q2 * 1.7) * 0.5 + smooth2(q2 * 0.45 + 8.0) * 0.5; c *= mix(vec3f(0.80, 0.86, 0.72), vec3f(1.22, 1.16, 1.05), big); { let far = smoothstep(0.012, 0.05, size); let lump = smooth2(q2 * 3.1 + 5.0) * 0.6 + smooth2(q2 * 7.7) * 0.4; c *= mix(1.0, 0.42 + 0.75 * lump, far) * mix(1.0, 0.72 + 0.28 * n.y, far); let g = dot(c, vec3f(0.3, 0.6, 0.1)); c = mix(c, vec3f(g) * vec3f(1.0, 1.02, 0.8), 0.25 * far); n = normalize(n + (vec3f(smooth2(q2 * 3.1 + 31.0), lump, smooth2(q2 * 3.1 + 67.0)) - 0.5) * 1.3 * far); } 
     // Too far off to see one leaf, it is clumps of them that catch the light, twice the size each time the leaves are lost.
@@ -76,4 +76,4 @@ export const WORN = /* wgsl */ `
     // Light catches the joints and the stones: the slope of the pattern's own heights.
     let near = (1.0 - smoothstep(0.004, 0.02, size)) * bite; if (near > 0.0) { let e = 1.0 / 512.0; let hx = textureSampleGrad(details, rich, at + vec2f(e, 0.0), layer, gx, gy).a - high; let hy = textureSampleGrad(details, rich, at + vec2f(0.0, e), layer, gx, gy).a - high; let l = vec2f(hx, hy) * near * 2.2; n = normalize(n - select(select(vec3f(l, 0.0), vec3f(0.0, l.y, l.x), a.x > a.z), vec3f(l.x, 0.0, l.y), flat_)); }
   }`;
-export const SEA = /* wgsl */ `if (more == ${WATER}) { let open = select(0.25, 1.0, abs(v.at.y) < 0.6); let w = waves(v.at.xz, F.air.w, size, open * (0.5 + 0.25 * min(length(F.wind.xy), 4.0))); let o = rings(v.at.xz, F.air.w, size) * 0.30; n = normalize(vec3f(-w.x - o.x, 1.0, -w.y - o.y)); c = vec3f(0.0); rough = ${WATER_ROUGH}; }`;
+export const SEA = /* wgsl */ `if (more == ${WATER}) { let open = select(0.25, 1.0, abs(v.at.y) < 0.6); let fine_ = select(1.0, 2.6, v.tint.b < 0.5) /* a river has no swell, only ripples */; let w = waves(v.at.xz * fine_, F.air.w * sqrt(fine_), size * fine_, open * (0.5 + 0.25 * min(length(F.wind.xy), 4.0))); let o = rings(v.at.xz, F.air.w, size) * 0.30; n = normalize(vec3f(-w.x - o.x, 1.0, -w.y - o.y)); c = vec3f(0.0, 0.0, 1.0 - v.tint.b) /* how much silt it carries */; rough = ${WATER_ROUGH}; }`;

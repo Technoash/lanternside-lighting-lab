@@ -2,6 +2,7 @@
 // air that shows the light in it, and the glow round what is bright. All of it is lit
 // by the same rays, lamps and probes as the town (light.wgsl.ts); nothing here has a
 // light or a shadow of its own.
+import { SPOTS_WGSL } from "./craft.wgsl.js";
 import { FOLK_ROWS } from "./folk.wgsl.js";
 import { PLAY_WGSL } from "../../town/folk/play.js";
 import { GUST, WATER } from "./people.wgsl.js";
@@ -47,8 +48,14 @@ export const HAIR_LIGHT = SURFACE_WGSL + RAYS_WGSL(256) + /* wgsl */ `
   let sky = probeLight(P + o.xyz * 0.12, o.xyz, 0.667) * mix(0.5, 1.0, saturate(o.w / 0.03)); let e = select(0.08, 1.0, F.flags.x > 0.5 || F.clock.z > 0.5); let y = dot(lamp, vec3f(0.33));
   lit[k * 3u] = mix(lit[k * 3u], vec4f(sky, dot(key, vec3f(0.33))), e); lit[k * 3u + 1u] = mix(lit[k * 3u + 1u], vec4f(lamp, y), e); lit[k * 3u + 2u] = mix(lit[k * 3u + 2u], vec4f(way * y, 0.0), e);
 }`;
+const HASH = "\nfn hash2(p: vec2f) -> f32 { let q = fract(p * vec2f(0.1031, 0.1130)); let r = q + dot(q, q.yx + 33.33); return fract((r.x + r.y) * r.x); }";
 const PLACE = /* wgsl */ `
 fn cropped(p: vec3f) -> vec4f { let c = F.stillVP * vec4f(p, 1.0); let uv = (c.xy * 0.5 + 0.5 * c.w - F.crop.xy * c.w) / F.crop.zw; let q = uv * 2.0 - c.w; return vec4f(q.x, -q.y, F.lens.x, c.w); }`;
+/** A see-through hood over hair: the hair is drawn over the finished picture, so what the film stops of it is taken off here, and the film in the picture shows through. */
+export const HAIR_FILM = PLACE + HASH + SPOTS_WGSL + /* wgsl */ `
+struct Out { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) n: vec3f, @location(2) own: vec2f };
+@vertex fn vs(@location(0) p: vec4f, @location(1) n: vec4f) -> Out { return Out(cropped(p.xyz), p.xyz, n.xyz, vec2f(p.w, n.w)); }
+@fragment fn fs(v: Out) -> @location(0) vec4f { let c = max(abs(dot(normalize(v.n), normalize(v.at - F.eye.xyz))), 0.10); let size = length(fwidth(v.at)); return vec4f(0.0, 0.0, 0.0, mix(1.0 - exp(-0.24 / c), 1.0 - exp(-1.5 / c), spots(v.own, size))); }`;
 /** The body again, as depth alone and at full size, so hair is hidden by a sharp edge. */
 export const HAIR_BODY = PLACE + /* wgsl */ `
 @vertex fn vs(@location(0) p: vec3f) -> @builtin(position) vec4f { return cropped(p); }
@@ -138,10 +145,10 @@ export const HAZE = SURFACE_WGSL + RAYS_WGSL(256) + /* wgsl */ `
   // Three places along the way, a different three each frame, closer together near the eye. At each: does the sun reach it, does a lamp?
   for (var i = 0; i < 3; i++) {
     let a = (f32(i) + u) / 3.0; let t = far * a * a; let dt = far * 2.0 * a / 3.0; let P = F.eye.xyz + d * t; let low = exp(-max(0.0, P.y - F.eye.y) * 0.05); var L = probeLight(P, vec3f(0.0, 1.0, 0.0), 0.0) * 0.8; var could = dot(L, vec3f(0.33));
-    // A ray is only fired as often as its light could show, and counts for the more when it is: the same on average, for a fraction of the rays.
+    // A ray is only fired as often as its light could show, and counts for the more when it is: the same on average, for a fraction of the rays. However seldom, one that is fired never shows as more than that fraction of white.
     let here = thick * low * exp(-thick * t) * dt; let seen = here * open * ${ONE_IN};
-    if (F.keyDir.y > -0.02) { let k = F.keyColour.rgb * ahead; could += dot(k, vec3f(0.33)); let p = clamp(dot(k, vec3f(0.33)) * seen, 0.25, 1.0); if (rnd() < p) { L += k / p * cloudOver(P) * transmitted(P, coneDir(F.keyDir.xyz, vec2f(rnd(), rnd()), F.horizon.w), 3000.0); } }
-    let l = pickLamp(P, vec3f(0.0), fract(u2 + f32(i) * 0.61803)); if (l.ok) { let e = l.at - P; let r = length(e); let k = min(l.e, vec3f(14.0)) * 0.32; could += dot(k, vec3f(0.33)); let p = clamp(dot(k, vec3f(0.33)) * seen, 0.4, 1.0); if (r > 0.3 && rnd() < p) { L += k / p * transmitted(P, e / r, r - 0.3); } }
+    if (F.keyDir.y > -0.02) { let k = F.keyColour.rgb * ahead; could += dot(k, vec3f(0.33)); let p = clamp(dot(k, vec3f(0.33)) * seen, 0.1, 1.0); if (rnd() < p) { L += k / p * cloudOver(P) * transmitted(P, coneDir(F.keyDir.xyz, vec2f(rnd(), rnd()), F.horizon.w), 3000.0); } }
+    let l = pickLamp(P, vec3f(0.0), fract(u2 + f32(i) * 0.61803)); if (l.ok) { let e = l.at - P; let r = length(e); let k = min(l.e, vec3f(14.0)) * 0.32; could += dot(k, vec3f(0.33)); let p = clamp(dot(k, vec3f(0.33)) * seen, 0.1, 1.0); if (r > 0.3 && rnd() < p) { L += k / p * transmitted(P, e / r, r - 0.3); } }
     S += L * here; most += could * here;
   }
   var now = vec4f(min(S, vec3f(8.0)), exp(-thick * far)); /* Most of what is seen of the air on foot is close by. Going fast it is not, and taken for close it was kept from the wrong place, the edges of older pictures showing one in another. */ let gone = F.prevVP * vec4f(F.eye.xyz, 1.0); let about = max(18.0, 90.0 * length(gone.xyw)); let near = F.prevVP * vec4f(F.eye.xyz + d * min(whole, about), 1.0); let was = select(heldAt(uv, near.xy / near.w * 0.5 + 0.5), uv - textureLoad(gMotion, at, 0).zw, depth > 0.0 && whole < about /* something that moves takes the air in front of it along */); if (F.flags.x < 0.5 && near.w > 0.0 && all(was > vec2f(0.0)) && all(was < vec2f(1.0))) {
@@ -190,7 +197,7 @@ fn moving(uv: vec2f) -> vec3f { // how far this place went since the last frame,
   let w = normalize(rayAt(uv)); let a = F.stillVP * vec4f(w, 0.0); let b = F.prevVP * vec4f(w, 0.0); return vec3f((a.xy / a.w - b.xy / max(b.w, 1e-4)) * 0.5 * zoomAt(uv), 4000.0);
 }
 // With somebody behind the camera (Frame.shot) the lens is a real one, at any distance; without, only what is held up close goes soft.
-fn coc(z: f32) -> f32 { if (F.shot.y > 0.0) { return min(abs(1.0 / z - F.shot.x) * F.shot.y, 0.018); } let f = max(eye4.y, 0.02); let z0 = 1.0 / f; return min(abs(1.0 / z - f) * 0.0055 * smoothstep(4.5, 1.1, z0), 0.012); }
+fn coc(z: f32) -> f32 { if (F.shot.y > 0.0) { return min(abs(1.0 / z - F.shot.x) * F.shot.y, 0.018); } let f = max(eye4.y, 0.02); let z0 = 1.0 / f; return min(abs(1.0 / z - f) * 0.0055 * (1.0 - F.shot.x) /* a small camera keeps more of it sharp */ * smoothstep(4.5, 1.1, z0), 0.012); }
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
   let size = vec2f(textureDimensions(oBlur)); if (any(vec2f(id.xy) >= size)) { return; } let uv = (vec2f(id.xy) + 0.5) / size; let me = moving(uv); var v = me.xy; var near = me.z; var far = 0.0;
   // Something fast close by smears over this place too.

@@ -72,7 +72,8 @@ export function paneLit(random: number, occupancy: number, hour: number): boolea
 }
 
 /** `glow`'s kinds, as lib.mjs `GLOW_KIND` writes them into B. */
-export type GlowKind = "street" | "porch" | "sign" | "interior" | "signal" | "always";
+import { lampOf, type LampKind } from "../lighting/lamps.js";
+export type GlowKind = "street" | "porch" | "sign" | "interior" | "signal" | "always" | LampKind;
 
 /**
  * Signal (0.9) and always (0.95) are 230 and 242 in an 8-bit vertex colour, so
@@ -81,7 +82,7 @@ export type GlowKind = "street" | "porch" | "sign" | "interior" | "signal" | "al
 export const ALWAYS_FROM = 0.925;
 
 export function glowKindOf(b: number): GlowKind {
-  return b < 0.2 ? "street" : b < 0.4 ? "porch" : b < 0.6 ? "sign" : b < 0.8 ? "interior" : b <= ALWAYS_FROM ? "signal" : "always";
+  return lampOf(b) ?? (b < 0.2 ? "street" : b < 0.4 ? "porch" : b < 0.6 ? "sign" : b < 0.8 ? "interior" : b <= ALWAYS_FROM ? "signal" : "always");
 }
 
 /** Street lamps switch on between these sun elevations, in degrees, by their random: a few minutes of a dusk. */
@@ -112,6 +113,7 @@ export function lampLevel(kind: GlowKind, random: number, sunElevation: number, 
   };
   const late = sinceNoon(hour);
   switch (kind) {
+    default: // The lamps of lamps.ts
     case "street":
       return dusk(STREET_ON[0], STREET_ON[1]);
     case "porch": {

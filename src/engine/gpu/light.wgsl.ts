@@ -2,7 +2,8 @@
 // lighting/shade.glsl.ts, lights.ts, sky.glsl.ts and probes.ts. The structure is read
 // from storage buffers holding the very bytes the WebGL textures hold, in the layout the
 // game uses (engine/rays/format.ts), with its glass, water and land kinds.
-import { CELL, CELL_Y, GRID, GRID_MIN, MAX_DYNAMIC } from "../lighting/lights.js";
+import { CELL_WGSL, cellOf, GRID, MAX_DYNAMIC } from "../lighting/lights.js";
+import { LAMPS_WGSL } from "../lighting/lamps.js";
 import { DOME_WGSL, HIDDEN_WGSL, NIGHT_WGSL, SHADE_WGSL as CLOUDS_WGSL, VEIL_WGSL } from "./sky.wgsl.js";
 import { DIM, SPACING } from "../lighting/probes.js";
 import { MAX_MOVERS } from "../rays/rayScene.js";
@@ -48,14 +49,15 @@ struct Frame {
   sea: vec4f,        // how big the waves are, whether there is a sea, how far under it the camera is, and whether to forget what it carried
   seaAt: array<vec4f, 3>, seaWas: array<vec4f, 3>, // the three squares of water round the camera: corner, spacing, how far the sea is drawn; and a frame ago
   ride: mat4x4f, // for whatever the camera goes along with: from where a point of it is to where that point was a frame ago
-  craft: vec4f, // how brightly its screens and its cabin's lamps shine
+  craft: vec4f, // how brightly its screens and its cabin's lamps shine; how blue and green a grey sky is, 0 as anywhere
   flash: array<vec4f, 4>, // two lights that last a frame or two (gpu/fx.wgsl.ts): where, and how far they reach; how bright, and how soft close to
   optic: array<vec4f, 3>, // a scope's lens (gpu/optic.ts): its middle in the picture, half its width in heights of it; where it looks, now and a frame ago; how much it magnifies, now and then, 0, and whether this is the view through it
   bathers: array<vec4f, 2>, // whoever stands or swims in the water: their middle in the picture, in pixels, and how far round it is theirs, squared
   dynPos: array<vec4f, ${MAX_DYNAMIC}>, dynDir: array<vec4f, ${MAX_DYNAMIC}>, dynColour: array<vec4f, ${MAX_DYNAMIC}>,
   play: array<vec4f, ${2 * PLAY_ROWS}>, // small pushes in the middle of each of the two faces (town/folk/play.ts)
   folk: array<vec4f, ${2 * FOLK_ROWS}>, // what the skin, eyes and brows of each of the two are changed to, if they are somebody else (town/folk/skin.ts, rows)
-};`;
+};
+${CELL_WGSL()}`;
 export const FRAME_FLOATS = 64 + 77 * 4 + 3 * 4 + 7 * 4 + 5 * 4 + 4 * 4 + 3 * 4 + 2 * 4 + MAX_DYNAMIC * 12 + 2 * PLAY_ROWS * 4 + 2 * FOLK_ROWS * 4;
 
 export const IN_LENS_WGSL = /* wgsl */ `// Inside a scope's lens the picture is larger about where the scope looks. \`onLens\` takes a place in the steady picture, the others one in the drawn picture, which is shaken by part of a pixel.
@@ -71,7 +73,10 @@ fn octEncode(v: vec3f) -> vec2f { let n = v / (abs(v.x) + abs(v.y) + abs(v.z)); 
 /** A metal has its normal written this much to one side: there it reflects in its own colour and has no other. */
 const METAL = 3.0;
 fn metalAt(e: vec2f) -> bool { return e.x > 1.5; }
-fn octDecode(e0: vec2f) -> vec3f { let e = vec2f(select(e0.x, e0.x - METAL, e0.x > 1.5), e0.y); var n = vec3f(e, 1.0 - abs(e.x) - abs(e.y)); if (n.z < 0.0) { n = vec3f(octFold(n.xy), n.z); } return normalize(n); }
+/** Wet ground faces up, so its second number is near one; written one higher, it is known for what it is: a rough thing under a film of water, whose slopes throw a lamp far toward the eye. */
+const WET = 1.0;
+fn wetAt(e: vec2f) -> bool { return e.y > 1.5; }
+fn octDecode(e0: vec2f) -> vec3f { let e = vec2f(select(e0.x, e0.x - METAL, e0.x > 1.5), select(e0.y, e0.y - WET, e0.y > 1.5)); var n = vec3f(e, 1.0 - abs(e.x) - abs(e.y)); if (n.z < 0.0) { n = vec3f(octFold(n.xy), n.z); } return normalize(n); }
 // Depth is kept as the near distance over how far off a thing is: 1 at the lens, nought for the sky, and as fine at ten kilometres as at ten metres. There is no far plane.
 fn viewDepthOf(stored: f32) -> f32 { return F.lens.x / max(stored, 1e-9); }
 ${IN_LENS_WGSL}fn zoomAt(uv: vec2f) -> f32 { return select(1.0, F.optic[2].x, inLens(uv)); }
@@ -84,7 +89,7 @@ fn rayAt(uv: vec2f) -> vec3f { return (F.ways * vec4f(plainAt(uv) * 2.0 - 1.0, 1
 fn worldAt(uv: vec2f, stored: f32) -> vec3f { return F.eye.xyz + rayAt(uv) * viewDepthOf(stored); }
 `;
 /** What a lit pane or lamp gives off. Needs \`schedule\`. */
-export const EMISSION_WGSL = /* wgsl */ `
+export const EMISSION_WGSL = LAMPS_WGSL + /* wgsl */ `
 fn glowRadiance(random: f32, kind: f32) -> vec3f {
   /* A police lamp, as a ray meets it (police/cars.ts). */ if (kind > 0.0098 && kind < 0.0137) { return select(vec3f(9.0, 0.5, 0.27), vec3f(0.6, 2.4, 12.0), random > 0.5); }
   var row = 5; if (kind < 0.2) { row = 0; } else if (kind < 0.4) { row = 1; } else if (kind < 0.6) { row = 2; } else if (kind < 0.8) { row = 3; } else if (kind <= 0.925) { row = 4; }
@@ -92,6 +97,7 @@ fn glowRadiance(random: f32, kind: f32) -> vec3f {
   if (row == 4) { if (random < 0.2) { return vec3f(1.5, 0.12, 0.06); } if (random < 0.4) { return vec3f(0.75, 0.375, 0.03); } if (random < 0.6) { return vec3f(0.03, 0.45, 0.18); } return vec3f(0.3, 0.075, 0.03); }
   var c = vec3f(1.0, 0.84, 0.6); var power = 2.5;
   if (row == 0) { c = select(vec3f(1.0, 0.8, 0.56), vec3f(1.0, 0.55, 0.22), fract(random * 13.7) < 0.35); power = 9.0; } else if (row == 3) { power = 5.0; }
+  let lamp = lampCode(kind); if (lamp >= 0) { return LAMP_GLOWS[lamp] * on; }
   return c * on * power;
 }
 fn paneRadiance(random: f32, occupancy: f32) -> vec3f {
@@ -337,7 +343,7 @@ fn beamAt(i: i32, P: vec3f, N: vec3f) -> Lamp {
 }
 // Choose one of the lights that reach P, in proportion to what each would give. The answer already carries 1/probability.
 fn pickLamp(P: vec3f, N: vec3f, u: f32) -> Pick {
-  let c = vec3i(floor((P - vec3f(${GRID_MIN.map((v) => v.toFixed(1)).join(", ")})) / vec3f(${CELL}.0, ${CELL_Y}.0, ${CELL}.0)));
+  let c = ${cellOf("P")};
   var xi = u; var total = 0.0; var pick = vec3f(0.0); var L = vec3f(0.0);
   if (all(c >= vec3i(0)) && all(c < vec3i(${GRID.join(", ")}))) {
     let b = u32((c.z * ${GRID[1]} + c.y) * ${GRID[0]} + c.x) * 3u;

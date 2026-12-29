@@ -7,7 +7,10 @@ import type { Person } from "../town/person.js";
 import type { Mounts } from "./mounts.js";
 export type Move = "drive" | "walk" | "fly" | "her" | "him" | "air";
 const DOWN = new THREE.Vector3(0, -1, 0);
+/** What a lens takes in, up and down, in degrees: millimetres as cameras are labelled, on a sheet of four by three held whichever way the window is. */
+export const lensOf = (mm: number, aspect: number): number => (Math.atan((aspect < 1 ? 17.3 : 13) / mm) * 360) / Math.PI;
 export class Controls {
+  /** Another lens than the usual, in millimetres, until it is put back. */ lens: number | null = null;
   readonly keys = new Set<string>(); /** A thumb's push, -1 to 1 each way; pushed right out it runs. */ readonly stick = { x: 0, y: 0 }; mode: Move = "drive"; readonly follow = new Follow(); readonly pad = new Pad(); yaw = 0; pitch = -0.08; private orbit = 0; private lift = 0; private idle = 9; private vy = 0; private readonly chase = new THREE.Vector3(); private snap = true;
   constructor(el: HTMLElement) {
     addEventListener("keydown", (e) => { if ((e.target as HTMLElement).matches("input,select,button") && !e.code.startsWith("Key") && !e.code.startsWith("Arrow")) return; this.keys.add(e.code); if (/^(Arrow|Space)/.test(e.code)) e.preventDefault(); }); addEventListener("keyup", (e) => this.keys.delete(e.code)); addEventListener("blur", () => this.keys.clear());
@@ -26,7 +29,7 @@ export class Controls {
   /** Asked to get out while it still goes too fast: braking first, until somebody puts a foot down on the pedal again. */ halt = false; /** Whoever is to drive is still getting in; a foot on the pedal, put there since, is a sign to hurry. */ boarding: (() => void) | null = null; private eased = false; /** Looking behind, in a car. */ private back = false;
   cut(): void { this.snap = true; this.vy = 0; this.follow.cut(); }
   update(dt: number, cam: THREE.PerspectiveCamera, car: Car, town: Town): void {
-    const pad = this.pad; pad.poll(dt); const push = Math.hypot(pad.move.x, pad.move.y); if (pad.held.has("ls") && push > 0.3) this.dash = true; else if (push < 0.3) this.dash = false; if (this.mode !== "her" && this.mode !== "him") cam.fov = BASE;
+    const pad = this.pad; pad.poll(dt); const push = Math.hypot(pad.move.x, pad.move.y); if (pad.held.has("ls") && push > 0.3) this.dash = true; else if (push < 0.3) this.dash = false; if (this.mode !== "her" && this.mode !== "him") cam.fov = this.lens === null ? BASE : lensOf(this.lens, cam.aspect);
     if (this.mode !== "drive" && (pad.look.x || pad.look.y)) { const t = pad.turn(dt); this.turn(t.x, t.y); }
     /* Nobody at the wheel: it rolls on until its own drag, or something in the way, has stopped it. */ if (this.mode !== "drive") { this.halt = false; if (car.speed || Math.abs(car.steered) > 1e-3) { const was = car.speed; car.drive(dt, 0, 0, false, town); /* Against something, with nobody to put it in reverse: hardly any of it comes back. */ if (car.speed * was < 0) car.speed *= 0.25; } }
     if (this.mode === "air") return; /* flying.ts */ const go = this.go(), side = this.side();
