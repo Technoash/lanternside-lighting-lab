@@ -9,7 +9,7 @@ import * as THREE from "three";
 import type { Quant } from "../engine/rays/format.js";
 import type { Part } from "./types.js";
 
-const STRIDE = 16, DEEP = 0.4, UNDER = 0.02, CRACK = 0.045, STEP = 0.0025, /** A bank higher than this between turf and something bare is of what is bare: grass does not grow on an upright face. */ BANK = 0.05, TURF = new Set(["grass", "land"]);
+const STRIDE = 16, DEEP = 0.4, UNDER = 0.02, CRACK = 0.045, STEP = 0.0025, /** A bank higher than this between turf and something bare is of what is bare: grass does not grow on an upright face. */ BANK = 0.05, /** Open this far in under a bank, it shows as a dark hole even where the ground below runs on. */ HOLLOW = 0.25, TURF = new Set(["grass", "land"]);
 export const GROUND = new Set(["grass", "paving", "asphalt", "concrete", "sand", "slab", "gravel", "setts", "cobbles", "land", "open-space.gravel", "open-space.soil"]);
 /** What is added to one part: whole corners, and triangles that count from the first of them. */
 export interface Hem { part: number; vertices: Uint8Array; index: Uint32Array }
@@ -45,16 +45,16 @@ export function hems(parts: Part[], q: Quant, cell?: number[]): Hem[] {
       // A crack: nothing under a point just past the edge, and ground again a few centimetres on.
       let gap = 0, beyond = Infinity; for (const d of [0.0015, 0.004, 0.008, 0.015, 0.025, CRACK]) { const h = down(d); if (h === Infinity) gap = d; else { beyond = h; break; } }
       if (gap && beyond < Infinity) { wide = Math.max(wide, Math.min(CRACK, gap * 1.8) + 0.01); deep = Math.max(deep, beyond, 0); if (reach(x + ox * 0.02, y - Math.max(beyond, 0.01) / 2, z + oz * 0.02, -ox, 0, -oz, 0.05) === Infinity) bare = true; }
-      // A step: the ground beside is lower, no face closes it, and one of three looks in under the edge meets nothing.
+      // A step: the ground beside is lower, no face closes it, and it is hollow, or one of three looks in under the edge meets nothing.
       const h = down(0.02); if (h === Infinity || h < STEP) continue; const sx = x + ox * 0.02, sy = y - h / 2, sz = z + oz * 0.02; if (reach(sx, sy, sz, -ox, 0, -oz, 0.05) < Infinity) continue;
-      if ([-0.02, -0.15, -0.5].some((tilt) => reach(sx, sy, sz, -ox, tilt, -oz, 60) === Infinity)) { deep = Math.max(deep, h); bare = true; }
+      if ((h > BANK && reach(sx, sy, sz, -ox, 0, -oz, HOLLOW) === Infinity) || [-0.02, -0.15, -0.5].some((tilt) => reach(sx, sy, sz, -ox, tilt, -oz, 60) === Infinity)) { deep = Math.max(deep, h); bare = true; }
     }
     // A bank under turf: of the bare ground at its foot. Turf that is brown and not green is bare itself.
     if (bare && deep > BANK && TURF.has(parts[e.part]!.mat)) { const o = owner((A[0]! + B[0]!) / 2 + ox * 0.03, (A[1]! + B[1]!) / 2 + 0.02, (A[2]! + B[2]!) / 2 + oz * 0.03), t = (e.a - e.va) * STRIDE + 8, c = parts[e.part]!.vertices; if (o && GROUND.has(parts[o.part]!.mat) && !TURF.has(parts[o.part]!.mat)) low = o; else if (beach >= 0 && c[t]! > c[t + 1]!) low = { part: beach, corner: parts[beach]!.index[0]! }; }
     if ((!deep && !wide) || Math.min(A[1]!, B[1]!) - q.min[1]! < 0.01) continue; deep += UNDER;
-    // A kerb that has its face already needs only the tongue. The foot hangs 4 mm back, so that it never lies in one plane with a kerb's own face.
-    const foot = (p: number[], out: number): number[] => [p[0]! + ox * out, p[1]! - deep, p[2]! + oz * out], ring = (from: number, nx: number, up: number, nz: number, at: number[]): Corner => ({ from, nx, up, nz, at }), a = low ? low.corner : e.a - e.va, b = low ? low.corner : e.b - e.va, to = low ? low.part : e.part, list = made.get(to) ?? made.set(to, []).get(to)!;
-    const face = [ring(a, ox, 0, oz, A), ring(b, ox, 0, oz, B), ring(b, ox, 0, oz, foot(B, -0.004)), ring(a, ox, 0, oz, foot(A, -0.004))], tongue = [ring(a, 0, 1, 0, foot(A, -0.004)), ring(b, 0, 1, 0, foot(B, -0.004)), ring(b, 0, 1, 0, foot(B, wide)), ring(a, 0, 1, 0, foot(A, wide))];
+    // A kerb that has its face already needs only the tongue. It starts 3 mm in under the edge and its foot hangs 7 mm back, so that it never lies in one plane with a face that closes part of the edge already.
+    const top = (p: number[]): number[] => [p[0]! - ox * 0.003, p[1]!, p[2]! - oz * 0.003], foot = (p: number[], out: number): number[] => [p[0]! + ox * out, p[1]! - deep, p[2]! + oz * out], ring = (from: number, nx: number, up: number, nz: number, at: number[]): Corner => ({ from, nx, up, nz, at }), a = low ? low.corner : e.a - e.va, b = low ? low.corner : e.b - e.va, to = low ? low.part : e.part, list = made.get(to) ?? made.set(to, []).get(to)!;
+    const face = [ring(a, ox, 0, oz, top(A)), ring(b, ox, 0, oz, top(B)), ring(b, ox, 0, oz, foot(B, -0.007)), ring(a, ox, 0, oz, foot(A, -0.007))], tongue = [ring(a, 0, 1, 0, foot(A, -0.007)), ring(b, 0, 1, 0, foot(B, -0.007)), ring(b, 0, 1, 0, foot(B, wide)), ring(a, 0, 1, 0, foot(A, wide))];
     // Wound to face outwards, whichever way the edge runs.
     const turned = dz * ox - dx * oz > 0; for (const f of [...(bare ? [face] : []), ...(wide ? [tongue] : [])]) list.push(turned ? f : [f[1]!, f[0]!, f[3]!, f[2]!]);
   }

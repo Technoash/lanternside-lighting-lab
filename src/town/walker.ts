@@ -41,7 +41,7 @@ export class Walker {
     if (asks && this.want.lengthSq() > 0.02) { const to = this.face + wrap(this.toward() - this.face), yy = (4 * LN2) / 0.2 / 2, ee = Math.exp(-yy * dt), j0 = this.face - to, j1 = this.faceV + j0 * yy; this.face = ee * (j0 + j1 * dt) + to; this.faceV = ee * (this.faceV - j1 * yy * dt); } else this.faceV *= Math.exp(-10 * dt);
     if (this.act) { this.special(dt); this.finish(dt); return; }
     this.slide(goal, vel, dt); const sharp = this.asked.distanceTo(want) > 0.5; this.asked.lerp(want, 1 - Math.exp(-6 * dt)); this.seek -= dt; this.kept += dt; this.quiet = asks || Math.hypot(vel.x, vel.z) > 0.12 ? 0 : this.quiet + dt;
-    if (this.quiet > 0.35 && !this.idle && Math.hypot(this.shown.vx, this.shown.vz) < 0.3) { this.rest(0.24, dt); }
+    /* Some recordings of braking end stock still, astride: as soon as the legs have stopped they stand up out of it, and do not wait there. */ const legs = Math.hypot(this.shown.vx, this.shown.vz); this.stuck = !asks && !this.idle && legs < 0.05 && pull < 6 ? this.stuck + dt : 0; if (!this.idle && ((this.quiet > 0.35 && legs < 0.3) || this.stuck > 0.09)) { this.stuck = 0; this.rest(0.24, dt); }
     if (this.idle && asks) { this.idle = false; this.seek = 0; }
     const pace = Math.hypot(vel.x, vel.z), own = this.clip.pace; /* Between two made strides, the nearer one a little quicker or slower. */ this.rate += ((own && !this.idle && pace < RUN[this.who]! ? clamp(pace / own, 0.82, 1.2) : clamp(pace / RUN[this.who]!, 1, 1.4)) * (1 + QUICK * this.stair) * this.heavy - this.rate) * (1 - Math.exp(-8 * dt));
     if (!this.idle && this.clip.beat && this.t > this.clip.count - 13) this.t -= this.clip.beat * Math.floor((this.t - 1) / this.clip.beat);
@@ -81,6 +81,7 @@ export class Walker {
     copyPose(this.shown, this.was); copyPose(this.raw, this.shown); this.seam.apply(this.shown, dt); this.idle = false; this.loose = true; this.quiet = 0; this.hush *= Math.exp(-4 * dt); return true;
   }
   /** Seconds until the feet are trusted to the ground again. */ private landing = 0;
+  /** Seconds the legs have been still with nothing asked of them. */ private stuck = 0;
   private readonly ahead = new THREE.Vector3();
   /** Going straight on, faster or slower: the stride made for that pace, taken up at the same moment of it. A search would waver between two that are as good. */
   private steady(dt: number): boolean {
