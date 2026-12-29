@@ -4,16 +4,17 @@
 /** Points along the square's side, and metres between them. */ export const WAKE_SIDE = 256, WAKE_APART = 0.3;
 /** Most hulls that press on it, and most that the sea is kept out of. */ export const PRESSING = 6, KEPT_OUT = 8;
 /** A hull's outline: stations along it, and levels up it (Hull.outline). */ export const STATIONS = 24, LEVELS = 8;
-/** How far round itself each point asks, in points. */ const ROUND = 6;
+/** How far round itself each point asks, in points. */ const ROUND = 6; export const ROUND_ABOUT = ROUND;
 /**
  * On deep water a wave's pull back to level goes with one over its length, not one over its square: that is what makes the long ones
  * outrun the short ones, and a wake the shape it is, feathers and all. The sum over the neighbours that does so was fitted by least squares: true to 3% for waves from a metre to four; longer ones run a little slow.
  */
 const PULLS = [[2.08005, -0.28079, -0.00898, -0.01179, -0.00019, -0.00072, -0.0026], [-0.28079, -0.11048, -0.01514, -0.00082, -0.00607, 0.00406, -0.00622], [-0.00898, -0.01514, 0.00319, -0.00405, -0.0059, 0.00572, -0.0145], [-0.01179, -0.00082, -0.00405, -0.00809, 0.00104, 0.00217, 0], [-0.00019, -0.00607, -0.0059, 0.00104, 0.00672, -0.01343, 0], [-0.00072, 0.00406, 0.00572, 0.00217, -0.01343, 0, 0], [-0.0026, -0.00622, -0.0145, 0, 0, 0, 0]];
 PULLS[0]![0]! -= PULLS.reduce((all, l, y) => all + l.reduce((a, v, x) => a + v * (x ? 2 : 1) * (y ? 2 : 1), 0), 0);
+/** The same for a shader. */ export const PULLED = `const PULL = array<f32, ${(ROUND + 1) ** 2}>(${PULLS.flat().map((x) => x.toFixed(6)).join(", ")});`;
 /** `wakeOf`: [corner x, z, metres apart, 1 if there is any], [points moved x, z, seconds, hulls], then for each hull [middle x, z, ahead x, z], [half long, half wide, how hard it presses, as metres of water, 0]. Each point keeps its height, how fast that changes, and how hard it is pressed. */
 export const WAKE_STEP = /* wgsl */ `
-const N = ${WAKE_SIDE}; const R = ${ROUND}; const PULL = array<f32, ${(ROUND + 1) ** 2}>(${PULLS.flat().map((x) => x.toFixed(6)).join(", ")});
+const N = ${WAKE_SIDE}; const R = ${ROUND}; ${PULLED}
 fn tall(i: i32) -> f32 { let w = wakeWas[i]; return w.x + w.z; }
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
   let p = vec2i(id.xy); let src = p + vec2i(wakeOf[1].xy); let a = wakeOf[0].z; let dt = wakeOf[1].z; var h = 0.0; var v = 0.0; let i = src.y * N + src.x;

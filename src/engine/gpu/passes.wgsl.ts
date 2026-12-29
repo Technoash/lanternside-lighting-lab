@@ -8,8 +8,9 @@ import { LEAF_ROUGH, WATER_ROUGH } from "./surfaces.wgsl.js";
 import { seaLook } from "./sea.wgsl.js";
 import { RAYS_WGSL, SKY_VIEW_WGSL, SKY_WGSL, SURFACE_WGSL } from "./light.wgsl.js";
 
-const PIXEL = seaLook("skySamp") + /* wgsl */ `
-struct Pixel { P: vec3f, N: vec3f, O: vec3f, view: vec3f, coat: Coat, u: vec2f, pick: f32, sky: bool, skin: bool, worn: bool, thin: bool, leaf: bool, water: bool, sea: bool, metal: bool, gap: f32 };
+/** Whether somebody in the water is near this pixel. */ const BESIDE = `fn beside(c: vec2i) -> bool { let a = vec2f(c) - F.bathers[0].xy; let b = vec2f(c) - F.bathers[1].xy; return dot(a, a) < F.bathers[0].z || dot(b, b) < F.bathers[1].z; }\n`;
+const PIXEL = seaLook("skySamp") + BESIDE + /* wgsl */ `
+struct Pixel { at: vec2i, P: vec3f, N: vec3f, O: vec3f, view: vec3f, coat: Coat, u: vec2f, pick: f32, sky: bool, skin: bool, worn: bool, thin: bool, leaf: bool, water: bool, sea: bool, metal: bool, gap: f32 };
 // Skin's roughness is a number nothing else in the town has: that is how a pass knows it.
 const SKIN = 0.531;
 // Sun through what is thin (an ear, the edge of a nose), and only from behind: where skin merely turns from the sun the ray is out again at once, and that is no thin place. How thick it is along the way to the light is a ray's answer too.
@@ -31,7 +32,7 @@ fn skirtOf(P: vec3f, N: vec3f) -> f32 {
   /* In metres, not by angle: cloth swung in between the legs passes under the head, and a hair past it is still the outside. */ if (dot(d, d) > 1.4 || dot(d, N.xz) < -0.09) { return 0.0; } return select(2.0, 1.0, first);
 }
 fn pixelAt(at: vec2i) -> Pixel {
-  var p: Pixel; let depth = textureLoad(gDepth, at, 0); p.sky = depth <= 0.0; if (p.sky) { return p; }
+  var p: Pixel; p.at = at; let depth = textureLoad(gDepth, at, 0); p.sky = depth <= 0.0; if (p.sky) { return p; }
   let c = vec2f(at) + 0.5; p.P = worldAt(c / F.size.xy, depth); var view = p.P - F.eye.xyz; let dist = length(view); view /= dist; p.view = view; p.gap = dist;
   let turned_ = textureLoad(gMotion, at, 0).xy; p.metal = metalAt(turned_); p.N = octDecode(turned_); let seen = textureLoad(gColour, at, 0); p.sea = abs(seen.a - encodeSurface(${WATER_ROUGH}, 0.0)) < 0.002 && seen.g > 0.5;
   // The far side of a wave still faces up, not down: what is turned away is only turned back to the edge. From under the water it is the surface's other side.
@@ -45,7 +46,7 @@ fn pixelAt(at: vec2i) -> Pixel {
   p.O = p.P + p.N * (select(select(0.02, 0.045, worn), close, p.skin) + dist * 0.0011) - view * (select(0.004, 0.001, p.skin) + dist * 0.0006);
   // What is held up to the eye is traced as it is drawn, and is full of small things that shade each other.
   if (dist < 1.1 && !worn && !p.skin && !p.sea) { p.O = p.P + p.N * (0.0008 + dist * 0.0012) - view * 0.0004; }
-  if (p.sea) { p.O = p.P + vec3f(0.0, 0.03 + dist * 0.0009, 0.0) - view * (0.004 + dist * 0.0006); } // Straight up: its foam may lean into the sand it lies on.
+  if (p.sea) { p.O = p.P + vec3f(0.0, 0.03 + dist * 0.0009, 0.0) - view * (select(0.004, 0.03, dist < 12.0) + dist * 0.0006); } // Straight up: its foam may lean into the sand it lies on.
   p.u = fract(vec2f(spread(c, 0.0), spread(c.yx + 31.7, 17.0)) + onward(u32(F.eye.w))); p.pick = fract(spread(c + vec2f(19.4, 71.2), 0.0) + f32(u32(F.eye.w) * 2811092591u) / 4294967296.0); return p;
 }
 fn lightHit(P: vec3f, n: vec3f) -> vec3f {
@@ -89,14 +90,32 @@ fn glints(p: Pixel, s: f32, u: vec3f) -> vec3f {
   }
   if (total < 1e-3) { return vec3f(0.0); } let to = L - p.P; let far = length(to); return pick * total * transmitted(p.O, to / far, max(far - 0.3, 0.01));
 }
+/** The way into the water, followed over the picture of what was drawn before the sea was laid on it: the cloth and the limbs themselves, where the rays have only stiff copies. How far to it (nought: nothing there; less: it cannot be said, for something in front hides the way), and its colour, and which way it faces. */
+struct Beneath { t: f32, colour: vec3f, normal: vec3f };
+fn sunkAt(P: vec3f, d: vec3f, floor_: f32) -> Beneath {
+  var o: Beneath; var was = 0.0; var s = 0.012; var c = vec2i(0);
+  for (var i = 0; i < 12; i++) {
+    let q = F.stillVP * vec4f(P + d * s, 1.0); let uv = q.xy / q.w * 0.5 + 0.5; if (any(uv <= vec2f(0.0)) || any(uv >= vec2f(1.0))) { o.t = -1.0; return o; } c = vec2i(uv * F.size.xy); let z = viewDepthOf(textureLoad(sunkDepth, c, 0));
+    if (q.w > z) {
+      if (q.w - z > 0.05 + (s - was) * 1.2) { o.t = -1.0; return o; }
+      var lo = was; var hi = s; for (var k = 0; k < 4; k++) { let m = (lo + hi) * 0.5; let r = F.stillVP * vec4f(P + d * m, 1.0); let e = clamp(vec2i((r.xy / r.w * 0.5 + 0.5) * F.size.xy), vec2i(0), vec2i(F.size.xy) - 1); if (r.w > viewDepthOf(textureLoad(sunkDepth, e, 0))) { hi = m; c = e; } else { lo = m; } }
+      let at = P + d * hi; if (at.y < floor_ + 0.12) { return o; } /* that is the bed */ for (var k = 0; k < 2; k++) { if (distance(at, (F.head[k] * vec4f(F.eyes[k * 2].xyz, 1.0)).xyz) < 0.21) { o.t = -1.0; return o; } } /* Hair is drawn later, and is not in that picture: the copy of a head has it. */
+      let g = textureLoad(sunkColour, c, 0); o.t = max(hi, 1e-3); o.colour = g.rgb * g.rgb; o.normal = octDecode(textureLoad(sunkMotion, c, 0).xy); if (dot(o.normal, d) > 0.0) { o.normal = -o.normal; } return o;
+    } was = s; s *= 1.5; }
+  return o;
+}
 /** Into the sea: the same, but where the rays no longer have the bed the waves' own map of it does, and what is thrown up in front of the light glows. */
 fn seaUnder(p: Pixel, v: vec2f) -> vec3f {
-  if (F.sea.z > 0.0) { return vec3f(0.0); } let d = normalize(refract(p.view, p.N, 0.75)); let w = waterAt(p.P.xz, 0.0); let sun = F.keyColour.rgb * max(0.0, F.keyDir.y) * cloudOver(p.P); let sky = skyRadiance(vec3f(0.0, 1.0, 0.0)); let lit = keySeen(p.O, v);
+  if (F.sea.z > 0.0) { return vec3f(0.0); } let d = normalize(refract(p.view, p.N, 0.75)); let w = waterAt(p.P.xz, 0.0); let sun = F.keyColour.rgb * max(0.0, F.keyDir.y) * cloudOver(p.P); let sky = skyRadiance(vec3f(0.0, 1.0, 0.0)); var lit = 1.0; let by = p.gap < 200.0 && beside(p.at); if (!by) { lit = keySeen(p.O, v); }
+  var t = 60.0; var ground = vec3f(0.27, 0.235, 0.165); var sunward = 1.0; var mottle = 1.0; var swum = false; var body = vec3f(0.0); var faces = vec3f(0.0, 1.0, 0.0); let near = p.gap < 200.0; var hid = true; if (by) { let k = sunkAt(p.P, d, w.shore.x); hid = k.t < 0.0; if (k.t > 0.0) { t = k.t; swum = true; body = k.colour; faces = k.normal; } } if (near && !swum) { let h = trace(p.P - p.view * 0.03, d, 24.03); /* From a little nearer the eye, where nothing can be: from straight above, a ray by somebody's back began inside their clothes and found skin. */ if (h.found) { t = max(h.t - 0.03, 0.0); /* Only the bed is silted over; somebody swimming keeps their own colours, and is lit as the round thing they are. */ if (loose_ && !hid && t < 1.0) { t = 60.0; /* only the stiff copy is there */ } else if (loose_) { swum = true; body = h.albedo; faces = h.normal; } else { ground = select(h.albedo, mix(h.albedo, ground, 0.75), h.normal.y > 0.5); } } }
+  if (swum) { ground = body; mottle = 0.0; let S = -refract(-F.keyDir.xyz, vec3f(0.0, 1.0, 0.0), 0.75); sunward = saturate(dot(faces, S) * 0.9 + 0.1) / S.y; /* Where the top meets them it climbs a little, and bends light away: a thin wet line. */ let climbs = saturate(1.0 - t / (0.012 + 0.0016 * p.gap)); ground *= 1.0 - 0.42 * climbs * climbs; }
+  if (!near || t > 59.0) { let deep = max(p.P.y - w.shore.x, 0.02); t = mix(60.0, min(60.0, deep / max(-d.y, 0.25)), smoothstep(-8.9, -6.0, w.shore.x)); /* past the map of the bed there is only deep water, with no edge to be seen from the air */ }
+  let gone = exp(-t * DRINKS); let deep = t * max(-d.y, 0.0); let q = p.P.xz + d.xz * t;
+  if (by) { /* The light on what lies below came in some way off, where the sun goes and not where one looks in; and deeper down it comes from everywhere, so an arm's shadow is gone there. What is taller than a swimmer still shades it. */ let K = F.keyDir.xyz; let S = -refract(-K, vec3f(0.0, 1.0, 0.0), 0.75); let clear = fract(p.pick * 7.31) < smoothstep(0.25, 0.9, deep); lit = keySeen(p.O + vec3f(S.x, 0.0, S.z) / S.y * min(deep, 1.0) + select(vec3f(0.0), K * 1.1 / max(K.y, 0.2), clear), v); }
   let thin = saturate(p.P.y * 0.9) * pow(saturate(0.5 + 0.5 * dot(normalize(p.view.xz + vec2f(1e-5)), normalize(F.keyDir.xz + vec2f(1e-5)))), 2.0) * saturate(1.2 - F.keyDir.y); let glow = (sun * (0.35 + 2.2 * thin * lit) + sky) * vec3f(0.012, 0.050, 0.054);
-  var t = 60.0; var ground = vec3f(0.27, 0.235, 0.165); let near = p.gap < 200.0; if (near) { let h = trace(p.P + vec3f(0.0, 0.01, 0.0), d, 24.0); if (h.found) { t = h.t; ground = select(h.albedo, mix(h.albedo, ground, 0.75), h.normal.y > 0.5); } } if (!near || t > 59.0) { let deep = max(p.P.y - w.shore.x, 0.02); t = mix(60.0, min(60.0, deep / max(-d.y, 0.25)), smoothstep(-8.9, -6.0, w.shore.x)); /* past the map of the bed there is only deep water, with no edge to be seen from the air */ }
-  let gone = exp(-t * DRINKS); let deep = t * max(-d.y, 0.0); let q = p.P.xz + d.xz * t; let fine = 1.0 - smoothstep(20.0, 70.0, p.gap); let bent = q + F.keyDir.xz * deep * 0.6 / max(F.keyDir.y, 0.3); var gather = 1.0; if (fine > 0.0) { gather = mix(1.0, 0.80 + 0.80 * netOf(bent, F.air.w) * exp(-deep * 0.3), fine * smoothstep(0.02, 0.35, deep)); }
-  let sunk = lampUnder(p, vec3f(q.x, p.P.y - deep, q.y), deep, vec3f(fract(p.pick), fract(v + 0.37)));
-  return ground * (0.9 + 0.2 * grain2(q * 0.7)) * (sun * lit * gather * exp(-deep * DRINKS) + sky * 0.8) * gone + glow * (1.0 - gone.g) + sunk.bed * ground * (0.9 + 0.2 * grain2(q * 0.7)) * gone + sunk.water * 0.35 * vec3f(0.030, 0.062, 0.058) * (1.0 - gone.g);
+  let fine = 1.0 - smoothstep(20.0, 70.0, p.gap); let bent = q + F.keyDir.xz * deep * 0.6 / max(F.keyDir.y, 0.3); var gather = 1.0; if (fine > 0.0) { gather = mix(1.0, 0.80 + 0.80 * netOf(bent, F.air.w) * exp(-deep * 0.3), fine * smoothstep(0.02, 0.35, deep)); }
+  let sunk = lampUnder(p, vec3f(q.x, p.P.y - deep, q.y), deep, vec3f(fract(p.pick), fract(v + 0.37))); ground *= mix(1.0, 0.9 + 0.2 * grain2(q * 0.7), mottle);
+  return ground * (sun * lit * sunward * gather * exp(-deep * DRINKS) + sky * 0.8) * gone + glow * (1.0 - gone.g) + sunk.bed * ground * gone + sunk.water * 0.35 * vec3f(0.030, 0.062, 0.058) * (1.0 - gone.g);
 }
 /** Seen from below: straight up a round window onto the world, bent small, and past its edge a mirror of the bed. */
 fn fromBelow(p: Pixel) -> vec4f {
@@ -265,7 +284,7 @@ fn cell(o: vec2i) -> u32 { let c = spot + o + ${reach}; return u32(c.y * ${w} + 
 `; };
 const WORK = HEAD.replace(/^.*?\{/, "fn work(id: vec3u) {");
 export const joinWgsl = (shared: boolean): string => SURFACE_WGSL + WAS + RATE + COUNTS + /* wgsl */ `
-fn inFrame(c: vec2i) -> vec2i { return clamp(c, vec2i(0), vec2i(F.size.xy) - 1); }
+${BESIDE}fn inFrame(c: vec2i) -> vec2i { return clamp(c, vec2i(0), vec2i(F.size.xy) - 1); }
 ${shared ? block(2, [{ name: "nearD", type: "vec4f", read: "textureLoad(tDirect, c, 0)" }, { name: "nearR", type: "vec4f", read: "textureLoad(tMirror, c, 0)" }]) + WORK : HEAD}
   let size = F.size.xy; let raw = textureLoad(gDepth, at, 0); let m = textureLoad(gMotion, at, 0);
   if (raw <= 0.0) { textureStore(oDirect, at, vec4f(0.0, 0.0, 0.0, 1.0)); textureStore(oBounce, at, vec4f(0.0, 0.0, 0.0, 1e4)); textureStore(oMirror, at, vec4f(0.0)); textureStore(oStir, at, vec4f(0.0)); return; }
@@ -285,7 +304,8 @@ ${shared ? block(2, [{ name: "nearD", type: "vec4f", read: "textureLoad(tDirect,
   let still = !moves && length(m.zw * size) < 0.6; var n = 1.0; var nr = 0.0; var nb = select(0.0, 1.0, got);
   // What the neighbourhood's direct light is this frame, and how much it varies there.
   var a = vec3f(0.0); var a2 = vec3f(0.0); var k = vec3f(0.0); var k2 = vec3f(0.0); var count = 0.0; var kn = 0.0; var l = vec3f(0.0); var l2 = vec3f(0.0); var ln = 0.0; var near = 0.0; var away = 0.0; let gap = distance(P, F.eye.xyz); let glossy = coat.rough < select(0.4, 0.7, metalAt(m.xy)) && coat.glow == 0.0;
-  for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) { ${shared ? "let e = cell(vec2i(x, y)); let s = nearD[e];" : "let c = inFrame(at + vec2i(x, y)); let s = textureLoad(tDirect, c, 0);"} a += s.rgb * s.a; a2 += s.rgb * s.rgb * s.a; count += s.a; if (!glossy && max(abs(x), abs(y)) > 1) { continue; } /* what does not shine still takes its neighbours' mean, or it would darken theirs */ let t = ${shared ? "nearR[e]" : "textureLoad(tMirror, c, 0)"}; let g = min(t.a, 1.0); let e2 = g * (dot(t.rgb, vec3f(0.33)) + 0.002); near += e2 / (gap + max(t.a - 1.0, 0.0)); away += e2; l += t.rgb * g; l2 += t.rgb * t.rgb * g; ln += g; if (abs(x) < 2 && abs(y) < 2) { k += t.rgb * g; k2 += t.rgb * t.rgb * g; kn += g; } } }
+  /* What is kept for water is a colour, and for anything else the light on it: somebody in it must not count among its neighbours, or their light stays behind as a white rim. Nine say enough there: little of it is left to chance. */ let alone = water && beside(at);
+  for (var y = -2; y <= 2; y++) { for (var x = -2; x <= 2; x++) { if (alone && (max(abs(x), abs(y)) > 1 || abs(decodeSurface(textureLoad(gColour, inFrame(at + vec2i(x, y)), 0).a).rough - ${WATER_ROUGH}) > 0.003)) { continue; } ${shared ? "let e = cell(vec2i(x, y)); let s = nearD[e];" : "let c = inFrame(at + vec2i(x, y)); let s = textureLoad(tDirect, c, 0);"} a += s.rgb * s.a; a2 += s.rgb * s.rgb * s.a; count += s.a; if (!glossy && max(abs(x), abs(y)) > 1) { continue; } /* what does not shine still takes its neighbours' mean, or it would darken theirs */ let t = ${shared ? "nearR[e]" : "textureLoad(tMirror, c, 0)"}; let g = min(t.a, 1.0); let e2 = g * (dot(t.rgb, vec3f(0.33)) + 0.002); near += e2 / (gap + max(t.a - 1.0, 0.0)); away += e2; l += t.rgb * g; l2 += t.rgb * t.rgb * g; ln += g; if (abs(x) < 2 && abs(y) < 2) { k += t.rgb * g; k2 += t.rgb * t.rgb * g; kn += g; } } }
   a /= max(count, 1.0); let sd = sqrt(max(a2 / max(count, 1.0) - a * a, vec3f(0.0))); if (!fired) { d = a; } k /= max(kn, 1.0); l /= max(ln, 1.0); if (!shone) { r = select(l, k, kn > 0.5); }
   // A lamp picked by lot is noisy, and a shadow crossing its light hides in the noise: held to the memory above it would trail for half a second.
   // The same neighbourhood remembered over a few frames and over many tells them apart: where the two part, the light has changed and what is remembered is old.
@@ -323,19 +343,19 @@ ${shared ? block(2, [{ name: "nearD", type: "vec4f", read: "textureLoad(tDirect,
   textureStore(oDirect, at, vec4f(d, max(n, 1.0))); textureStore(oBounce, at, vec4f(b, z)); textureStore(oMirror, at, vec4f(r, floor(select(1.0, nb, rated) + 0.5) + 64.0 * select(0.0, clamp(floor(nr + 0.5), 1.0, 31.0), glossy)));
 }`;
 export const smoothWgsl = (stride: number, shared: boolean): string => { const near = shared && stride < 3; return SURFACE_WGSL + COUNTS + /* wgsl */ `
-fn inFrame(c: vec2i) -> vec2i { return clamp(c, vec2i(0), vec2i(F.size.xy) - 1); }
+${BESIDE}fn inFrame(c: vec2i) -> vec2i { return clamp(c, vec2i(0), vec2i(F.size.xy) - 1); }
 ${near ? block(stride, [{ name: "nearD", type: "vec3f", read: "textureLoad(tDirect, c, 0).rgb" }, { name: "nearB", type: "vec4f", read: "textureLoad(tBounce, c, 0)" }, { name: "nearN", type: "vec3f", read: "octDecode(textureLoad(gMotion, c, 0).xy)" }]) + WORK : HEAD}
   let d = textureLoad(tDirect, at, 0); let b = textureLoad(tBounce, at, 0); let r = textureLoad(tMirror, at, 0);
   if (b.a > 5e3) { textureStore(oDirect, at, d); textureStore(oBounce, at, b); textureStore(oMirror, at, r); return; }
   let N = octDecode(textureLoad(gMotion, at, 0).xy); let n = d.a; let had = counts(r.a); let nB = select(n, max(had.x, 1.0), F.low.z > 1.5 || F.low.w > 0.5); let lb = dot(b.rgb, ${L3}); let ld = dot(d.rgb, ${L3}); let sd = 0.06 + 1.2 / n; let coat = decodeSurface(textureLoad(gColour, at, 0).a); let shiny = coat.rough < select(0.4, 0.7, metalAt(textureLoad(gMotion, at, 0).xy));
   // Few remembered, they need their neighbours more; but a true mirror's one ray is nearly the whole answer, and it stays sharp while the view turns. Waves are left as they are.
-  let sea = abs(coat.rough - ${WATER_ROUGH}) < 0.003; let watched = select(max(had.y, 1.0), n, sea); let nr = select(mix(min(watched * watched, 2.0 * watched + 6.0), watched, smoothstep(0.05, 0.12, coat.rough)), n, sea);
+  let sea = abs(coat.rough - ${WATER_ROUGH}) < 0.003; if (sea && beside(at)) { textureStore(oDirect, at, d); textureStore(oBounce, at, b); textureStore(oMirror, at, r); return; } /* What is seen through the water there is a picture, not light: spread, it would only be blurred, and a body's own light would run out into it. */ let watched = select(max(had.y, 1.0), n, sea); let nr = select(mix(min(watched * watched, 2.0 * watched + 6.0), watched, smoothstep(0.05, 0.12, coat.rough)), n, sea);
   // Depth changes along the surface too: judge a neighbour against the slope, not against this pixel.
   let zx = textureLoad(tBounce, inFrame(at + vec2i(1, 0)), 0).a - b.a; let zxb = b.a - textureLoad(tBounce, inFrame(at - vec2i(1, 0)), 0).a; let zy = textureLoad(tBounce, inFrame(at + vec2i(0, 1)), 0).a - b.a; let zyb = b.a - textureLoad(tBounce, inFrame(at - vec2i(0, 1)), 0).a;
   let slope = vec2f(select(zxb, zx, abs(zx) < abs(zxb)), select(zyb, zy, abs(zy) < abs(zyb)));
   var sumD = d.rgb; var sumB = b.rgb; var sumR = r.rgb; var wd = 1.0; var wb = 1.0; var wr = 1.0; let tight = F.more.z > 0.5;${stride < 3 ? " var m1 = 0.0; var m2 = 0.0; var mw = 0.0; var q1 = 0.0; var q2 = 0.0; var g1 = 0.0; var g2 = 0.0; var gw = 0.0;" : ""}
   for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) {
-    if (x == 0 && y == 0) { continue; } let o = vec2i(x, y) * ${stride}; let c = at + o; if (any(c < vec2i(0)) || any(c >= vec2i(F.size.xy))) { continue; }
+    if (x == 0 && y == 0) { continue; } let o = vec2i(x, y) * ${stride}; let c = at + o; if (any(c < vec2i(0)) || any(c >= vec2i(F.size.xy))) { continue; } 
     ${near ? "let e0 = cell(o); let sb = nearB[e0]; let sn = nearN[e0];" : "let sb = textureLoad(tBounce, c, 0); let sn = octDecode(textureLoad(gMotion, c, 0).xy);"} let f2 = max(0.0, dot(N, sn)) * max(0.0, dot(N, sn)); let f4 = f2 * f2; let f8 = f4 * f4;
     let w = select(0.36, 0.6, x == 0 || y == 0) * f8 * f8 * f8 * exp(-abs(sb.a - b.a - dot(slope, vec2f(o))) / (0.01 * b.a + 0.02 * ${stride}.0)); if (w < 0.003) { continue; }
     let s = ${near ? "nearD[e0]" : "textureLoad(tDirect, c, 0).rgb"}; let ls = dot(s, ${L3}); let e = w * exp(-abs(ls - ld) / (sd * (max(ld, ls * min(1.0, 4.0 / n)) + 0.02)))${stride > 2 ? " * clamp(6.0 / n, 0.15, 1.0)" : ""}; sumD += s * e; wd += e;

@@ -12,6 +12,7 @@ export class Waters {
   }
   /** How high the water stands over a place just now, wherever the ground is; null where there can be none. */
   level(x: number, z: number): number | null { const p = this.pond(x, z); if (p) return p.y; if (this.sea) return this.sea.near(x, z) ? this.sea.at(x, z).height : null; return this.flat ? 0 : null; }
+  /** Whether it is the moving sea there. */ open(x: number, z: number): boolean { return Boolean(this.sea?.near(x, z)) && !this.pond(x, z); }
   /** How hard a wave is breaking there, 0 to 1. */
   breaking(x: number, z: number): number { return this.sea && !this.pond(x, z) && this.sea.near(x, z) ? this.sea.at(x, z).breaking : 0; }
   /** The water's own speed at a point under the top. */

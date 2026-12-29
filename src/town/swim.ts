@@ -3,14 +3,14 @@
 // water goes, and is knocked about by the ones that break. What its limbs do is in strokes.ts.
 import * as THREE from "three";
 import type { Pose } from "./motion.js";
-import { lay, type Round, type Stroke } from "./strokes.js";
+import { lay, surge, type Round, type Stroke } from "./strokes.js";
 import type { Waters } from "./water.js";
 const clamp = THREE.MathUtils.clamp, smooth = THREE.MathUtils.smoothstep, RAD = Math.PI / 180, TAU = Math.PI * 2, wrap = (a: number): number => a - TAU * Math.round(a / TAU), X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1), Q0 = new THREE.Quaternion(), Q1 = new THREE.Quaternion();
 /** Metres of water, for somebody 1.7 tall: afloat past the first, or at once past the second; standing again under the third, if it is no more than the fourth just now. A wave going by is not enough to change it either way. */
 const FLOAT = 1.26, LIFTED = 1.6, STAND = 1.02, SHALLOW = 1.14;
 /** Seconds a breath lasts, and to get it back. */ const BREATH = 24, AGAIN = 6;
 /** Metres a second over still water: easy, flat out, and under it. */ const PACE = { f: [0.82, 1.5, 0.95], m: [0.88, 1.68, 1.05] } as const;
-/** Seconds for one round of each stroke. */ const TIME: Record<"f" | "m", Record<Stroke, number>> = { f: { tread: 1.75, breast: 2.0, crawl: 1.32 }, m: { tread: 1.6, breast: 2.1, crawl: 1.4 } };
+/** Seconds for one round of each stroke. */ const TIME: Record<"f" | "m", Record<Stroke, number>> = { f: { tread: 1.75, breast: 2.15, crawl: 1.32 }, m: { tread: 1.6, breast: 2.2, crawl: 1.4 } };
 /** What the water is asked about somebody's place. */
 export interface Bather { at: THREE.Vector3; goal: THREE.Vector3; vel: THREE.Vector3; want: THREE.Vector3; yaw: number; shown: Pose; /** Up and down, -1 to 1. */ rise: number }
 export class Swim {
@@ -44,15 +44,15 @@ export class Swim {
     if (rise < -0.3 && !this.diving) { this.diving = true; } const afloat = !this.diving;
     // Turning: the body comes round, and goes where it points; turned right about, it hardly goes at all until it has.
     const off = ask > 0.1 ? wrap(Math.atan2(want.x, want.z) - p.yaw) : 0, quick = 2.3 - 0.7 * S.breast - 0.9 * S.crawl; this.spin += (clamp(off * 2.6, -quick, quick) - this.spin) * ease(5); p.yaw += this.spin * dt; const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw), along = ask > 0.1 ? Math.max(0, Math.cos(off)) ** 1.5 : 0;
-    // Pushed on by each kick and pull, and carried between.
-    const beat = 1 + 0.34 * S.breast * Math.cos(TAU * (this.phase.breast - 0.27)) + 0.07 * S.crawl * Math.cos(2 * TAU * (this.phase.crawl - 0.2)), go = ask < 0.1 ? 0 : this.diving ? pace[2] * (fast ? 1.3 : 1) : fast ? pace[1] : pace[0] * Math.min(1, ask / 1.25), v = this.own, down = this.diving && Math.abs(this.vy) > 0.4 ? 0.75 : 1, r = ease(go > 0 ? 1.7 : 1.1); v.x += (fx * go * along * beat * down - v.x) * r; v.z += (fz * go * along * beat * down - v.z) * r; const speed = Math.hypot(v.x, v.z);
-    const all = MOVE.copy(v).add(this.flow).setY(0), had = CAME.copy(all); at.y = this.y - this.rest; p.goal.copy(at); slide(p.goal, all, dt); at.x = p.goal.x; at.z = p.goal.z; /* A wall takes its part from the stroke too. */ v.x += clamp(all.x - had.x, -2, 2); v.z += clamp(all.z - had.z, -2, 2); if (v.x * fx + v.z * fz < -0.4) v.multiplyScalar(1 - ease(4)); p.vel.copy(v);
+    // Pushed on by each kick and pull, and carried between: their speed itself comes and goes with the stroke.
+    const beat = 1 + S.breast * (surge(this.phase.breast) - 1) + 0.09 * S.crawl * Math.cos(2 * TAU * (this.phase.crawl - 0.2)), go = ask < 0.1 ? 0 : this.diving ? pace[2] * (fast ? 1.3 : 1) : fast ? pace[1] : pace[0] * Math.min(1, ask / 1.25), v = this.own, down = this.diving && Math.abs(this.vy) > 0.4 ? 0.75 : 1, r = ease(go > 0 ? 1.7 : 1.1); v.x += (fx * go * along * down - v.x) * r; v.z += (fz * go * along * down - v.z) * r; const speed = Math.hypot(v.x, v.z);
+    const all = MOVE.copy(v).multiplyScalar(beat).add(this.flow).setY(0), had = CAME.copy(all); at.y = this.y - this.rest; p.goal.copy(at); slide(p.goal, all, dt); at.x = p.goal.x; at.z = p.goal.z; /* A wall takes its part from the stroke too. */ v.x += clamp(all.x - had.x, -2, 2); v.z += clamp(all.z - had.z, -2, 2); if (v.x * fx + v.z * fz < -0.4) v.multiplyScalar(1 - ease(4)); p.vel.copy(v).multiplyScalar(beat);
     // Which stroke. Under water it is always the long easy one, legs doing most.
     const to: Stroke = ask < 0.1 && !(this.diving && Math.hypot(speed, this.vy) > 0.55) ? "tread" : fast && !this.diving ? "crawl" : "breast"; let sum = 0; for (const k of KINDS) { S[k] += ((k === to ? 1 : 0) - S[k]) * ease(k === to ? 3.4 : 3); if (S[k] < 0.004 && k !== to) S[k] = 0; sum += S[k]; } for (const k of KINDS) S[k] /= sum;
     const T = TIME[this.sex], effort = 0.72 + 0.28 * clamp(speed / pace[0], 0, 1.2); this.phase.tread += (dt / T.tread) * (1 + 0.35 * this.tossed); this.phase.breast += (dt / T.breast) * effort * (this.diving ? 0.86 : 1); this.phase.crawl += (dt / T.crawl) * (0.82 + 0.18 * clamp(speed / pace[1], 0, 1.1)); if (S.crawl < 0.01) this.phase.crawl = 0.3; if (S.breast < 0.01) this.phase.breast = 0.62;
     // Up and down. Afloat, a spring to the water's height under the length of the body; below, wherever they swim to, and slowly up if they do nothing.
     const reach = 0.55 * Math.sin(Math.min(this.pitch, Math.PI / 2)), lev = (d: number): number => this.waters.level(at.x + fx * d, at.z + fz * d) ?? this.level, front = lev(reach + 0.15), back = lev(-reach - 0.15), mean = (this.level * 2 + front + back) / 4;
-    const sits = S.tread * (this.chin - 0.05 - this.rest) + S.breast * 0.085 + S.crawl * 0.085 - 0.05 * S.breast * Math.cos(TAU * (this.phase.breast - 0.95)) - 0.02 * S.tread * Math.cos(2 * TAU * this.phase.tread), aim = mean - sits, lifted = clamp((mean - this.wasLevel) / Math.max(dt, 1e-3), -3, 3); this.wasLevel = mean;
+    const sits = S.tread * (this.chin - 0.05 - this.rest) + S.breast * 0.09 + S.crawl * 0.075 - 0.065 * S.breast * Math.cos(TAU * (this.phase.breast - 0.92)) - 0.02 * S.tread * Math.cos(2 * TAU * this.phase.tread), aim = mean - sits, lifted = clamp((mean - this.wasLevel) / Math.max(dt, 1e-3), -3, 3); this.wasLevel = mean;
     if (afloat) { this.vy += ((aim - this.y) * 15 + (lifted - this.vy) * 4.6) * dt; /* Nobody lets a wave they can see go over their head. */ const low = aim - 0.07 - 0.06 * (1 - S.tread) - this.y; if (low > 0) this.vy = Math.min(this.vy + low * 90 * dt, Math.max(this.vy, lifted + 1.6)); }
     else { const by = rise > 0.3 ? 1.15 * (fast ? 1.25 : 1) : rise < -0.3 ? -1.0 * (fast ? 1.2 : 1) : 0.32 + 0.2 * (1 - this.breath); this.vy += (by + this.flow.y * 0.8 - this.vy) * ease((rise ? 2.4 : 1.6) + 1.3 * Math.max(0, Math.abs(this.vy) - 1.4)); if (this.y > aim - 0.12 && rise > -0.3 && this.since > 0.5) this.diving = false; if (this.y > aim + 0.05) this.vy = Math.min(this.vy, 0); }
     this.y += this.vy * dt;
@@ -60,7 +60,7 @@ export class Swim {
     const long = Math.cos(this.pitch), bed = floor(at.x, at.z), ahead = floor(at.x + fx * 0.75 * Math.sin(this.pitch), at.z + fz * 0.75 * Math.sin(this.pitch)), clear = Math.max(bed === null ? -1e4 : bed + 0.2 + 0.46 * Math.max(0, long) + 0.18 * S.breast * (this.diving ? 0.3 : 1), ahead === null ? -1e4 : ahead + 0.26 + 0.75 * Math.max(0, -long)); if (this.y < clear) { this.y += (clear - this.y) * ease(9); this.vy = Math.max(this.vy, 0); }
     // How the body lies: along the way it goes, and along the water's slope.
     const slope = (front - back) / (2 * reach + 0.3), a = at.x + fz * 0.4, b = at.z - fx * 0.4, across = ((this.waters.level(a, b) ?? this.level) - (this.waters.level(2 * at.x - a, 2 * at.z - b) ?? this.level)) / 0.8, prone = Math.sin(clamp(this.pitch, 0, Math.PI / 2)), path = Math.atan2(-(this.vy - this.flow.y * 0.8), Math.max(speed, 0.2));
-    const flat = 13 * RAD * S.tread + 71 * RAD * S.breast + 81 * RAD * S.crawl - Math.atan(slope) * (0.15 + 0.8 * prone), dive = Math.hypot(speed, this.vy) > 0.25 && to !== "tread" ? clamp(Math.PI / 2 + path, 0.2, 2.65) : 0.5, lies = afloat ? flat : dive;
+    const flat = 13 * RAD * S.tread + 72 * RAD * S.breast + 86 * RAD * S.crawl - Math.atan(slope) * (0.15 + 0.8 * prone), dive = Math.hypot(speed, this.vy) > 0.25 && to !== "tread" ? clamp(Math.PI / 2 + path, 0.2, 2.65) : 0.5, lies = afloat ? flat : dive;
     // White water rolls whoever is in it, and lets go of them.
     const rough = afloat || this.y > this.level - 0.9 ? this.breaking * smooth(Math.hypot(this.flow.x, this.flow.z), 0.8, 2.4) : 0; this.tossed += (rough - this.tossed) * ease(rough > this.tossed ? 6 : 0.9); const toss = this.tossed, n = this.t;
     const stiff = afloat ? 13 : 9; this.pitchV += ((lies - this.pitch) * stiff - this.pitchV * 2 * 0.85 * Math.sqrt(stiff) + toss * 6 * Math.sin(n * 3.1 + 1)) * dt; this.pitchV = clamp(this.pitchV, -2.6, 2.6); this.pitch += this.pitchV * dt; const tips = Math.atan(clamp(across, -1, 1)) * (0.3 + 0.45 * prone) - this.spin * (0.10 + 0.16 * prone); this.leanV += ((tips - this.lean) * 16 - this.leanV * 5.6 + toss * 9 * Math.sin(n * 4.3)) * dt; this.lean += this.leanV * dt;

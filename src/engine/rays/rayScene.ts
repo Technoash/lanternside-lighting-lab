@@ -10,7 +10,7 @@ const WIDTH = ATLAS_WIDTH;
 const TOP_ROWS = 14;
 const NODES_PER_ROW = WIDTH / 2;
 const INSTANCES_PER_ROW = 256;
-/** Two rows of them. */ const MAX_MOVERS = INSTANCES_PER_ROW * 2;
+/** Two rows of them. */ export const MAX_MOVERS = INSTANCES_PER_ROW * 2;
 const TRI_ROWS = 3784;
 const NODE_ROWS = 904; // scripts/room.ts counts what they must hold
 export interface Placed { root: number; quant: Quant; nodeRow: number; nodeRows: number; triRow: number; triRows: number; triangles: number }
