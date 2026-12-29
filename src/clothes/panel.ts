@@ -5,7 +5,7 @@ export function everyday(wire: (box: string, f: (value: string) => void) => void
   for (const who of [0, 1]) {
     const mine = Object.entries(LOOKS).filter(([, l]) => (l.sex === "m" ? 1 : 0) === who); document.getElementById(`wear${who}`)!.insertAdjacentHTML("afterend", `<h2 data-icon="tee">Everyday</h2><div id="look${who}" class="tiles">${mine.map(([k, l]) => `<button value="${k}" data-icon="${l.icon}"><span>${l.name}</span></button>`).join("")}</div><div id="dye${who}"></div>`);
     let on = "", colours: number[] = []; const wear = (): void => void put(who, fitFor(on, colours)).catch((e: Error) => say(`That did not load: ${e.message}`)), dye = document.getElementById(`dye${who}`)!;
-    const paint = (): void => { dye.innerHTML = on ? LOOKS[on]!.wears.map((w, i) => `<p class="small">${GARMENTS[w]!.name}</p><div class="row">${GARMENTS[w]!.colours.map((c, j) => `<button value="${i}.${j}" aria-pressed="${colours[i] === j}"><i class="swatch" style="background:${hex(c.cloth)}"></i>${c.name}</button>`).join("")}</div>`).join("") : ""; };
+    const paint = (): void => { dye.innerHTML = on ? LOOKS[on]!.wears.map((w, i) => GARMENTS[w]!.as ? "" : `<p class="small">${GARMENTS[w]!.name}</p><div class="row">${GARMENTS[w]!.colours.map((c, j) => `<button value="${i}.${j}" aria-pressed="${colours[i] === j}"><i class="swatch" style="background:${hex(c.cloth)}"></i>${c.name}</button>`).join("")}</div>`).join("") : ""; };
     wire(`look${who}`, (v) => { on = v; colours = LOOKS[v]!.wears.map((_, i) => LOOKS[v]!.first?.[i] ?? 0); press(`look${who}`, v); paint(); wear(); }); wire(`dye${who}`, (v) => { const [i, j] = v.split(".").map(Number); colours[i!] = j!; paint(); wear(); });
   }
 }

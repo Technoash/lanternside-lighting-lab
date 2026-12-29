@@ -90,7 +90,10 @@ fn thinLine(at: vec2i) -> f32 {
 ${shared ? body("F.size.xy") : head("F.size.xy")}
   let s = textureLoad(surface, at, 0); let mv = s.xy; let was = vUv + mv; let stored = textureLoad(gDepth, at, 0); let P = worldAt(vUv, stored);
   // From here to the nearest thing in this 3x3, which is what last frame's depth recorded too: like must be compared with like, or every edge looks newly uncovered.
-  let own = dot(F.prevDepthRow, vec4f(P, 1.0)) + s.z - viewDepthOf(stored); var gone = 0.0; if (!restart && s.z <= 60000.0) { gone = uncovered(vUv, mv, own); }
+  // That sum is for what stands still. Whoever runs along with the camera was no further off a frame ago, and by it the whole of them looked newly uncovered, frame after frame:
+  // no past, so no fine folds, no weave and a staircase for an outline. What moves by itself was about as far as it is, give or take what a limb does in a frame.
+  let Q = F.eye.xyz + (P - F.eye.xyz) * (s.z / viewDepthOf(stored)); let a4 = F.prevVP * vec4f(Q, 1.0); let b4 = F.stillVP * vec4f(Q, 1.0); let alone = saturate(length((mv - (a4.xy / a4.w - b4.xy / b4.w) * 0.5 * zoomAt(vUv)) * F.size.xy) * 4.0 - 0.25);
+  let stood = dot(F.prevDepthRow, vec4f(P, 1.0)) + s.z - viewDepthOf(stored); let own = mix(stood, min(stood, s.z) - 0.25, alone); var gone = 0.0; if (!restart && s.z <= 60000.0) { gone = uncovered(vUv, mv, own); }
   let back = small(vec2i(was * F.size.xy)); gone *= saturate(length((mv - textureLoad(surfaceWas, back, 0).xy) * F.size.xy) * 4.0);
   var shade = 0.0; for (var m = 0; m < 3; m++) { let c = textureSampleLevel(change, linear, vUv, f32(m)).rg; shade = max(shade, abs(c.x * c.y)); } shade = saturate(shade);
   let there = textureLoad(surface, back, 0); let v = velocity4K(mv); var diverge = 0.0; if (v > 0.01) { diverge = (1.0 - saturate(velocity4K(there.xy) / v)) * minOverMax(there.z, s.z, 0.0) * saturate(v / 10.0); }

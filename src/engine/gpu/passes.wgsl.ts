@@ -216,7 +216,9 @@ export const RAYS_MIRROR = traced + /* wgsl */ `
 
 /** The mirror's fourth number is two counts in one, whole and small enough for a half float to keep: bounce rays remembered (up to 63), and 64 times how many reflections are (up to 31; none, and it shows nothing). */
 /** How far off a point was a frame ago, seen from where the camera was then. Something that goes along with the camera was not where it is now: if going back with it leads to where the picture says it came from, it is part of that. */
-const WAS = "fn depthWas(P: vec3f, uv: vec2f, size: vec2f) -> f32 { let Q = (F.ride * vec4f(P, 1.0)).xyz; let c = F.prevVP * vec4f(Q, 1.0); if (length((c.xy / c.w * 0.5 + 0.5 - uv) * size) < 0.75) { return dot(F.prevDepthRow, vec4f(Q, 1.0)); } return dot(F.prevDepthRow, vec4f(P, 1.0)); }\n";
+const WAS = "fn depthWas(P: vec3f, uv: vec2f, size: vec2f) -> f32 { let Q = (F.ride * vec4f(P, 1.0)).xyz; let c = F.prevVP * vec4f(Q, 1.0); if (length((c.xy / c.w * 0.5 + 0.5 - uv) * size) < 0.75) { return dot(F.prevDepthRow, vec4f(Q, 1.0)); } return dot(F.prevDepthRow, vec4f(P, 1.0)); }\n" +
+/* Somebody running ahead of the camera keeps their place in the picture and turns under the light all the same: by their pixels alone they passed for a wall, got a ray in four and remembered the folds of half a second ago. Their skin, cloth and hair are known by how rough they are (world.wgsl.ts keeps everything else off those values). */
+"fn alive(rough: f32, moved: vec2f, size: vec2f, z: f32, was: f32) -> bool { return (abs(rough - 0.531) < 0.004 || abs(rough - 0.98) < 0.0125 || abs(rough - 0.8665) < 0.004) && (length(moved * size) > 0.3 || abs(z - was) > 0.012); }\n";
 const COUNTS = "fn counts(a: f32) -> vec2f { let i = u32(a + 0.5); return vec2f(f32(i & 63u), f32(i >> 6u)); }";
 /**
  * Where to look, before any ray: every pixel whose light is still being gathered (just come into view) gets its rays;
@@ -239,7 +241,7 @@ fn turn(at: vec2i) -> u32 { let a = array<u32, 4>(0u, 3u, 2u, 1u); return a[(at.
       let t = (turn(at) + u32(F.eye.w)) & 3u; let quarter = t == 0u; let half = (t & 1u) == 0u; let water = abs(coat.rough - ${WATER_ROUGH}) < 0.003; /* Waves move under a still camera: never settled. */ let metal = metalAt(textureLoad(gMotion, at, 0).xy); var gloss = F.flags.z > 0.5 && coat.rough < select(0.4, 0.7, metal) && coat.glow == 0.0;
       // A settled reflection is asked for by turns: every other frame, or every fourth where so little of it shows (looking down at a wet road).
       // A car keeps its place in the picture while the street goes by in its paint: still to look at, and nothing in it settled.
-      let c4 = F.prevVP * vec4f(worldAt(uv0, depth), 1.0); let moves = length((uv0 - heldAt(uv0, c4.xy / c4.w * 0.5 + 0.5) - m) * size) > 0.75;
+      let c4 = F.prevVP * vec4f(worldAt(uv0, depth), 1.0); let moves = length((uv0 - heldAt(uv0, c4.xy / c4.w * 0.5 + 0.5) - m) * size) > 0.75 || alive(coat.rough, m, size, viewDepthOf(depth), dot(F.prevDepthRow, vec4f(worldAt(uv0, depth), 1.0)));
       if (gloss && !water && !moves && length(m * size) < 0.6) { let k = 1.0 - abs(dot(normalize(worldAt(uv0, depth) - F.eye.xyz), octDecode(textureLoad(gMotion, at, 0).xy))); let faint = !metal && k * k * k * k * k < 0.06; if (n >= 10.0) { gloss = select(half, quarter, faint); } else if (faint && n >= 4.0) { gloss = half; } }
       want = vec3<bool>(water || moves || n < 14.0 || stir > 0.04 || quarter, water || nb < 6.0 || ((moves || nb < 12.0) && half) || quarter, gloss);
     }
@@ -309,7 +311,7 @@ ${shared ? block(2, [{ name: "nearD", type: "vec4f", read: "textureLoad(tDirect,
   // How far away this point was from last frame's camera: what its memory should say.
   let P = worldAt(vUv, raw); let was = depthWas(P, vUv - m.zw, size);
   // Something that moves by itself was not at this point last frame: its screen motion says so, and its depth then can only be guessed at.
-  let coat = decodeSurface(textureLoad(gColour, at, 0).a); let water = abs(coat.rough - ${WATER_ROUGH}) < 0.003; let c4 = F.prevVP * vec4f(P, 1.0); let moves = length((vUv - heldAt(vUv, c4.xy / c4.w * 0.5 + 0.5) - m.zw) * size) > 0.75;
+  let coat = decodeSurface(textureLoad(gColour, at, 0).a); let water = abs(coat.rough - ${WATER_ROUGH}) < 0.003; let c4 = F.prevVP * vec4f(P, 1.0); let living = alive(coat.rough, m.zw, size, z, dot(F.prevDepthRow, vec4f(P, 1.0))); let moves = length((vUv - heldAt(vUv, c4.xy / c4.w * 0.5 + 0.5) - m.zw) * size) > 0.75 || living;
   let uv = vUv - m.zw; let p = uv * size - 0.5; let f = fract(p); let q = vec2i(floor(p)); var hd = vec4f(0.0); var hb = vec4f(0.0); var seen = 0.0; var ht = vec4f(0.0); var total = 0.0;
   if (F.flags.x < 0.5 && all(uv > vec2f(0.0)) && all(uv < vec2f(1.0))) { for (var i = 0; i < 4; i++) {
     let o = vec2i(i & 1, i >> 1u); let c = inFrame(q + o); let pb = textureLoad(pBounce, c, 0);
@@ -333,7 +335,7 @@ ${shared ? block(2, [{ name: "nearD", type: "vec4f", read: "textureLoad(tDirect,
     n = min(hd.a + select(0.0, 1.0, fired), mix(64.0, 4.0, new_)); nb = min(seen + nb, 63.0);
     // Direct light may really have changed (a shadow went by): keep memory within what the neighbourhood shows.
     let kept = mix(select(hd.rgb, clamp(hd.rgb, a - sd * 1.1 - 0.004, a + sd * 1.1 + 0.004), count > 0.5), a, select(0.0, 0.35 * new_, count > 0.5));
-    if (fired) { d = mix(kept, d, 1.0 / clamp(n, 1.0, select(select(14.0, select(28.0, F.low.w, smart), still), 4.0, water))); } else { d = kept; } if (!rated) { b = mix(hb.rgb, b, 1.0 / min(n, 40.0)); } else if (got) { b = mix(hb.rgb, b, 1.0 / clamp(nb, 1.0, select(select(40.0 / F.low.z, 14.0, smart), 4.0, water))); } else { b = hb.rgb; }
+    if (fired) { d = mix(kept, d, 1.0 / clamp(n, 1.0, select(select(select(14.0, 7.0, living), select(28.0, F.low.w, smart), still), 4.0, water))); } else { d = kept; } if (!rated) { b = mix(hb.rgb, b, 1.0 / min(n, 40.0)); } else if (got) { b = mix(hb.rgb, b, 1.0 / clamp(nb, 1.0, select(select(40.0 / F.low.z, 14.0, smart), 4.0, water))); } else { b = hb.rgb; }
   }
   // What a smooth surface shows does not move with the surface but as if it stood behind it, as far again: look there for last frame's, and nowhere else. Where that was out of the picture there is none,
   // and what the surface itself showed is no help: it would be dragged along, copy after copy. So it keeps its own count, and a short memory while the view moves.

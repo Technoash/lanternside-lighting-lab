@@ -24,3 +24,14 @@ How cloth folds on a moving body: see "Folds" below.
 
 ## Light through thin cotton
 Linen, poplin, chambray and gauze have a roughness of their own (0.98856, the next step an eight-bit number has beside cloth's 0.98). From it the light pass knows that some sun comes through where the cloth faces away from it.
+
+## Cloth on somebody who runs
+- The upscaler asks of each pixel whether what is there was hidden a frame ago, and took every point for one that stood still. Somebody who keeps pace with the camera then seemed 20 cm too near, lost their past in every frame and came out in steps. The test now asks how the pixel really moved (`own` in `fsr3.wgsl.ts`).
+- Skin, cloth and hair that move on the screen get their light rays every frame, and a light memory half as long (`alive` in `passes.wgsl.ts`). It knows them by their roughness: change one there and it has to change here.
+- A sleeve's cloth follows the arm's bones all the way up to 8 cm from the seam. With a share of the trunk's in it, a tongue of it stayed behind under a raised arm.
+
+## What is carried
+Bags, the hood and the backpack are not in any file: `bag.ts` makes them from the top they are worn over. A tight strap is the convex outline of a slanting slice through it. Each corner goes along with the net of the cloth under it, never with an arm.
+
+## Older clothes
+`again.ts` measures the red dress, the ribbed crop and the running set round the body when they are loaded, so the same shader draws threads on them. `?plaintop` shows them as they were.
