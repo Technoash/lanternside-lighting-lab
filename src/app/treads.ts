@@ -3,15 +3,14 @@
 import * as THREE from "three";
 import type { Person } from "../town/person.js";
 import type { Sea } from "../town/sea.js";
-import { footOf, type Foot } from "../town/surfaces.js";
+import { footOf, underfoot, type Foot } from "../town/surfaces.js";
 import type { Town } from "../town/town.js";
 import type { Print, Tracks } from "../town/tracks.js";
 export interface Rolling { /** Whose it is, for its own trail. */ id: string; /** Where each wheel meets the ground. */ wheels: [number, number, number][]; heading: number; width: number; weight: number }
 export class Treads {
   private readonly wet = new Map<string, number>(); private readonly was = new Map<string, [number, number]>();
   constructor(private readonly tracks: Tracks, private readonly town: Town, private readonly sea: Sea | null, private readonly shore: boolean) {}
-  /** Lawn that comes down to the sea is drawn as sand there (world.wgsl.ts). */
-  private ground(made: Foot, y: number): Foot { return this.shore && made === "grass" && y < 0.95 ? "sand" : made; }
+  private ground(made: Foot, y: number): Foot { return underfoot(made, y, this.shore); }
   /** A sole has come down. */
   foot(p: Person, who: number, s: { foot: number; at: THREE.Vector3; made: Foot }): void {
     const sole = p.body.head.sole[s.foot]!, bone = (s.foot ? 16 : 13) + 2, toe = p["carried"](bone, sole[1]!, new THREE.Vector3()), heel = p["carried"](bone, sole[0]!, new THREE.Vector3()), dx = toe.x - heel.x, dz = toe.z - heel.z, long = Math.hypot(dx, dz), heading = long > 0.08 ? Math.atan2(dx, dz) : p.yaw, length = Math.min(0.31, heel.distanceTo(toe) + 0.045), key = `${who}.${s.foot}`;

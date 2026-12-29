@@ -32,6 +32,7 @@ WebGPU needs a recent Chrome or Edge. Pick a place at the top, then drive, walk 
 | In and out of a boat, when beside one: motorboat, jet ski or canoe | E | Y |
 | Drive it, or paddle | W and S, A and D to steer | right and left triggers, left stick |
 | Swap between the two people | buttons at the top | X |
+| Pet the nearest dog or cat, or call one over; hold to throw a ball | Y | |
 | Hand the camera to a film crew, and take it back | C | left trigger, on foot with nothing in hand |
 | Take a weapon up, put it away | 1 to 9 and 0, or the wheel for the next; H | right bumper for the next; B |
 | Fire, aim | left and right mouse button (the first click takes the mouse) | right and left triggers |
@@ -86,6 +87,7 @@ The hour runs, clouds take the sun away and give it back, and rain wets the stre
 - `src/craft/` how they look, all from code, and the runway they start on
 - `src/town/` the town, the people, their faces, how they move and how they talk
 - `src/app/boats.ts` and `src/town/boats/` the boats, moored at the landing stage (*Places*): `PORT=5180 node scripts/boatcheck.mjs` drives all three
+- `src/town/animals/` dogs, cats and birds, with no recorded clips: how to add and drive one is in [docs/ANIMALS.md](docs/ANIMALS.md)
 - `src/town/bicycle.ts`, `cycle.ts` and `ride.ts` the bicycle, how it balances and what its rider does; `src/app/bike.ts` puts them in the town
 - `tools/person/` how bodies, clothes, hair and recordings are packed
 - `src/audio/` the sound: made in code, placed in the town, mixed at `/desk.html` ([docs/SOUND.md](docs/SOUND.md))

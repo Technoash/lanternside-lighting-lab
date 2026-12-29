@@ -29,4 +29,6 @@ const readings = (name: string): string[] => { const last = name.slice(name.last
 /** Names no list knew, each taken for the plainest thing there is. A town should leave this empty. */
 export const unknown = new Set<string>();
 const read = <T>(list: readonly (readonly [RegExp, T])[], plain: T): ((name: string) => T) => { const seen = new Map<string, T>(); return (name) => { let s = seen.get(name); if (s !== undefined) return s; const low = name.toLowerCase(); for (const r of readings(low)) { s = list.find(([p]) => p.test(r))?.[1]; if (s !== undefined) break; } if (s === undefined) { unknown.add(name); s = plain; } seen.set(name, s); return s; }; };
+/** Lawn that comes down to the sea is drawn as sand there (world.wgsl.ts), so it is sand to tread on. */
+export const underfoot = (made: Foot, y: number, shore: boolean): Foot => (shore && made === "grass" && y < 0.95 ? "sand" : made);
 export const footOf = read<Foot>(FEET, "default"), tyreOf = read<Tyre>(TYRES, "asphalt");

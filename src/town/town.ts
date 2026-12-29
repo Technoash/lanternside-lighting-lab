@@ -212,6 +212,6 @@ export class Town {
 /** From the middle of somebody walking to the side of a thing. */ const REACH = 0.28;
 const DOWN = new THREE.Vector3(0, -1, 0), OUT = new THREE.Vector3(), WAY = new THREE.Vector3();
 /** Somebody afoot, as a post as thick as they are. */
-export interface Body { at: THREE.Vector3; r: number; who: unknown; /** Something hit them, going this way. */ struck?: (m: { way: THREE.Vector3; gave: number }) => "hit"; /** A loud noise from there. */ hear?: (from: THREE.Vector3, far: number) => void }
+export interface Body { at: THREE.Vector3; r: number; who: unknown; /** The left hand, for whoever has something in it. */ hand?: THREE.Vector3; /** Something hit them, going this way. */ struck?: (m: { way: THREE.Vector3; gave: number }) => "hit"; /** A loud noise from there. */ hear?: (from: THREE.Vector3, far: number) => void }
 /** Something that moves and is solid, as boxes in its own frame (its front is -z). */
 export interface Block { root: THREE.Object3D; heading: number; speed: number; boxes: [number[], number[]][]; /** Too thin to keep a camera away. */ readonly thin?: boolean; /** Who has hold of it: they don't bump into each other. */ readonly own?: unknown; /** What this stands for, when it is only asking. */ self?: Block }
