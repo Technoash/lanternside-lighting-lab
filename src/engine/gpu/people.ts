@@ -5,13 +5,13 @@ import * as W from "./people.wgsl.js";
 type Part = (name: string, f: (p: GPUComputePassEncoder) => void) => void;
 /** Everybody's bodies end to end, as the card wants them (town/person.ts makes this). */
 export interface Bodies { rest: Float32Array; bind: Uint32Array; aux: Uint32Array; net: Float32Array; cloth: Uint32Array; index: Uint32Array }
-const HOLDS = 16;
+const HOLDS = 16, HANGS = 22, /** The last of them, of their own kind. */ ENDS = 12;
 export class People {
   readonly ready: Promise<unknown>; private readonly d: GPUDevice; private readonly k: Record<string, Kernel>; private b: Record<"rest" | "bind" | "aux" | "net" | "goal" | "now" | "was" | "spare" | "cloth" | "index" | "posed" | "before", GPUBuffer> | null = null; private readonly bones: GPUBuffer; private verts = 0; private points = 0; private cloths = 0; indices = 0; private fresh = true;
   constructor(gpu: Gpu, private readonly F: GPUBuffer) {
     const d = (this.d = gpu.device), make = (n: string, l: string[], c: string): Kernel => new Kernel(d, n, l, c); this.bones = d.createBuffer({ size: W.BONE_ROWS * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     this.k = {
-      goal: make("cloth goal", ["net0<array<vec4f>", "bones<array<mat4x4f>", "goal=array<vec4f>"], W.NET_GOAL), step: make("cloth step", ["F", "net0<array<vec4f>", "goal<array<vec4f>", "now=array<vec4f>", "was=array<vec4f>"], W.NET_STEP), hold: make("cloth hold", ["net0<array<vec4f>", "bones<array<mat4x4f>", "goal<array<vec4f>", "src<array<vec4f>", "dst=array<vec4f>"], W.NET_HOLD),
+      goal: make("cloth goal", ["net0<array<vec4f>", "bones<array<mat4x4f>", "goal=array<vec4f>"], W.NET_GOAL), step: make("cloth step", ["F", "net0<array<vec4f>", "goal<array<vec4f>", "now=array<vec4f>", "was=array<vec4f>"], W.NET_STEP), hold: make("cloth hold", ["net0<array<vec4f>", "bones<array<mat4x4f>", "goal<array<vec4f>", "src<array<vec4f>", "dst=array<vec4f>"], W.NET_HOLD), hang: make("cloth hang", ["net0<array<vec4f>", "bones<array<mat4x4f>", "goal<array<vec4f>", "src<array<vec4f>", "dst=array<vec4f>"], W.netHang(false)), end: make("cloth end", ["net0<array<vec4f>", "bones<array<mat4x4f>", "goal<array<vec4f>", "src<array<vec4f>", "dst=array<vec4f>"], W.netHang(true)),
       pose: make("pose", ["F", "rest<array<vec4f>", "bind<array<vec4u>", "aux<array<vec4u>", "bones<array<mat4x4f>", "goal<array<vec4f>", "now<array<vec4f>", "posed=array<vec4f>"], W.POSE), drape: make("drape", ["bind<array<vec4u>", "aux<array<vec4u>", "cloth<array<u32>", "posed=array<vec4f>"], W.DRAPE),
     }; this.ready = Promise.all(Object.values(this.k).map((k) => k.ready));
   }
@@ -36,6 +36,7 @@ export class People {
     part("people", (p) => {
       k.goal!.run(p, { net0: b.net, bones: this.bones, goal: b.goal }, groups); k.step!.run(p, { F, net0: b.net, goal: b.goal, now: b.now, was: b.was }, groups);
       for (let i = 0; i < HOLDS; i++) k.hold!.run(p, { net0: b.net, bones: this.bones, goal: b.goal, src: i % 2 ? b.spare : b.now, dst: i % 2 ? b.now : b.spare }, groups);
+      if (this.wantsCloth) for (let i = 0; i < HANGS; i++) (i < HANGS - ENDS ? k.hang! : k.end!).run(p, { net0: b.net, bones: this.bones, goal: b.goal, src: i % 2 ? b.spare : b.now, dst: i % 2 ? b.now : b.spare }, groups);
       const all = Math.ceil(this.verts / 64); k.pose!.run(p, { F, rest: b.rest, bind: b.bind, aux: b.aux, bones: this.bones, goal: b.goal, now: b.now, posed: b.posed }, all); k.drape!.run(p, { bind: b.bind, aux: b.aux, cloth: b.cloth, posed: b.posed }, Math.ceil(this.cloths / 64));
     });
     if (jump || this.fresh) e.copyBufferToBuffer(b.posed, 0, b.before, 0, this.verts * 16); this.fresh = false; this.sent = this.wantsCloth ? this.bringBack(e) : null;

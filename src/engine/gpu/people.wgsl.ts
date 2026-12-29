@@ -2,7 +2,7 @@
 // One lot of vertices for everybody, posed once a frame into the world; the world pass,
 // the hair's depth and the motion vectors all read that one result.
 /** Links each point of the cloth's net has, rows a point takes in `net0`, bones a person has. */
-export const LINKS = 16, NET_ROWS = 11, BONES = 19, STATIONS = 12, /** Metres between two of the eight. */ TREAD = 0.16;
+export const LINKS = 16, NET_ROWS = 12, BONES = 19, STATIONS = 12, /** Metres between two of the eight. */ TREAD = 0.16;
 /** Matrices a frame sends: everybody's bones, then for each of the two people two legs of STATIONS places, four to a matrix, then for each the ground under a skirt: heights at eight places from behind to in front, left and right. Last, fifteen finger joints a hand (arms/fingers.ts), hers and then his, left and then right. */
 export const FINGER_ROW = 2 * BONES + STATIONS + 2, BONE_ROWS = FINGER_ROW + 60;
 const BIND = /* wgsl */ `
@@ -52,6 +52,29 @@ fn outsideLegs(p0: vec3f, side: vec3f, tall: f32, who: u32, gap: f32, reach: f32
     } p += way * min(most, reach); } return p;
 }
 fn sideOf(rest: vec3f, who: u32) -> vec3f { let o = (bones[who * ${BONES}u] * vec4f(rest.x, 0.0, rest.z, 0.0)).xyz; return normalize(o + vec3f(1e-5, 0.0, 0.0)); }`;
+/**
+ * A skirt's threads. Each point has its own to the waist, no longer than it was woven, and the next point up it no further off than their link.
+ * Neighbour to neighbour a pull gets sixteen points down in a frame, and a long skirt has more: in water, which drags, or in a slow frame, the hem was left behind on links drawn out like elastic.
+ * Told straight from the waist it comes along at once, whatever the frame.
+ */
+const THREADS = /* wgsl */ `
+fn hung(p0: vec3f, r: u32, give: f32) -> vec3f {
+  let thread = net0[r + 11u]; var p = p0; let pin = goal[u32(thread.x) * 2u].xyz; let d = p - pin; let l = length(d); if (l > thread.y * give) { p = pin + d * (thread.y * give / l); }
+  let next = src[u32(thread.z)].xyz; let on = p - next; let m = length(on); if (m > thread.w * give) { p = next + on * (thread.w * give / m); } return p;
+}
+/** Cloth may swing out but not sink into the hips. */
+fn offHips(p: vec3f, g: vec3f, o: vec4f) -> vec3f { return p + o.xyz * max(-o.w - dot(p - g, o.xyz), 0.0); }`;
+/**
+ * Last of all, a few times over, its threads and the body and nothing else: over a raised thigh a skirt comes up at the hem, and only taking turns finds how far.
+ * The body has the last word, until the `end`: what is still more than three parts in a hundred too long then is a leg gone somewhere in one frame, and the cloth waits for the next.
+ */
+export const netHang = (end: boolean): string => /* wgsl */ `
+${LEGS}${THREADS}
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
+  let n = arrayLength(&goal) / 2u; if (id.x >= n) { return; } let r = id.x * ${NET_ROWS}u; var p = src[id.x].xyz; let flags = bitcast<vec4u>(net0[r + 2u]); let g = goal[id.x * 2u];
+  if (flags.z > 0u && g.w >= 0.0035) { ${end ? "p = hung(p, r, 1.03);" : `p = offHips(hung(p, r, 1.0), g.xyz, goal[id.x * 2u + 1u]); p = outsideLegs(p, sideOf(net0[r].xyz, flags.w), net0[r].y, flags.w, 0.012, 9.0);`} }
+  dst[id.x] = vec4f(p, 1.0);
+}`;
 /** Pull it back into shape: each point asks its neighbours where it should be, all at once, a dozen times over. Then out of the body. */
 export const NET_HOLD = /* wgsl */ `
 ${LEGS}
