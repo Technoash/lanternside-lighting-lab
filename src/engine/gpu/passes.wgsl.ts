@@ -9,6 +9,7 @@ import { seaLook } from "./sea.wgsl.js";
 import { RAYS_WGSL, SKY_VIEW_WGSL, SKY_WGSL, SURFACE_WGSL } from "./light.wgsl.js";
 
 /** Whether somebody in the water is near this pixel. */ const BESIDE = `fn beside(c: vec2i) -> bool { let a = vec2f(c) - F.bathers[0].xy; let b = vec2f(c) - F.bathers[1].xy; return dot(a, a) < F.bathers[0].z || dot(b, b) < F.bathers[1].z; }\n`;
+/** The same shader for when nobody is in the water: only to ask costs a fifth of a millisecond over the whole picture. */ export const nobody = (code: string): string => { if (!code.includes(BESIDE)) throw new Error("this shader does not ask who is beside"); return code.replace(BESIDE, "fn beside(c: vec2i) -> bool { return false; }\n"); };
 const PIXEL = seaLook("skySamp") + BESIDE + /* wgsl */ `
 struct Pixel { at: vec2i, P: vec3f, N: vec3f, O: vec3f, view: vec3f, coat: Coat, u: vec2f, pick: f32, sky: bool, skin: bool, worn: bool, silt: f32, thin: bool, leaf: bool, water: bool, sea: bool, metal: bool, wet: bool, gap: f32 };
 // Skin's roughness is a number nothing else in the town has: that is how a pass knows it.
@@ -424,9 +425,8 @@ var<workgroup> part: array<vec2f, 64>;
   // An eye that opened for every cloud would hide it. It lets some of the shade stand: most under a passing cloud, less under a sky grey all over.
   let day = smoothstep(0.2, 1.0, F.keyColour.r); let dim = mix(0.66, mix(1.35, 0.86, saturate(F.rain.x * 4.0)), saturate(F.cloudy.w * 3.0 - 2.0)) /* with no sun anywhere the sky is the brightest thing there is, and nobody finds a grey day dark until it rains */; eye4.w = mix(eye4.w, mix(mix(1.0, mix(dim, 1.0, cloudOver(F.eye.xyz)), day), 1.6, day * F.aloft[1].w) /* and inside one it is dazzled: all round is white, not grey */, min(1.0, F.keyDir.w * 3.0));
 }`;
-/** Tone mapping, sharpening (RCAS, from AMD FidelityFX ffx_fsr1.h, MIT: notice in upscale/fsr3.ts) and the encode, onto the canvas. */
-export const OUTPUT = /* wgsl */ `
-@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32((i << 1u) & 2u) * 2.0 - 1.0, f32(i & 2u) * 2.0 - 1.0, 0.0, 1.0); }
+/** How light becomes what the screen is given. Whatever is drawn over the finished picture goes the same way, or it takes on another colour in the dark. Needs `wide`, `linear` and `eye4`. */
+export const FINISH = /* wgsl */ `
 fn film(x: vec3f) -> vec3f {
   let A = mat3x3f(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777); let B = mat3x3f(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602);
   let v = A * x; return clamp(B * ((v * (v + 0.0245786) - 0.000090537) / (v * (0.983729 * v + 0.4329510) + 0.238081)), vec3f(0.0), vec3f(1.0));
@@ -439,6 +439,11 @@ fn finish(c0: vec3f, uv: vec2f) -> vec3f {
   let y = max(lumOf(c), 1e-5); let y2 = 0.18 * pow(y / 0.18, F.camera.y); return max(mix(vec3f(y2), c * (y2 / y), F.camera.z), vec3f(0.0));
 }
 fn eyeOpen() -> f32 { return eye4.w * clamp(F.ground.w * pow(F.meter.x / max(exp(eye4.x) * F.ground.w, 1e-4), F.meter.y), F.ground.w * F.meter.z, max(F.meter.w, F.ground.w)); }
+fn inked(c: vec3f) -> vec3f { return mix(c * 12.92, 1.055 * pow(max(c, vec3f(1e-5)), vec3f(0.41666)) - 0.055, step(vec3f(0.0031308), c)); }
+`;
+/** Tone mapping, sharpening (RCAS, from AMD FidelityFX ffx_fsr1.h, MIT: notice in upscale/fsr3.ts) and the encode, onto the canvas. */
+export const OUTPUT = FINISH + /* wgsl */ `
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return vec4f(f32((i << 1u) & 2u) * 2.0 - 1.0, f32(i & 2u) * 2.0 - 1.0, 0.0, 1.0); }
 // Hair is laid on after the lens, so a head that is out of focus has its hair softened here.
 /** How far a point spreads, as the lens pass has it (coc in extras.wgsl.ts). */
 fn spread(z: f32) -> f32 { if (F.shot.y > 0.0) { return min(abs(1.0 / z - F.shot.x) * F.shot.y, 0.018); } if (F.camera.x <= 0.0) { return 0.0; } let f = max(eye4.y, 0.02); return min(abs(1.0 / z - f) * 0.0055 * mix(1.0, 0.25, F.craft.w) * smoothstep(4.5, 1.1, 1.0 / f), 0.012); }
@@ -468,7 +473,7 @@ fn flare(uv: vec2f) -> vec3f {
   }
   // Corners a little darker, as a lens leaves them.
   let q = pos.xy / F.size.zw - 0.5; c *= 1.0 - F.camera.w * smoothstep(0.12, 0.62, dot(q, q) * 1.25);
-  c = mix(c * 12.92, 1.055 * pow(max(c, vec3f(1e-5)), vec3f(0.41666)) - 0.055, step(vec3f(0.0031308), c));
+  c = inked(c);
   // The last picture, laid over this one while a cut settles or two shots run into each other.
   if (F.shot.z > 0.0 && all(textureDimensions(kept) == vec2u(F.size.zw))) { c = mix(c, textureLoad(kept, vec2i(pos.xy), 0).rgb, F.shot.z); }
   return vec4f(c * (1.0 - F.shot.w), 1.0);

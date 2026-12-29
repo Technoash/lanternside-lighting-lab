@@ -37,9 +37,11 @@ const crawlArm = (u: number, high: number): Arm => { const r = stretch(row(CRAWL
 const crawlLeg = (u: number, size: number): Leg => { const a = u * 3 * TAU; return { flex: 3 + 10.5 * size * Math.sin(a), out: 0, turn: 8, knee: 14 + 14 * size * Math.cos(a + 0.95), point: 48 + 9 * Math.sin(a - 0.6), splay: -6 }; };
 const crawlTrunk = (u: number, roll: number): Trunk => { /* The left hand is over the water around 0.15: that side is up then. */ const s = Math.sin(TAU * (u + 0.1)); return { arch: 5, hips: 23 * roll * Math.sin(TAU * (u + 0.07)), chest: 40 * roll * s, pitch: 0 }; };
 
-/** Hands flat and wide, just under the top, stroking in and out; each leg in its own circle, one after the other. */
-const treadArm = (u: number, wide: number): Arm => { const s = Math.sin(u * TAU), c = Math.cos(u * TAU), out = 0.36 + 0.10 * wide + (0.22 + 0.05 * wide) * s; return { hand: [-0.30 + 0.035 * c, out, 0.66 - 0.20 * Math.max(0, out - 0.4)], elbow: [-0.40, 0.24 + 0.10 * wide + 0.06 * s, 0.15], palm: [-1, 0.45 * c, 0.1] }; };
-const treadLeg = (u: number, wide: number): Leg => { const s = Math.sin(u * TAU), c = Math.cos(u * TAU); return { flex: 34 + 9 * wide + 13 * s, out: 9 + 11 * wide + 4 * c, turn: 3 + (7 + 9 * wide) * c, knee: 62 + 8 * wide + 30 * Math.cos(u * TAU + 0.9), point: 22 - 22 * Math.cos(u * TAU + 0.5), splay: 6 + 8 * c }; };
+/** Hands flat and wide, just under the top, stroking in and out, tilted the way they go; each leg in its own circle, one after the other: knees high and apart, and the shin swung round below, out as it goes down. */
+const treadArm = (u: number, wide: number): Arm => { const s = Math.sin(u * TAU), c = Math.cos(u * TAU), out = 0.36 + 0.10 * wide + (0.22 + 0.05 * wide) * s; return { hand: [-0.30 + 0.035 * c, out, 0.66 - 0.20 * Math.max(0, out - 0.4)], elbow: [-0.40, 0.24 + 0.10 * wide + 0.06 * s, 0.15], palm: [-1, 0.62 * c, 0.1] }; };
+const treadLeg = (u: number, wide: number): Leg => { const s = Math.sin(u * TAU), c = Math.cos(u * TAU); return { flex: 45 + 13 * wide + 13 * s, out: 15 + 11 * wide + 5 * c, turn: 5 + (16 + 9 * wide) * c, knee: 70 + 10 * wide + 31 * Math.cos(u * TAU + 0.9), point: 20 - 22 * Math.cos(u * TAU + 0.5), splay: 8 + 12 * c }; };
+/** In a skirt there is no room for that: long scissors, from the hip. */
+const scissorLeg = (u: number): Leg => { const s = Math.sin(u * TAU); return { flex: 13 + 21 * s, out: 3, turn: 2, knee: 32 + 25 * Math.cos(u * TAU + 1.0), point: 34 - 14 * Math.cos(u * TAU + 0.4), splay: 0 }; };
 
 /** One stroke for one body: every bone's turn against its parent, moment by moment. The root's is what is added to however the whole body lies. */
 export interface Round { q: Float32Array }
@@ -67,7 +69,7 @@ export function strokes(joints: Joint[], hands: V3[][], sex: "f" | "m", skirt = 
           const L = legs(u + (k ? legsApart : 0)), h = k ? 16 : 13; put(m, h, turnBy(Z, side * L.out).multiply(turnBy(X, -L.flex)).multiply(turnBy(Y, -side * L.turn))); put(m, h + 1, turnBy(X, L.knee)); put(m, h + 2, turnBy(X, L.point).multiply(turnBy(Y, side * L.splay)));
         } } } return { q };
   };
-  return { tread: make((u) => treadArm(u, 1 - her), (u) => treadLeg(u, 1 - her), () => ({ arch: 8 - 3 * her, hips: 0, chest: 0, pitch: 0 }), 0.06 + 0.1 * her, 0.5), breast: make((u) => breastArm(u, 1 - 0.7 * her), skirt ? skirtLeg : (u) => breastLeg(u, 1.08 - 0.2 * her), breastTrunk, 0, 0), crawl: make((u) => crawlArm(u, 0.72 + 0.28 * her), (u) => crawlLeg(u, 1.1 - 0.15 * her), (u) => crawlTrunk(u, 1.1 - 0.12 * her), 0.5, 0.5) };
+  return { tread: make((u) => treadArm(u, 1 - her), skirt ? scissorLeg : (u) => treadLeg(u, 1 - her), () => ({ arch: 8 - 3 * her, hips: 0, chest: 0, pitch: 0 }), 0.06 + 0.1 * her, 0.5), breast: make((u) => breastArm(u, 1 - 0.7 * her), skirt ? skirtLeg : (u) => breastLeg(u, 1.08 - 0.2 * her), breastTrunk, 0, 0), crawl: make((u) => crawlArm(u, 0.72 + 0.28 * her), (u) => crawlLeg(u, 1.1 - 0.15 * her), (u) => crawlTrunk(u, 1.1 - 0.12 * her), 0.5, 0.5) };
 }
 /** A moment of one, 0 to 1 round, laid over a pose by some share of the way; the first laid down counts whole. */
 export function lay(r: Round, u: number, w: number, out: Pose): void {

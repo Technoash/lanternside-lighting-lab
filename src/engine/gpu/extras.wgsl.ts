@@ -7,6 +7,7 @@ import { FOLK_ROWS } from "./folk.wgsl.js";
 import { PLAY_WGSL } from "../../town/folk/play.js";
 import { GUST, WATER } from "./people.wgsl.js";
 import { RAYS_WGSL, SURFACE_WGSL } from "./light.wgsl.js";
+import { WATER_ROUGH } from "./surfaces.wgsl.js";
 /** Points along a guide hair, and steps along a drawn one. */
 export const POINTS = 20, STEPS = 26; /** Below this share of the hairs, half the bends. */ export const COARSE = 0.5;
 
@@ -116,7 +117,9 @@ fn spot(n: u32, i: u32) -> vec3f { return bitcast<vec3f>(strands[n * ${STEPS + 1
 struct Seen { @location(0) colour: vec4f, @builtin(sample_mask) mask: u32 };
 @fragment fn fs(v: Out) -> Seen {
   // Something well in front of her hides the hair: the drawn frame knows.
-  let uv = F.crop.xy + vec2f(v.clip.x, v.clip.y) / vec2f(textureDimensions(size)) * F.crop.zw; let there = textureLoad(gDepth, clamp(vec2i(uv * F.size.xy), vec2i(0), vec2i(F.size.xy) - 1), 0); if ((there > 0.0 && viewDepthOf(there) < viewDepthOf(v.clip.z) - 0.4) || onLens(uv)) { discard; }
+  let uv = F.crop.xy + vec2f(v.clip.x, v.clip.y) / vec2f(textureDimensions(size)) * F.crop.zw; let q = clamp(vec2i(uv * F.size.xy), vec2i(0), vec2i(F.size.xy) - 1); let there = textureLoad(gDepth, q, 0); let behind = select(-1.0, viewDepthOf(v.clip.z) - viewDepthOf(there), there > 0.0); if (behind > 0.4 || onLens(uv)) { discard; }
+  // The sea hides it sooner, or the strands of a sunk head would lie on the water with no head in them; not all at one line, for what is just under still shows.
+  if (behind > 0.01 + 0.05 * v.own.y && abs(textureLoad(gColour, q, 0).a - encodeSurface(${WATER_ROUGH}, 0.0)) < 0.002) { discard; }
   // Thinner than a pixel: cover some of its samples, and always the same ones, so it does not twinkle.
   // A brow is few hairs: each covers just what it should, faintly if that is little, or the brow would break into dots.
   if (v.own.z > 0.5) { let want = clamp(v.cover * 4.0, 0.05, 4.0); let k = ceil(want); let at = u32(v.own.x * 4.0); var m = 0u; for (var i = 0u; i < u32(k); i++) { m |= 1u << ((at + i) & 3u); } return Seen(vec4f(v.light, 1.0) * (want / k), m); }
