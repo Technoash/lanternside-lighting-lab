@@ -86,6 +86,6 @@ The hour runs, clouds take the sun away and give it back, and rain wets the stre
 - `src/audio/` the sound: made in code, placed in the town, mixed at `/desk.html` ([docs/SOUND.md](docs/SOUND.md))
 - `src/arms/` weapons, modelled in code: the hands on them, how they move, rounds and what those meet, their sounds; `scripts/arms.mts` checks the sums without a browser, `scripts/arms-keys.mjs` the keys and the controller with one
 - `src/app/` the camera, the film crew, the controller and the panel
-- `scripts/film.mjs` and `scripts/clip.mjs` pictures and films without a screen; `scripts/walk.ts` and `scripts/bike.ts` test walking and riding without a graphics card; `camera.mjs`, `places.mjs`, `solid.mjs`, `crew.mjs`, `steps.mjs`, `swim.mjs` and `clouds.mjs` each check one thing, and `scenarios.mjs` thirty moments of light and weather, against a running server
+- `scripts/film.mjs` and `scripts/clip.mjs` pictures and films without a screen; `scripts/walk.ts` and `scripts/bike.ts` test walking and riding without a graphics card; `camera.mjs`, `places.mjs`, `solid.mjs`, `crew.mjs`, `steps.mjs`, `swim.mjs`, `clouds.mjs` and `cloudstep.mjs` (do they go by evenly?) each check one thing, and `scenarios.mjs` thirty moments of light and weather, against a running server
 
 See [NOTICE.md](NOTICE.md) for the work of others in here.

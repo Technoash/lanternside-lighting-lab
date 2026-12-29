@@ -40,7 +40,7 @@ struct Frame {
   rain: vec4f,       // how hard it falls, whether the sea lies at nought, how wet each of the two people is
   head: array<mat4x4f, 2>, // carries what is fixed to a head from the body at rest into the world
   probeOrigin: array<vec4f, 3>,
-  aloft: array<vec4f, 3>, // where the eye was when each map of the clouds was begun; how much of the clouds is drawn as a volume and not from the maps; the middles of the two squares of their shade
+  aloft: array<vec4f, 3>, // where the eye was when each map of the clouds was begun; how much of the clouds is drawn as a volume and not from the maps, and how far the eye is inside one; the middles of the two squares of their shade
   shot: vec4f,       // what is in focus: one over how far off it is (0, whatever is in the middle), how wide the lens is open; how much of the held picture shows; how dark
   sea: vec4f,        // how big the waves are, whether there is a sea, how far under it the camera is, and whether to forget what it carried
   seaAt: array<vec4f, 3>, seaWas: array<vec4f, 3>, // the three squares of water round the camera: corner, spacing, how far the sea is drawn; and a frame ago
@@ -106,6 +106,7 @@ fn airGlow(d: vec3f) -> vec3f {
   c *= vec3f(0.86, 0.93, 1.0); let up = smoothstep(100.0, 350.0, F.eye.y); if (up <= 0.0) { return c; }
   // From high up what is seen through is all the air there is, not what stands in it: the small map has clouds along its edge, and each would hang a dark curtain down to the ground.
   let low = mix(0.035, 0.006, up); var a = textureSampleLevel(airMap, skySamp, domeOf(normalize(vec3f(side.x, low, side.y))), 0.0).rgb; if (l < 0.97) { var all_ = vec3f(0.0); for (var i = 0; i < 4; i++) { let t = f32(i) * 1.5708 + 0.4; all_ += textureSampleLevel(airMap, skySamp, domeOf(normalize(vec3f(cos(t), low, sin(t)))), 0.0).rgb * 0.25; } a = mix(all_, a, smoothstep(0.1, 0.7, l)) * mix(0.62, 1.0, smoothstep(0.35, 0.97, l)); /* Light comes back up from it more weakly than along the edge, where it is lit from behind and below too. */ }
+  /* A low sun's red is in the sky's far edge and in front of it. Air near by, down between here and the ground, has less of it, and once the sun is gone lies in the earth's own shade. */ let red = saturate((a.r - a.b) / (a.r + 1e-4) * 1.4 - 0.25) * smoothstep(0.0, 0.22, -d.y); a = mix(a, vec3f(dot(a, vec3f(0.25, 0.55, 0.20))) * vec3f(0.74, 0.72, 0.78), red * 0.8); a *= mix(vec3f(1.0), vec3f(0.16, 0.24, 0.42), smoothstep(0.0, 0.4, F.zenith.w) * smoothstep(0.0, 0.16, -d.y));
   return mix(c, a * mix(1.0, 0.6 + 0.4 * skyOpen(), 1.0 - smoothstep(1000.0, 2600.0, F.eye.y)) + night(vec3f(0.0)), up);
 }`;
 export const SKY_VIEW_WGSL = NIGHT_WGSL + AIR_WGSL + HIDDEN_WGSL + VEIL_WGSL + /* wgsl */ `
@@ -114,6 +115,13 @@ fn soft(t: texture_2d<f32>, uv: vec2f) -> vec4f { let e = 1.0 / vec2f(textureDim
 /** A map of the clouds as the wind, and going somewhere, have left it since it was drawn. */
 fn blown(d: vec3f, age: f32, from_: vec3f) -> vec2f { let up = max(1700.0 - F.eye.y, 100.0); let q = d.xz * up / max(d.y, 0.05) + F.eye.xz - from_.xz - F.drift.zw * age; return domeOf(normalize(vec3f(q.x, max(1700.0 - from_.y, 100.0) * max(d.y, 0.0) / max(d.y, 0.05), q.y))); }
 fn starHash(p: vec3f) -> f32 { return fract(sin(dot(p, vec3f(127.1, 311.7, 74.7))) * 43758.5453); }
+/** Stars: one here and there in a net laid over the six sides of a cube, round, each its own brightness and a little of its own colour, never narrower than a pixel. */
+fn star(d: vec3f) -> vec3f {
+  let a = abs(d); var p = d.xyz; var side = 0.0; if (a.y >= a.x && a.y >= a.z) { p = d.yxz; side = 2.0; } else if (a.z > a.x) { p = d.zxy; side = 4.0; } if (p.x < 0.0) { side += 1.0; }
+  let q = p.yz / abs(p.x) * 90.0; let cell = floor(q); let h = starHash(vec3f(cell, side)); if (h < 0.972) { return vec3f(0.0); } let more = vec3f(starHash(vec3f(cell, side + 7.0)), starHash(vec3f(cell, side + 13.0)), starHash(vec3f(cell, side + 19.0)));
+  let at = (cell + 0.3 + 0.4 * more.xy) / 90.0; let off = length(normalize(vec3f(sign(p.x), at)) - p); let pixel = 1.0 / (F.size.y * 0.5 * length(vec3f(F.drawVP[0][1], F.drawVP[1][1], F.drawVP[2][1]))); let wide = max(0.0008, pixel * 0.8);
+  return mix(vec3f(1.0, 0.84, 0.66), vec3f(0.74, 0.86, 1.0), more.z) * (0.03 + 1.0 * pow((h - 0.972) / 0.028, 9.0)) * exp(-off * off / (wide * wide)) * pow(0.0011 / wide, 2.0);
+}
 fn skyView(d: vec3f, uv: vec2f) -> vec3f {
   /* Past the last of the land and the sea: more of the same, as far as the air lets it be seen. */ if (d.y < -0.002) { let low = skyRadiance(vec3f(d.x, 0.0, d.z)); if (F.eye.y < 60.0) { return low; } let c = haze(F.ground.rgb * vec3f(0.30, 0.42, 0.50), d, F.eye.y / -d.y); let v = veil(uv, 1e6); return mix(low, mix(c, c * v.a + v.rgb, F.aloft[0].w), smoothstep(60.0, 300.0, F.eye.y)); }
   var c = textureSampleLevel(airMap, skySamp, domeOf(d), 0.0).rgb + night(d); let s = dot(d, F.keyDir.xyz); var cloud = vec4f(0.0, 0.0, 0.0, 1.0);
@@ -121,7 +129,7 @@ fn skyView(d: vec3f, uv: vec2f) -> vec3f {
   if (F.keyColour.r > 0.2) { c += min(F.keyColour.rgb * 40.0, vec3f(60.0)) * smoothstep(0.999955, 0.99999, s); }
   else if (s > 0.9998) { // The moon, with its seas; larger than life, as it is on film.
     let X = normalize(cross(F.keyDir.xyz, vec3f(0.0, 1.0, 0.0))); let Y = cross(X, F.keyDir.xyz); let m = vec2f(dot(d, X), dot(d, Y)) / 0.0085; let r = dot(m, m); if (r < 1.0) { let lit = saturate(dot(normalize(vec3f(m, sqrt(1.0 - r))), normalize(vec3f(0.55, 0.2, 0.8)))); let sea = 0.62 + 0.38 * smoothstep(-0.25, 0.35, sin(m.x * 5.1 + sin(m.y * 4.3) * 1.3) * sin(m.y * 4.7 + 1.1 + sin(m.x * 3.7)) + 0.25 * sin(m.x * 13.0 + m.y * 9.0)); c = mix(c, vec3f(0.95, 0.92, 0.84) * lit * sea * 0.8, smoothstep(1.0, 0.94, r)); } }
-  if (F.zenith.w > 0.0 && d.y > 0.0) { c += vec3f(0.5) * F.zenith.w * step(0.9985, starHash(floor(d * 260.0))) * smoothstep(0.0, 0.2, d.y); }
+  if (F.zenith.w > 0.0 && d.y > 0.0) { c += star(d) * F.zenith.w * smoothstep(0.0, 0.2, d.y); }
   return c * cloud.a + cloud.rgb;
 }
 /** Air between here and there: blue goes first, and what is far takes on the sky behind it. */
