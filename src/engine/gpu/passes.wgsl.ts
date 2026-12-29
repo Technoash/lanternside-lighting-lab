@@ -2,6 +2,7 @@
 // (lighting/trace.ts, probes.ts, denoise.ts, compose.ts, render/exposure.ts, output.ts):
 // change one, change the other. Row 0 is the bottom of the picture throughout, as in
 // WebGL; only the last pass turns it over.
+import { CELL, CELL_Y, GRID, GRID_MIN } from "../lighting/lights.js";
 import { DIM, PROBE_RAYS as RAYS } from "../lighting/probes.js";
 import { LEAF_ROUGH, WATER_ROUGH } from "./surfaces.wgsl.js";
 import { seaLook } from "./sea.wgsl.js";
@@ -55,13 +56,38 @@ fn lightSeen(P: vec3f, n: vec3f) -> vec3f { let near = probeLight(P + n * 0.25, 
 fn turned(u: vec2f, i: i32) -> vec2f { return fract(u + vec2f(f32(i) / F.topOffset.w, f32(i) * 0.61803399)); }
 /** Light in water: what lies on the bottom, dimmer and bluer the deeper it is, and the water's own glow. */
 fn grain2(p: vec2f) -> f32 { let i = floor(p); let f = fract(p); let u = f * f * (3.0 - 2.0 * f); let h = fract(sin(vec4f(dot(i, vec2f(12.99, 78.23)), dot(i + vec2f(1.0, 0.0), vec2f(12.99, 78.23)), dot(i + vec2f(0.0, 1.0), vec2f(12.99, 78.23)), dot(i + 1.0, vec2f(12.99, 78.23)))) * 43758.5); return mix(mix(h.x, h.y, u.x), mix(h.z, h.w, u.x), u.y); }
+/** What a lamp gives to the bed "deep" metres under the top at P, and to the water over it. Where the water ends, it is what it gives the sand. */
+struct Sunk { bed: vec3f, water: vec3f };
+fn lampUnder(p: Pixel, Q: vec3f, deep: f32, u: vec3f) -> Sunk {
+  let l = pickLamp(vec3f(Q.x, p.P.y, Q.z), vec3f(0.0), u.x); if (!l.ok) { return Sunk(vec3f(0.0), vec3f(0.0)); }
+  let to = l.at - p.P + (vec3f(u.y, u.z, fract(u.y * 7.0 + u.z)) - 0.5) * vec3f(0.3, 0.05, 0.3); let far = length(to); let way = to / far; let e = l.e * transmitted(p.O, way, max(far - 0.3, 0.01));
+  // Light that comes in low is mostly thrown off flat water; ripples let in more. Inside it goes down at no less than 49 degrees.
+  let c = max(way.y, 0.0); let k = 1.0 - max(c, 0.22); let goes = 1.0 - k * k * k * k * k; let steep = sqrt(1.0 - 0.5625 * (1.0 - c * c)); let thin = smoothstep(0.0, 0.06, deep);
+  return Sunk(e * c * mix(1.0, goes, thin) * exp(-deep / steep * DRINKS), e * goes);
+}
+/** Foam passes light about inside: a low lamp lights it by how the wave under it leans, not by each bubble, which would only be specks. */
+fn lampOnFoam(p: Pixel, u: vec3f) -> vec3f {
+  let l = pickLamp(p.P, vec3f(0.0), u.x); if (!l.ok) { return vec3f(0.0); } let to = l.at - p.P + (vec3f(u.y, u.z, fract(u.y * 7.0 + u.z)) - 0.5) * vec3f(0.3, 0.05, 0.3); let far = length(to); let lean = waterAt(p.P.xz, 0.0).now.yz;
+  return l.e * (0.10 + 0.75 * saturate((dot(normalize(vec3f(-lean.x, 1.0, -lean.y)), to / far) + 0.22) / 1.22)) * transmitted(p.O, to / far, max(far - 0.3, 0.01));
+}
+/** Lamps on ripples: the share of slopes that throw each to the eye, as for the sun. "s": how much they lean. */
+fn glints(p: Pixel, s: f32, u: vec3f) -> vec3f {
+  let c = vec3i(floor((p.P - vec3f(${GRID_MIN.map((v) => v.toFixed(1)).join(", ")})) / vec3f(${CELL}.0, ${CELL_Y}.0, ${CELL}.0))); var xi = u.x; var total = 0.0; var pick = vec3f(0.0); var L = vec3f(0.0); let lamps = i32(F.more.y); let inside = all(c >= vec3i(0)) && all(c < vec3i(${GRID.join(", ")})); let b = u32((c.z * ${GRID[1]} + c.y) * ${GRID[0]} + c.x) * 3u;
+  for (var i = 0; i < lamps + select(0, 12, inside); i++) {
+    var l: Lamp; if (i < lamps) { l = beamAt(i, p.P, vec3f(0.0)); } else { let j = u32(i - lamps); let pair = lightGrid[b + (j >> 2u)]; let id = (select(pair.y, pair.x, (j & 2u) == 0u) >> ((j & 1u) * 16u)) & 0xffffu; if (id == 65535u) { break; } l = lampAt(id, p.P, vec3f(0.0)); }
+    if (dot(l.e, vec3f(0.33)) <= 0.0) { continue; } let H = normalize(normalize(l.at - p.P) - p.view); if (H.y < 0.2) { continue; } let lean = H.xz / H.y - p.N.xz / max(p.N.y, 0.2);
+    var e = l.e * 3.14 * exp(-dot(lean, lean) / (2.0 * s * s)) / (6.2832 * s * s) / (4.0 * pow(H.y, 4.0) * max(-p.view.y, 0.06)); e /= 1.0 + dot(e, vec3f(0.33)) / 4.0; /* eased off, not cut off, or the brightest are flat white patches */ let w = dot(e, vec3f(0.33)); if (w < 1e-4) { continue; } total += w; let r = w / total; if (xi < r) { pick = e / w; L = l.at; xi /= r; } else { xi = (xi - r) / (1.0 - r); }
+  }
+  if (total < 1e-3) { return vec3f(0.0); } let to = L - p.P; let far = length(to); return pick * total * transmitted(p.O, to / far, max(far - 0.3, 0.01));
+}
 /** Into the sea: the same, but where the rays no longer have the bed the waves' own map of it does, and what is thrown up in front of the light glows. */
 fn seaUnder(p: Pixel, v: vec2f) -> vec3f {
   if (F.sea.z > 0.0) { return vec3f(0.0); } let d = normalize(refract(p.view, p.N, 0.75)); let w = waterAt(p.P.xz, 0.0); let sun = F.keyColour.rgb * max(0.0, F.keyDir.y) * cloudOver(p.P); let sky = skyRadiance(vec3f(0.0, 1.0, 0.0)); let lit = keySeen(p.O, v);
   let thin = saturate(p.P.y * 0.9) * pow(saturate(0.5 + 0.5 * dot(normalize(p.view.xz + vec2f(1e-5)), normalize(F.keyDir.xz + vec2f(1e-5)))), 2.0) * saturate(1.2 - F.keyDir.y); let glow = (sun * (0.35 + 2.2 * thin * lit) + sky) * vec3f(0.012, 0.050, 0.054);
   var t = 60.0; var ground = vec3f(0.27, 0.235, 0.165); let near = p.gap < 200.0; if (near) { let h = trace(p.P + vec3f(0.0, 0.01, 0.0), d, 24.0); if (h.found) { t = h.t; ground = select(h.albedo, mix(h.albedo, ground, 0.75), h.normal.y > 0.5); } } if (!near || t > 59.0) { let deep = max(p.P.y - w.shore.x, 0.02); t = mix(60.0, min(60.0, deep / max(-d.y, 0.25)), smoothstep(-8.9, -6.0, w.shore.x)); /* past the map of the bed there is only deep water, with no edge to be seen from the air */ }
   let gone = exp(-t * DRINKS); let deep = t * max(-d.y, 0.0); let q = p.P.xz + d.xz * t; let fine = 1.0 - smoothstep(20.0, 70.0, p.gap); let bent = q + F.keyDir.xz * deep * 0.6 / max(F.keyDir.y, 0.3); var gather = 1.0; if (fine > 0.0) { gather = mix(1.0, 0.80 + 0.80 * netOf(bent, F.air.w) * exp(-deep * 0.3), fine * smoothstep(0.02, 0.35, deep)); }
-  return ground * (0.9 + 0.2 * grain2(q * 0.7)) * (sun * lit * gather * exp(-deep * DRINKS) + sky * 0.8) * gone + glow * (1.0 - gone.g);
+  let sunk = lampUnder(p, vec3f(q.x, p.P.y - deep, q.y), deep, vec3f(fract(p.pick), fract(v + 0.37)));
+  return ground * (0.9 + 0.2 * grain2(q * 0.7)) * (sun * lit * gather * exp(-deep * DRINKS) + sky * 0.8) * gone + glow * (1.0 - gone.g) + sunk.bed * ground * (0.9 + 0.2 * grain2(q * 0.7)) * gone + sunk.water * 0.35 * vec3f(0.030, 0.062, 0.058) * (1.0 - gone.g);
 }
 /** Seen from below: straight up a round window onto the world, bent small, and past its edge a mirror of the bed. */
 fn fromBelow(p: Pixel) -> vec4f {
@@ -76,16 +102,17 @@ fn under(p: Pixel, v: vec2f) -> vec3f {
   let gone = exp(-h.t * vec3f(0.42, 0.13, 0.10)); let deep = max(0.0, h.t * -d.y); let at = p.P + d * h.t; let t = F.air.w * 0.7; let w = at.xz * 3.4 + grain2(at.xz * 0.9) * 2.0; let net = pow(saturate(1.0 - abs(sin(w.x + sin(w.y * 1.3 + t) * 1.2 + t * 0.6) + sin(w.y * 1.15 + sin(w.x * 1.2 - t) * 1.1)) * 0.75), 3.0) * exp(-deep * 0.5) * smoothstep(0.03, 0.4, deep) * (1.0 - smoothstep(12.0, 45.0, p.gap));
   // Whatever the land is made of, its bed is silt: grass and paths stop at the water's edge.
   let bed = h.normal.y > 0.5; let ground = select(h.albedo, mix(h.albedo, vec3f(0.27, 0.245, 0.175) * (0.8 + 0.4 * grain2(at.xz * 0.7)), smoothstep(0.02, 0.45, deep)), bed);
-  var c = ground * (sun * keySeen(p.O, v) * (0.75 + 1.8 * net) + sky * 0.8) * gone + glow * (1.0 - gone.g); 
+  let sunk = lampUnder(p, at, deep, vec3f(fract(p.pick), fract(v + 0.37)));
+  var c = ground * (sun * keySeen(p.O, v) * (0.75 + 1.8 * net) + sky * 0.8 + sunk.bed) * gone + (glow + sunk.water * 0.35 * vec3f(0.025, 0.052, 0.054)) * (1.0 - gone.g);
   // Foam where it runs out: a lapping edge, broken up, and gone before the very edge so the shore is not outlined.
-  if (bed) { let q = p.P.xz; let lap = sin(F.air.w * 0.55 + q.x * 0.21 + q.y * 0.17) * 0.05 + (grain2(q * 0.6 + F.air.w * 0.05) - 0.5) * 0.10; let far = saturate(p.gap / 90.0); let lace = mix(smoothstep(0.42, 0.72, grain2(q * 2.3 + vec2f(0.0, F.air.w * 0.2)) * 0.6 + grain2(q * 7.1 - F.air.w * 0.15) * 0.4), 0.35, far); let edge = smoothstep(0.24 + lap, 0.10 + lap, deep) * smoothstep(0.0, 0.05, deep); c = mix(c, (sun * keySeen(p.O, v) + sky) * 0.62, edge * lace * 0.7); } return c;
+  if (bed) { let q = p.P.xz; let lap = sin(F.air.w * 0.55 + q.x * 0.21 + q.y * 0.17) * 0.05 + (grain2(q * 0.6 + F.air.w * 0.05) - 0.5) * 0.10; let far = saturate(p.gap / 90.0); let lace = mix(smoothstep(0.42, 0.72, grain2(q * 2.3 + vec2f(0.0, F.air.w * 0.2)) * 0.6 + grain2(q * 7.1 - F.air.w * 0.15) * 0.4), 0.35, far); let edge = smoothstep(0.24 + lap, 0.10 + lap, deep) * smoothstep(0.0, 0.05, deep); c = mix(c, (sun * keySeen(p.O, v) + sky + sunk.water * 0.3) * 0.62, edge * lace * 0.7); } return c;
 }
 fn keySeen(O: vec3f, v: vec2f) -> f32 { return dot(transmitted(O, coneDir(F.keyDir.xyz, v, F.horizon.w), 400.0), vec3f(0.33)); }
 fn direct(p: Pixel, i: i32) -> vec3f { let v = turned(p.u, i); if (p.water) { return under(p, v); }
   // A leaf lets light through: lit from behind it glows, yellower than from in front.
   if (p.leaf) { let c = dot(p.N, F.keyDir.xyz); /* What sun gets into a crown is passed on from leaf to leaf: some rays start past the next few. */ let k = keyLight(p.O + F.keyDir.xyz * (0.12 + 0.6 * v.y * v.y), F.keyDir.xyz, fract(v.yx * vec2f(7.0, 1.0)), 3000.0); let l = lampLight(p.O, p.N, vec3f(fract(p.pick + f32(i) * 0.61803399), fract(v + 0.37))); return k * (max(c, 0.0) * 0.82 + max(-c, 0.0) * vec3f(0.62, 0.66, 0.20) + 0.06) + l; } let k = keyLight(p.O + F.keyDir.xyz * select(0.0, 0.06, p.worn), select(p.N, normalize(p.N + F.keyDir.xyz * 0.24), p.worn) /* light wanders through threads: cloth has no hard edge where it turns away */, v, 3000.0); /* Past the stiff copy of what it hangs from. */ let l = lampLight(p.O, p.N, vec3f(fract(p.pick + f32(i) * 0.61803399), fract(v + 0.37))); return k + l + through(p); }
 /** Light from all round. For water, which has none, how deep it is instead: compose() lets the shallows lose their shine. */
-fn bounced(p: Pixel, i: i32) -> vec4f { if (p.sea) { /* For the sea, what falls on its foam. */ let up = normalize(p.N + vec3f(0.0, 0.9, 0.0)); let k = keyLight(p.O, up, turned(p.u, i), 400.0); return vec4f(k + probeLight(p.O + vec3f(0.0, 0.3, 0.0), vec3f(0.0, 1.0, 0.0), 0.667), 1.0); }
+fn bounced(p: Pixel, i: i32) -> vec4f { if (p.sea) { /* For the sea, what falls on its foam. */ let up = normalize(p.N + vec3f(0.0, 0.9, 0.0)); let a = turned(p.u, i); let k = keyLight(p.O, up, a, 400.0) + lampOnFoam(p, vec3f(fract(p.pick + f32(i) * 0.61803399 + 0.5), fract(a + 0.71))); return vec4f(k + probeLight(p.O + vec3f(0.0, 0.3, 0.0), vec3f(0.0, 1.0, 0.0), 0.667), 1.0); }
   if (p.water) { let d = trace(p.P + vec3f(0.0, 0.01, 0.0), vec3f(0.0, -1.0, 0.0), 0.6); return vec4f(vec3f(select(1.0, saturate((d.t - 0.01) / 0.5), d.found)), 1.0); }
   let v = turned(p.u, i); let reach = F.topScale.w; var q = fract(v.yx + vec2f(0.61, 0.17)); var N = p.N; var O = p.O; /* A leaf is lit on both its sides: every other ray asks behind it, and each stands for two. */ if (p.leaf) { q.x *= 2.0; if (q.x >= 1.0) { q.x -= 1.0; N = -N; O = p.P * 2.0 - O; } } let d = cosineDir(N, q); let h = trace(O, d, reach); var B: vec3f;
   if (h.found) { B = min(h.albedo * lightHit(O + d * h.t + h.normal * 0.02, h.normal) + emissionOf(h), vec3f(6.0)); }
@@ -100,13 +127,14 @@ fn mirrored(p: Pixel) -> vec4f {
   var r = coneDir(reflect(p.view, N), p.u, p.coat.rough * p.coat.rough * 1.5); if (dot(r, p.N) < 0.01) { r = normalize(r + p.N * 0.05); }
   // The sea leans every way: what would look into it looks along it.
   if (p.water && r.y < 0.012) { r = normalize(vec3f(r.x, 0.012 - r.y * 0.3, r.z)); }
+  var lamps = vec3f(0.0); if (p.water) { lamps = glints(p, 0.05 + 0.04 * smoothstep(8.0, 160.0, p.gap), vec3f(fract(p.pick + 0.29), p.u)); }
   let m = trace(p.O, r, 260.0); if (!m.found && p.water) {
     // Far out, waves are smaller than a pixel, and it sees the sky from all of their slopes at once: several, always the same, so the sea is still where it should be. The sun is the share of slopes that throw it here.
     let s = 0.014 + 0.075 * smoothstep(8.0, 160.0, p.gap); var c = vec3f(0.0); for (var k = 0; k < 5; k++) { let a = f32(k) * 2.39996; let w = sqrt(f32(k) * 0.45) * s; let n = normalize(N + vec3f(cos(a) * w, 0.0, sin(a) * w)); var q = reflect(p.view, n); q.y = max(abs(q.y), 0.012); c += min(skyRadiance(normalize(q)), vec3f(6.0)); } c *= 0.2;
-    let H = normalize(F.keyDir.xyz - p.view); let lean = H.xz / max(H.y, 0.05) - N.xz / max(N.y, 0.2); if (F.keyDir.y > 0.0) { c += min(F.keyColour.rgb * 3.14 * exp(-dot(lean, lean) / (2.0 * s * s)) / (6.2832 * s * s) / (4.0 * pow(H.y, 4.0) * max(-p.view.y, 0.06)), vec3f(30.0)) * cloudOver(p.P); } return vec4f(c, 261.0); }
+    let H = normalize(F.keyDir.xyz - p.view); let lean = H.xz / max(H.y, 0.05) - N.xz / max(N.y, 0.2); if (F.keyDir.y > 0.0) { c += min(F.keyColour.rgb * 3.14 * exp(-dot(lean, lean) / (2.0 * s * s)) / (6.2832 * s * s) / (4.0 * pow(H.y, 4.0) * max(-p.view.y, 0.06)), vec3f(30.0)) * cloudOver(p.P); } return vec4f(c + lamps, 261.0); }
   if (!m.found) { // The sun itself, as wide as the surface makes it.
     let tight = mix(900.0, 90.0, saturate(p.coat.rough * 3.0)); let sun = F.keyColour.rgb * (tight * 0.5) * pow(saturate(dot(r, F.keyDir.xyz)), tight); return vec4f(min(skyRadiance(r), vec3f(6.0)) + min(sun, vec3f(select(14.0, 40.0, p.water))) * cloudOver(p.P), 261.0); }
-  return vec4f(mix(min(m.albedo * lightSeen(p.O + r * m.t + m.normal * 0.02, m.normal) + emissionOf(m), vec3f(6.0)), skyRadiance(normalize(vec3f(r.x, 0.03, r.z))), 1.0 - exp(-m.t * 0.0002)), 1.0 + m.t);
+  return vec4f(lamps + mix(min(m.albedo * lightSeen(p.O + r * m.t + m.normal * 0.02, m.normal) + emissionOf(m), vec3f(6.0)), skyRadiance(normalize(vec3f(r.x, 0.03, r.z))), 1.0 - exp(-m.t * 0.0002)), 1.0 + m.t);
 }`;
 const HEAD = `@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {\n  if (any(id.xy >= vec2u(F.size.xy))) { return; } let at = vec2i(id.xy); let vUv = (vec2f(id.xy) + 0.5) / F.size.xy;`;
 const traced = SURFACE_WGSL + RAYS_WGSL() + PIXEL;
