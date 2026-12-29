@@ -17,7 +17,7 @@ const TABLE: Record<string, SurfaceSpec> = {
   "furniture.leaves": s([1, 1, 1], 0.9, "none", 1, CLASS.leaf), "furniture.foliage": s([0.2, 0.27, 0.1], 1, "grass", 1.1), "furniture.timber": s([1, 1, 1], 0.8, "wood", 1.2), "furniture.beacon": s([1, 0.6, 0.15], 0.4),
   "homes.ctiles": s([0.4, 0.17, 0.1], 0.9, "tiles", 1.2), "homes.tiles": s([0.3, 0.15, 0.1], 0.9, "tiles", 1.2), "homes.slate": s([0.14, 0.15, 0.17], 0.8, "tiles", 1.2), "homes.timber": s([0.75, 0.73, 0.7], 0.8, "wood", 1.4),
   "interiors.wood": s([0.42, 0.27, 0.16], 0.55, "wood", 1.2), "interiors.tile": s([0.62, 0.6, 0.57], 0.35, "tiles", 1.2), "mall.tile": s([0.66, 0.64, 0.6], 0.3, "tiles", 1.6), "mall.wood": s([0.42, 0.27, 0.16], 0.6, "wood", 1.2),
-  "car.paint": s([1, 1, 1], 0.12, "none", 1, CLASS.painted), "car.side": s([1, 1, 1], 0.12, "none", 1, CLASS.painted), "car.top": s([1, 1, 1], 0.12, "none", 1, CLASS.painted), "car.trim": s([0.02, 0.02, 0.022], 0.12), "car.disc": s([0.35, 0.35, 0.36], 0.35), "car.dark": s([0.022, 0.022, 0.024], 0.62), "car.glass": s([0.02, 0.025, 0.03], 0.04), "car.rim": s([0.26, 0.265, 0.28], 0.28, "none", 1, 0, 0.6), "car.head": s([0.9, 0.9, 0.9], 0.2, "none", 1, CLASS.glow), "car.tail": s([0.5, 0.02, 0.02], 0.3, "none", 1, CLASS.glow),
+  "car.paint": s([1, 1, 1], 0.12, "none", 1, CLASS.painted), "car.side": s([1, 1, 1], 0.12, "none", 1, CLASS.painted), "car.top": s([1, 1, 1], 0.12, "none", 1, CLASS.painted), "car.trim": s([0.02, 0.02, 0.022], 0.12), "car.disc": s([0.35, 0.35, 0.36], 0.35), "car.dark": s([0.022, 0.022, 0.024], 0.62), "car.glass": s([0.02, 0.025, 0.03], 0.04), "car.lining": { ...s([0.34, 0.33, 0.31], 0.92), more: 28 }, "car.inside": s([1, 1, 1], 0.82), "car.driver": s([1, 1, 1], 0.95), "car.skin": { ...s([1, 1, 1], 0.531), more: 2 }, "car.rim": s([0.26, 0.265, 0.28], 0.28, "none", 1, 0, 0.6), "car.head": s([0.9, 0.9, 0.9], 0.2, "none", 1, CLASS.glow), "car.tail": s([0.5, 0.02, 0.02], 0.3, "none", 1, CLASS.glow),
   "bike.paint": s([1, 1, 1], 0.17, "none", 1, CLASS.painted), "bike.metal": s([1, 1, 1], 0.27, "none", 1, CLASS.plain, 0.6), "bike.matt": s([1, 1, 1], 0.68), "bike.lamp": s([1, 1, 1], 0.12),
 };
 // Extra materials for towns that are not in this repository.
@@ -31,6 +31,7 @@ for (const wets of ["asphalt-worn", "flags", "cobbles", "asphalt", "paving", "se
 Object.assign(TABLE, { "person.skin": { ...s([1, 1, 1], 0.531), more: 2 }, "person.cloth": { ...s([1, 1, 1], 0.98), more: 3, both: true }, "person.leather": s([1, 1, 1], 0.5), "person.rubber": s([1, 1, 1], 0.62), "person.eye": { ...s([1, 1, 1], 0.05), more: 4 }, "person.wet": s([1, 1, 1], 0.2), "crowd.cloth": { ...s([1, 1, 1], 0.95), both: true }, "crowd.shoe": s([1, 1, 1], 0.5), "crowd.hair": { ...s([1, 1, 1], 0.55), both: true } });
 TABLE["car.paint"]!.more = 20; TABLE["car.side"]!.more = 21; TABLE["car.top"]!.more = 22;
 for (const m of ["grass", "land"]) TABLE[m]!.more = 5;
+TABLE["furniture.frond"]!.both = true; /* One sheet thick: from below, half of each would be missing. */
 for (const m of ["furniture.leaves", "furniture.foliage", "hedge", "furniture.frond"]) { if (m !== "furniture.frond") TABLE[m]!.more = 6; TABLE[m]!.roughness = 0.8665; }
 const PLAIN = s([1, 1, 1], 0.85);
 const woven = new Map<string, SurfaceSpec>();

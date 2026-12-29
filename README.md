@@ -44,28 +44,30 @@ WebGPU needs a recent Chrome or Edge. Pick a place at the top, then drive, walk 
 | Look it over, check the magazine | T, N | |
 | See through their eyes, or from behind | V | View, with a weapon in hand |
 
-**Flying.** Pick one under *Move around*: a light plane, a helicopter, a camera drone, a military jet, an airliner or a freighter. Planes start on a runway out in the bay, the helicopter and the drone by whoever you are; each can also start on its way in to land, or high up. It is a real flight model with a computer between you and the controls: let go and it keeps to what it is doing, and it will not let you stall it.
+**Flying.** Pick one under *Move around*: a light plane, a helicopter, a camera drone, a military jet, an airliner or a freighter. Planes start on a runway out in the bay, the helicopter and the drone by whoever you are; each can also start on its way in to land, or high up. It is a real flight model with no limits put on it: roll right round, loop, fly upside down, stall and spin, as far as that kind of aircraft can. (A helicopter can't: leaned past its side its rotor holds nothing up, and it falls until it is let go.) Let go and it stays as you left it. P asks for more help, which levels it and will not let you stall, or for none. The keys are on the screen for the first half minute.
 
 | | Keys | Controller |
 |---|---|---|
 | Plane: throttle | W, S | right and left triggers |
-| Plane: bank, and climb or dive | A D or ← →, ↓ and ↑ | left stick |
+| Plane: roll, and climb or dive | A D or ← →, ↓ and ↑ | left stick |
 | Plane: rudder, and steering on the ground | Q, E | left and right bumpers |
 | Plane: wheel brakes | Space | A |
 | Plane: wheels up and down | G | X |
 | Plane: flaps in and out | Z, X | up and down |
 | Plane: airbrakes | B | left |
 | Helicopter: up and down | W, S | right and left triggers |
-| Helicopter: lean, and turn round | arrows, A D | left stick, bumpers |
-| Drone: up, down and turn | W S, A D | left stick |
-| Drone: fly forward, back and sideways | arrows | right stick |
-| Drone: tip the camera | Z, X | triggers |
-| Drone: turn over and over, with nothing held | N | X |
+| Helicopter: tip and roll, and turn round | arrows, A D | left stick, bumpers |
+| Drone: go where you look, and sideways | W S, A D | left stick |
+| Drone: look and turn | drag, or arrows | right stick |
+| Drone: up and down | Space, Q | right and left triggers |
+| Drone: faster | Shift | click the left stick |
+| Drone: acrobatic, for flips, and back | N | X |
+| Drone, acrobatic: motors and turn; tip and roll; camera | W S, A D; arrows; Z X | left stick; right stick; triggers |
 | Autopilot: hold this height, heading and speed | T | right |
 | Next view | V | B |
 | Look about | mouse | right stick |
 | Landing lights | L | |
-| How much help: full, some, none | P | click the right stick |
+| How much help: light, full, none | P | click the right stick |
 | Start again | R | View |
 | Get out, back to whoever was flying | J | Y |
 
@@ -80,7 +82,7 @@ The hour runs, clouds take the sun away and give it back, and rain wets the stre
 - `src/engine/gpu/` the WebGPU frame: rays, denoiser, FSR 3, hair, cloth, haze
 - `src/engine/rays/`, `src/engine/lighting/` what rays hit, the light probes, the WebGL2 passes
 - `src/engine/gpu/fabric.wgsl.ts` denim, rib, linen and the rest: threads, seams and stitching worked out in the shader, with no pictures of clothes
-- `src/air/` how aircraft fly, with nothing drawn: `node scripts/flight.mjs` holds each of the six against its class in twelve seconds
+- `src/air/` how aircraft fly, with nothing drawn: `node scripts/flight.mjs` holds each of the six against its class in twelve seconds, `freedom.mjs` rolls, loops and stalls them, `skin.mjs` looks for anything inside that shows outside, and `surfaces.mjs` reads how far each control is seen to move; `npm run test:flying` is all of it
 - `src/craft/` how they look, all from code, and the runway they start on
 - `src/town/` the town, the people, their faces, how they move and how they talk
 - `src/app/boats.ts` and `src/town/boats/` the boats, moored at the landing stage (*Places*): `PORT=5180 node scripts/boatcheck.mjs` drives all three

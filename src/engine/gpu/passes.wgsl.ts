@@ -53,8 +53,13 @@ fn lightHit(P: vec3f, n: vec3f) -> vec3f {
   let q = clamp(dot(F.keyColour.rgb, vec3f(0.33)), 0.12, 0.5); if (rnd() < q) { let a = rnd(); return near + keyLight(P, n, vec2f(a, rnd()), 260.0) / q; }
   let a = rnd(); let b = rnd(); return near + lampLight(P, n, vec3f(a, b, rnd())) / (1.0 - q);
 }
+/** What comes from a way with nothing near in it. High up the probes have only just been put down, and know nothing the sky does not. */
+fn beyond(e: vec3f, d: vec3f) -> vec3f { if (e.y < 160.0 && probeRing(e) >= 0) { return probeLight(e, d, 1.0); } return skyRadiance(d); }
+/** Inside a cabin or a flight deck: one more ray says how much of the sky, or of a lit seat, that place sees. */
+fn within(P: vec3f, n: vec3f) -> vec3f { let a = rnd(); let d = cosineDir(n, vec2f(a, rnd())); let h = trace(P, d, 12.0); if (!h.found) { return beyond(P + d * 12.0, d); } return emissionOf(h) + h.albedo * skyRadiance(vec3f(0.0, 1.0, 0.0)) * select(0.35, 0.06, indoors(h)); }
+fn lit(h: Hit, P: vec3f) -> vec3f { if (!indoors(h)) { return lightHit(P, h.normal); } let q = clamp(dot(F.keyColour.rgb, vec3f(0.33)), 0.12, 0.5); let near = within(P, h.normal); if (rnd() < q) { let a = rnd(); return near + keyLight(P, h.normal, vec2f(a, rnd()), 260.0) / q; } let a = rnd(); let b = rnd(); return near + lampLight(P, h.normal, vec3f(a, b, rnd())) / (1.0 - q); }
 /** The same with both asked: in a mirror a point is seen itself, and a guess between sun and lamps never quite settles. */
-fn lightSeen(P: vec3f, n: vec3f) -> vec3f { let near = probeLight(P + n * 0.25, n, 0.667) * open_; let a = rnd(); let b = rnd(); let c = rnd(); return near + keyLight(P, n, vec2f(a, b), 260.0) + lampLight(P, n, vec3f(b, c, a)); }
+fn lightSeen(P: vec3f, n: vec3f, inside: bool) -> vec3f { var near = vec3f(0.0); if (inside) { near = within(P, n); } else { near = probeLight(P + n * 0.25, n, 0.667) * open_; } let a = rnd(); let b = rnd(); let c = rnd(); return near + keyLight(P, n, vec2f(a, b), 260.0) + lampLight(P, n, vec3f(b, c, a)); }
 fn turned(u: vec2f, i: i32) -> vec2f { return fract(u + vec2f(f32(i) / F.topOffset.w, f32(i) * 0.61803399)); }
 /** Light in water: what lies on the bottom, dimmer and bluer the deeper it is, and the water's own glow. */
 fn grain2(p: vec2f) -> f32 { let i = floor(p); let f = fract(p); let u = f * f * (3.0 - 2.0 * f); let h = fract(sin(vec4f(dot(i, vec2f(12.99, 78.23)), dot(i + vec2f(1.0, 0.0), vec2f(12.99, 78.23)), dot(i + vec2f(0.0, 1.0), vec2f(12.99, 78.23)), dot(i + 1.0, vec2f(12.99, 78.23)))) * 43758.5); return mix(mix(h.x, h.y, u.x), mix(h.z, h.w, u.x), u.y); }
@@ -95,7 +100,7 @@ fn seaUnder(p: Pixel, v: vec2f) -> vec3f {
 fn fromBelow(p: Pixel) -> vec4f {
   let up = refract(p.view, p.N, 1.333); let sky = skyRadiance(vec3f(0.0, 1.0, 0.0)); let sun = F.keyColour.rgb * max(0.0, F.keyDir.y); let glow = (sun * 0.35 + sky) * vec3f(0.018, 0.075, 0.081);
   let r = normalize(reflect(p.view, p.N)); let h = trace(p.P + p.N * 0.05, r, 24.0); var back = glow; if (h.found) { let at = p.P + r * h.t; back = mix(glow, h.albedo * (sun * (0.4 + netOf(at.xz, F.air.w)) + sky) * exp(-max(0.0, -at.y) * DRINKS), exp(-h.t * DRINKS)); } if (dot(up, up) < 0.5) { return vec4f(back, 1.0 + min(h.t, 60.0)); }
-  let d = normalize(up); let c = saturate(dot(d, -p.N)); let k = pow(1.0 - c, 4.0); let m = trace(p.P - p.N * 0.05, d, 260.0); var over = min(skyRadiance(d), vec3f(6.0)) + min(F.keyColour.rgb * 160.0 * pow(saturate(dot(d, F.keyDir.xyz)), 700.0), vec3f(40.0)) * cloudOver(p.P); if (m.found) { over = min(m.albedo * lightSeen(p.P - p.N * 0.05 + d * m.t + m.normal * 0.02, m.normal) + emissionOf(m), vec3f(6.0)); }
+  let d = normalize(up); let c = saturate(dot(d, -p.N)); let k = pow(1.0 - c, 4.0); let m = trace(p.P - p.N * 0.05, d, 260.0); var over = min(skyRadiance(d), vec3f(6.0)) + min(F.keyColour.rgb * 160.0 * pow(saturate(dot(d, F.keyDir.xyz)), 700.0), vec3f(40.0)) * cloudOver(p.P); if (m.found) { over = min(m.albedo * lightSeen(p.P - p.N * 0.05 + d * m.t + m.normal * 0.02, m.normal, false) + emissionOf(m), vec3f(6.0)); }
   return vec4f(mix(over, back, k), 100.0);
 }
 fn under(p: Pixel, v: vec2f) -> vec3f {
@@ -117,8 +122,8 @@ fn direct(p: Pixel, i: i32) -> vec3f { let v = turned(p.u, i); if (p.water) { re
 fn bounced(p: Pixel, i: i32) -> vec4f { if (p.sea) { /* For the sea, what falls on its foam. */ let up = normalize(p.N + vec3f(0.0, 0.9, 0.0)); let a = turned(p.u, i); let k = keyLight(p.O, up, a, 400.0) + lampOnFoam(p, vec3f(fract(p.pick + f32(i) * 0.61803399 + 0.5), fract(a + 0.71))); return vec4f(k + probeLight(p.O + vec3f(0.0, 0.3, 0.0), vec3f(0.0, 1.0, 0.0), 0.667), 1.0); }
   if (p.water) { let d = trace(p.P + vec3f(0.0, 0.01, 0.0), vec3f(0.0, -1.0, 0.0), 0.6); return vec4f(vec3f(select(1.0, saturate((d.t - 0.01) / 0.5), d.found)), 1.0); }
   let v = turned(p.u, i); let reach = F.topScale.w; var q = fract(v.yx + vec2f(0.61, 0.17)); var N = p.N; var O = p.O; /* A leaf is lit on both its sides: every other ray asks behind it, and each stands for two. */ if (p.leaf) { q.x *= 2.0; if (q.x >= 1.0) { q.x -= 1.0; N = -N; O = p.P * 2.0 - O; } } let d = cosineDir(N, q); let h = trace(O, d, reach); var B: vec3f;
-  if (h.found) { B = min(h.albedo * lightHit(O + d * h.t + h.normal * 0.02, h.normal) + emissionOf(h), vec3f(6.0)); }
-  else { let e = O + d * reach; if (probeRing(e) >= 0) { B = probeLight(e, d, 1.0); } else { B = skyRadiance(d); } }
+  if (h.found) { let at = O + d * h.t + h.normal * select(0.02, 0.004, indoors(h)); B = min(h.albedo * lit(h, at) + emissionOf(h), vec3f(6.0)); }
+  else { B = beyond(O + d * reach, d); }
   if (p.leaf) { B *= 1.7; } return vec4f(B, clamp(h.t / reach, 0.0, 1.0));
 }
 fn glossy(p: Pixel) -> bool { return F.flags.z > 0.5 && p.coat.rough < select(0.4, 0.7, p.metal) && p.coat.glow == 0.0; }
@@ -136,7 +141,7 @@ fn mirrored(p: Pixel) -> vec4f {
     let H = normalize(F.keyDir.xyz - p.view); let lean = H.xz / max(H.y, 0.05) - N.xz / max(N.y, 0.2); if (F.keyDir.y > 0.0) { c += min(F.keyColour.rgb * 3.14 * exp(-dot(lean, lean) / (2.0 * s * s)) / (6.2832 * s * s) / (4.0 * pow(H.y, 4.0) * max(-p.view.y, 0.06)), vec3f(30.0)) * cloudOver(p.P); } return vec4f(c + lamps, 261.0); }
   if (!m.found) { // The sun itself, as wide as the surface makes it.
     let tight = select(mix(900.0, 90.0, saturate(p.coat.rough * 3.0)), clamp(2.0 / pow(p.coat.rough, 4.0), 24.0, 900.0), p.metal); let sun = F.keyColour.rgb * (tight * 0.5) * pow(saturate(dot(r, F.keyDir.xyz)), tight); return vec4f(min(skyRadiance(r), vec3f(6.0)) + min(sun, vec3f(select(14.0, 40.0, p.water))) * cloudOver(p.P), 261.0); }
-  return vec4f(lamps + mix(min(m.albedo * lightSeen(p.O + r * m.t + m.normal * 0.02, m.normal) + emissionOf(m), vec3f(6.0)), skyRadiance(normalize(vec3f(r.x, 0.03, r.z))), 1.0 - exp(-m.t * 0.0002)), 1.0 + m.t);
+  let at = p.O + r * m.t + m.normal * 0.02; return vec4f(lamps + mix(min(m.albedo * lightSeen(at, m.normal, indoors(m)) + emissionOf(m), vec3f(6.0)), skyRadiance(normalize(vec3f(r.x, 0.03, r.z))), 1.0 - exp(-m.t * 0.0002)), 1.0 + m.t);
 }`;
 const HEAD = `@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {\n  if (any(id.xy >= vec2u(F.size.xy))) { return; } let at = vec2i(id.xy); let vUv = (vec2f(id.xy) + 0.5) / F.size.xy;`;
 const traced = SURFACE_WGSL + RAYS_WGSL() + PIXEL;
@@ -174,13 +179,15 @@ export const RAYS_MIRROR = traced + /* wgsl */ `
 }`;
 
 /** The mirror's fourth number is two counts in one, whole and small enough for a half float to keep: bounce rays remembered (up to 63), and 64 times how many reflections are (up to 31; none, and it shows nothing). */
+/** How far off a point was a frame ago, seen from where the camera was then. Something that goes along with the camera was not where it is now: if going back with it leads to where the picture says it came from, it is part of that. */
+const WAS = "fn depthWas(P: vec3f, uv: vec2f, size: vec2f) -> f32 { let Q = (F.ride * vec4f(P, 1.0)).xyz; let c = F.prevVP * vec4f(Q, 1.0); if (length((c.xy / c.w * 0.5 + 0.5 - uv) * size) < 0.75) { return dot(F.prevDepthRow, vec4f(Q, 1.0)); } return dot(F.prevDepthRow, vec4f(P, 1.0)); }\n";
 const COUNTS = "fn counts(a: f32) -> vec2f { let i = u32(a + 0.5); return vec2f(f32(i & 63u), f32(i >> 6u)); }";
 /**
  * Where to look, before any ray: every pixel whose light is still being gathered (just come into view) gets its rays;
  * one that has settled gets one in four, and is back to all of them the frame its neighbourhood changes. Three lists
  * come out, tile by tile so that rays run beside their neighbours'. WebGL2 cannot write such a list.
  */
-export const AIM = SURFACE_WGSL + COUNTS + /* wgsl */ `
+export const AIM = SURFACE_WGSL + WAS + COUNTS + /* wgsl */ `
 var<workgroup> found: array<atomic<u32>, 3>; var<workgroup> start: array<u32, 3>;
 fn turn(at: vec2i) -> u32 { let a = array<u32, 4>(0u, 3u, 2u, 1u); return a[(at.x & 1) + (at.y & 1) * 2]; }
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) li: u32) {
@@ -190,7 +197,7 @@ fn turn(at: vec2i) -> u32 { let a = array<u32, 4>(0u, 3u, 2u, 1u); return a[(at.
     if (depth > 0.0) {
       let coat = decodeSurface(textureLoad(gColour, at, 0).a); let uv0 = (vec2f(at) + 0.5) / size; let m = textureLoad(gMotion, at, 0).zw; let uv = uv0 - m; var n = 0.0; var nb = 0.0; var stir = 1.0;
       if (F.flags.x < 0.5 && all(uv > vec2f(0.0)) && all(uv < vec2f(1.0))) {
-        let c = clamp(vec2i(floor(uv * size)), vec2i(0), vec2i(size) - 1); let was = dot(F.prevDepthRow, vec4f(worldAt(uv0, depth), 1.0));
+        let c = clamp(vec2i(floor(uv * size)), vec2i(0), vec2i(size) - 1); let was = depthWas(worldAt(uv0, depth), uv, size);
         if (abs(textureLoad(pBounce, c, 0).a - was) < 0.04 * was + 0.08 + 0.3 * length(m) * was) { n = textureLoad(pDirect, c, 0).a; nb = counts(textureLoad(pMirror, c, 0).a).x; stir = textureLoad(pStir, c, 0).r; }
       }
       let t = (turn(at) + u32(F.eye.w)) & 3u; let quarter = t == 0u; let half = (t & 1u) == 0u; let water = abs(coat.rough - ${WATER_ROUGH}) < 0.003; /* Waves move under a still camera: never settled. */ let metal = metalAt(textureLoad(gMotion, at, 0).xy); var gloss = F.flags.z > 0.5 && coat.rough < select(0.4, 0.7, metal) && coat.glow == 0.0;
@@ -255,7 +262,7 @@ fn cell(o: vec2i) -> u32 { let c = spot + o + ${reach}; return u32(c.y * ${w} + 
 }
 `; };
 const WORK = HEAD.replace(/^.*?\{/, "fn work(id: vec3u) {");
-export const joinWgsl = (shared: boolean): string => SURFACE_WGSL + RATE + COUNTS + /* wgsl */ `
+export const joinWgsl = (shared: boolean): string => SURFACE_WGSL + WAS + RATE + COUNTS + /* wgsl */ `
 fn inFrame(c: vec2i) -> vec2i { return clamp(c, vec2i(0), vec2i(F.size.xy) - 1); }
 ${shared ? block(2, [{ name: "nearD", type: "vec4f", read: "textureLoad(tDirect, c, 0)" }, { name: "nearR", type: "vec4f", read: "textureLoad(tMirror, c, 0)" }]) + WORK : HEAD}
   let size = F.size.xy; let raw = textureLoad(gDepth, at, 0); let m = textureLoad(gMotion, at, 0);
@@ -264,7 +271,7 @@ ${shared ? block(2, [{ name: "nearD", type: "vec4f", read: "textureLoad(tDirect,
   // At a lower rate only some pixels had a bounce ray this frame: the rest keep what they remember.
   let rated = F.low.z > 1.5 || smart; let lo = bounceLow(at); let b4 = textureLoad(tBounce, lo, 0); let got = all(bounceAt(lo) == at) && (!smart || b4.a > 0.5); var b = vec3f(0.0); if (got) { b = b4.rgb; }
   // How far away this point was from last frame's camera: what its memory should say.
-  let P = worldAt(vUv, raw); let was = dot(F.prevDepthRow, vec4f(P, 1.0));
+  let P = worldAt(vUv, raw); let was = depthWas(P, vUv - m.zw, size);
   // Something that moves by itself was not at this point last frame: its screen motion says so, and its depth then can only be guessed at.
   let coat = decodeSurface(textureLoad(gColour, at, 0).a); let water = abs(coat.rough - ${WATER_ROUGH}) < 0.003; let c4 = F.prevVP * vec4f(P, 1.0); let moves = length((vUv - heldAt(vUv, c4.xy / c4.w * 0.5 + 0.5) - m.zw) * size) > 0.75;
   let uv = vUv - m.zw; let p = uv * size - 0.5; let f = fract(p); let q = vec2i(floor(p)); var hd = vec4f(0.0); var hb = vec4f(0.0); var seen = 0.0; var ht = vec4f(0.0); var total = 0.0;

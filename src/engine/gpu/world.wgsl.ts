@@ -6,10 +6,11 @@ import { COUNTRY_WGSL, FAR_LAND } from "./country.wgsl.js";
 import { FABRIC_WGSL } from "./fabric.wgsl.js";
 import { CAR_SIDE, CAR_TOP, CAR_USE, CAR_WGSL } from "./car.wgsl.js";
 import { CRAFT_GLASS_FS, CRAFT_GLASS_VS, CRAFT_USE, CRAFT_WGSL } from "./craft.wgsl.js";
+import { GLYPHS_WGSL } from "./glyphs.js";
 import { BOAT, BOAT_USE, BOAT_WGSL } from "./boat.wgsl.js";
 import { GROWTH_WGSL, GUST_WGSL, LAWN } from "./grass.wgsl.js";
 import { HOLE, LEAFY, LETTERS, SEA, WEAR_WGSL, WORN } from "./surfaces.wgsl.js";
-import { EMISSION_WGSL, IN_LENS_WGSL, PROBES_WGSL, SKY_WGSL, SURFACE_WGSL } from "./light.wgsl.js";
+import { EMISSION_WGSL, IN_LENS_WGSL, PROBES_WGSL, RAYS_WGSL, SKY_WGSL, SURFACE_WGSL } from "./light.wgsl.js";
 import { seaLook } from "./sea.wgsl.js";
 import { WET_WGSL } from "./rain.wgsl.js";
 import { STEEL_USE, STEEL_WGSL } from "../../arms/steel.wgsl.js";
@@ -65,7 +66,7 @@ struct Out { @builtin(position) clip: vec4f, @location(0) tint: vec3f, @location
 ${o.posed ? FABRIC_WGSL : ""}${o.detail ? GROWTH_WGSL + COUNTRY_WGSL : ""}
 const SHELL = ${(o.shell ?? 0).toFixed(1)};
 ${o.posed ? "" : WEAR_WGSL + WET_WGSL}
-${o.moves ? CAR_WGSL + STEEL_WGSL + CRAFT_WGSL + BOAT_WGSL : ""}
+${o.moves ? GLYPHS_WGSL + CAR_WGSL + STEEL_WGSL + CRAFT_WGSL + BOAT_WGSL : ""}
 ${o.leaf ? GUST_WGSL : ""}
 /** Leaves in the wind: a crown leans over with the same gusts that cross the grass, its sprays nod a little out of step, and every leaf trembles. The rays' leaves stay still, so none goes further than they allow for. */
 ${o.leaf ? `fn swing(at: vec3f, l: vec2f, t: f32) -> vec3f { let blow = length(F.wind.xz); let d = F.wind.xz / max(blow, 0.01); let g = gustAt(at.xz, t); let ph = dot(at, vec3f(1.9, 1.3, 1.7)); let nod = sin(t * (1.5 + 0.3 * blow) + ph); let push = min(0.07, (0.008 + 0.06 * g * g) * (0.35 + blow * 0.62)); let shake = min(0.012, 0.0035 * blow) * (0.4 + g); return vec3f(d.x, -0.18, d.y) * push * (0.75 + 0.35 * nod) + vec3f(sin(t * 5.1 + ph * 3.0 + l.x * 9.0), sin(t * 4.3 + l.y * 9.0 + ph), sin(t * 4.7 + l.y * 7.0 - ph)) * shake; }` : ""}
@@ -112,14 +113,33 @@ struct Surface { @location(0) colour: vec4f, @location(1) motion: vec4f };
   if (more < 2 || more == 5 || more == 9${o.moves ? " || more >= 20" : ""}) { for (var i = 0; i < 4; i++) { let named = array<f32, 4>(0.531, 0.98, 0.8665, 0.0572)[i]; if (abs(rough - named) < 0.009) { rough = named + select(0.0125, -0.0125, i == 1); } } }
   return Surface(vec4f(sqrt(clamp(c, vec3f(0.0), vec3f(1.0))), encodeSurface(rough, g_)), vec4f(octEncode(n) + vec2f(select(0.0, METAL, metal), 0.0), (v.now.xy / v.now.w - v.was.xy / v.was.w) * 0.5));
 }`;
-export const GLASS = IN_LENS_WGSL + SKY_WGSL + PROBES_WGSL + NOISE_WGSL + WET_WGSL + /* wgsl */ `
+export const GLASS = IN_LENS_WGSL + RAYS_WGSL(160) + "\n" + NOISE_WGSL + WET_WGSL + /* wgsl */ `
 struct Out { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) n: vec3f, @location(2) own: vec3f, @location(3) @interpolate(flat) extra: vec4f };
 @vertex fn vs(@builtin(instance_index) i: u32, @location(0) pos: vec4f, @location(1) nrm: vec4f) -> Out { let M = matrices[i]; let kind = i32(M[0].w); var w = M[0].xyz * pos.x + M[1].xyz * pos.y + M[2].xyz * pos.z + M[3].xyz; var n = normalize(M[0].xyz) * nrm.x + normalize(M[1].xyz) * nrm.y + normalize(M[2].xyz) * nrm.z; var own = vec3f(0.0); var extra = vec4f(0.0); ${CRAFT_GLASS_VS}
   let c = F.drawVP * vec4f(w, 1.0); return Out(vec4f(c.x, -c.y, F.lens.x, c.w), w, n, own, extra); }
+/** What a pane that moves shows, looked for with a ray, or a car would drive down a street with nothing but sky in its windows. */
+fn shownIn(P: vec3f, r: vec3f) -> vec4f { let h = trace(P, r, 220.0); if (!h.found) { return vec4f(0.0); } let Q = P + r * h.t + h.normal * 0.02; return vec4f(emissionOf(h) + h.albedo * (probeLight(Q + h.normal * 0.25, h.normal, 0.667) + keyLight(Q, h.normal, vec2f(0.4, 0.3), 200.0)), 1.0); }
+/** How much of what it shows covers what is behind it; k: how far from looked at squarely. */
+fn shareOf(k: f32) -> f32 { return 0.05 + 0.7 * k * k * k * k * k; }
+/** Looked straight through, as from the seat, it shows a twentieth, and that is asked for once for every four pixels, before the glass is drawn: a picture of half the width and height (a card works on
+ *  whole groups of pixels, so leaving some of them out in place saves nothing). Kept with how far off the pane is, less than nought where the ray met only sky. */
+@fragment fn ask(v: Out) -> @location(0) vec4f {
+  let d = normalize(v.at - F.eye.xyz); let n = normalize(v.n); let at = vec2i(v.clip.xy) * 2; let end = vec2i(F.size.xy) - 1; var near = 1e9; for (var i = 0; i < 4; i++) { near = min(near, textureLoad(gDepth, min(at + vec2i(i & 1, i >> 1u), end), 0)); }
+  if (v.extra.x < 0.5 || v.extra.x > 1.5 || v.clip.z < near || shareOf(1.0 - abs(dot(d, n))) > 0.13) { discard; } let N = n * -sign(dot(d, n)); let c = shownIn(v.at + N * 0.02, reflect(d, N)); return vec4f(c.rgb, select(-1.0, 1.0, c.w > 0.5) * (F.lens.x / v.clip.z));
+}
+/** That picture where this pane is the one in it, between its four nearest; w under nought where it is not. */
+fn askedAt(p: vec2f, z: f32) -> vec4f {
+  let q = p * 0.5 - 0.5; let i = vec2i(floor(q)); let f = fract(q); let end = vec2i(textureDimensions(asked)) - 1; var sum = vec3f(0.0); var met = 0.0; var all_ = 0.0;
+  for (var k = 0; k < 4; k++) { let o = vec2i(k & 1, k >> 1u); let s = textureLoad(asked, clamp(i + o, vec2i(0), end), 0); if (abs(abs(s.w) - z) > 0.03 * z + 0.01) { continue; } let g = select(1.0 - f, f, o == vec2i(1)); let w = g.x * g.y + 1e-3; all_ += w; if (s.w > 0.0) { sum += s.rgb * w; met += w; } }
+  if (all_ < 0.05) { return vec4f(0.0, 0.0, 0.0, -1.0); } return vec4f(sum / max(met, 1e-4), met / all_);
+}
 @fragment fn fs(v: Out) -> @location(0) vec4f {
-  let size = length(fwidth(v.at)); let hidden = v.clip.z < textureLoad(gDepth, vec2i(v.clip.xy), 0) || inLens(v.clip.xy / F.size.xy) != (F.optic[2].w > 0.5); if (hidden) { discard; } let d = normalize(v.at - F.eye.xyz); ${CRAFT_GLASS_FS}
-  let n = normalize(v.n); let k = 1.0 - abs(dot(d, n)); let r = reflect(d, n * -sign(dot(d, n)));
-  var o = vec4f(skyRadiance(r) * 0.8, 0.05 + 0.7 * k * k * k * k * k);
+  let size = length(fwidth(v.at)); let hidden = v.clip.z < textureLoad(gDepth, vec2i(v.clip.xy), 0) || inLens(v.clip.xy / F.size.xy) != (F.optic[2].w > 0.5); let d = normalize(v.at - F.eye.xyz); let n = normalize(v.n); let k = 1.0 - abs(dot(d, n)); let N = n * -sign(dot(d, n)); let r = reflect(d, N); let share = shareOf(k);
+  if (hidden) { discard; } ${CRAFT_GLASS_FS}
+  var o = vec4f(skyRadiance(r) * 0.8, share); 
+  if (v.extra.x > 0.5) { let P = v.at + N * 0.02; var c = vec4f(0.0, 0.0, 0.0, -1.0); if (share < 0.12) { c = askedAt(v.clip.xy, (F.lens.x / v.clip.z)); } if (c.w < 0.0) { c = shownIn(P, r); } o = vec4f(mix(o.rgb, c.rgb, c.w), share);
+    // And the sun itself.
+    let g = pow(max(dot(r, F.keyDir.xyz), 0.0), 5000.0); if (g > 0.002 && F.keyDir.y > 0.0) { let s = F.keyColour.rgb * g * 260.0 * o.a * transmitted(P, F.keyDir.xyz, 260.0) * cloudOver(P); let a = min(1.0, o.a + g * 0.6); o = vec4f((o.rgb * o.a + s) / a, a); } }
   // On an aircraft the drops keep their places on the glass, cloud leaves a mist of them, and the air drives them back.
   if (v.extra.x > 0.5) { let wet = max(v.extra.y, 0.0); if (wet > 0.0 && size < 0.02) { let px = size * 0.5; let lies = abs(n.y) > 0.75; let q = select(vec2f(v.own.z + v.own.x, v.own.y), vec2f(v.own.x, -v.own.z), lies); var w = beads(q, px, wet * 0.9); let run = runs(vec2f(v.own.x * 1.3 + v.own.y, v.own.z), px, wet, v.extra.z); if (run.z > w.z) { w = run; } if (w.z > 0.0) { let through = normalize(d - vec3f(w.x, w.y, w.x) * 0.55); let rim = smoothstep(0.5, 1.0, length(w.xy)); o = mix(o, vec4f(skyRadiance(through) * (0.75 - 0.35 * rim), 0.22 + 0.40 * rim), w.z); } } return o; }
   // Rain on whichever side of it is out of doors. A drop bends what is behind it upside down: its foot shows the sky, its top the ground, and its edge is dark.

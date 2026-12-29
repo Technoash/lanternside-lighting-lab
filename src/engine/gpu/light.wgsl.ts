@@ -44,11 +44,13 @@ struct Frame {
   shot: vec4f,       // what is in focus: one over how far off it is (0, whatever is in the middle), how wide the lens is open; how much of the held picture shows; how dark
   sea: vec4f,        // how big the waves are, whether there is a sea, how far under it the camera is, and whether to forget what it carried
   seaAt: array<vec4f, 3>, seaWas: array<vec4f, 3>, // the three squares of water round the camera: corner, spacing, how far the sea is drawn; and a frame ago
+  ride: mat4x4f, // for whatever the camera goes along with: from where a point of it is to where that point was a frame ago
+  craft: vec4f, // how brightly its screens and its cabin's lamps shine
   flash: array<vec4f, 4>, // two lights that last a frame or two (gpu/fx.wgsl.ts): where, and how far they reach; how bright, and how soft close to
   optic: array<vec4f, 3>, // a scope's lens (gpu/optic.ts): its middle in the picture, half its width in heights of it; where it looks, now and a frame ago; how much it magnifies, now and then, 0, and whether this is the view through it
   dynPos: array<vec4f, ${MAX_DYNAMIC}>, dynDir: array<vec4f, ${MAX_DYNAMIC}>, dynColour: array<vec4f, ${MAX_DYNAMIC}>,
 };`;
-export const FRAME_FLOATS = 64 + 77 * 4 + 3 * 4 + 7 * 4 + 4 * 4 + 3 * 4 + MAX_DYNAMIC * 12;
+export const FRAME_FLOATS = 64 + 77 * 4 + 3 * 4 + 7 * 4 + 5 * 4 + 4 * 4 + 3 * 4 + MAX_DYNAMIC * 12;
 
 export const IN_LENS_WGSL = /* wgsl */ `// Inside a scope's lens the picture is larger about where the scope looks. \`onLens\` takes a place in the steady picture, the others one in the drawn picture, which is shaken by part of a pixel.
 fn onLens(uv: vec2f) -> bool { let d = (uv - F.optic[0].xy) * vec2f(F.size.z / F.size.w, 1.0); return F.optic[0].z > 0.0 && dot(d, d) < F.optic[0].z * F.optic[0].z; }
@@ -342,7 +344,9 @@ fn pickLamp(P: vec3f, N: vec3f, u: f32) -> Pick {
   return Pick(total > 2e-4, pick * total, L);
 }`;
 export const SHADE_WGSL = /* wgsl */ `
-fn emissionOf(h: Hit) -> vec3f { let a = f32(h.data >> 8u) / 255.0; let b = f32(h.data & 255u) / 255.0; if (h.kind == 2u) { return glowRadiance(a, b); } if (h.kind == 3u) { return paneRadiance(a, b); } return vec3f(0.0); }
+fn emissionOf(h: Hit) -> vec3f { let a = f32(h.data >> 8u) / 255.0; let b = f32(h.data & 255u) / 255.0; if (h.kind == 2u) { return glowRadiance(a, b); } if (h.kind == 3u) { return paneRadiance(a, b); } if (h.kind == 0u && h.data > 7u) { return select(vec3f(0.13, 0.19, 0.23) /* a screen is mostly black: this is its average */ * F.craft.x, vec3f(1.0, 0.86, 0.66) * F.craft.y, h.data == 9u); } return vec3f(0.0); }
+/** Inside something: what the light there is no probe is near enough to know (7: a lining or a seat, 8: a screen, 9: a cabin's lamp; craft/build.ts). */
+fn indoors(h: Hit) -> bool { return h.kind == 0u && h.data > 6u; }
 fn keyLight(P: vec3f, N: vec3f, u: vec2f, reach: f32) -> vec3f {
   if (dot(N, F.keyDir.xyz) <= 0.0 || F.keyDir.y < -0.02 || F.keyColour.r + F.keyColour.b < 1e-4) { return vec3f(0.0); }
   let d = coneDir(F.keyDir.xyz, u, F.horizon.w); return F.keyColour.rgb * max(0.0, dot(N, d)) * select(cloudOver(P), skyOpen(), reach == 300.0 /* a probe remembers for minutes: give it the day's share, not this moment's */) * transmitted(P, d, reach);

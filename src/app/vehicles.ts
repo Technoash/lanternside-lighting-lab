@@ -14,7 +14,7 @@ const lineAt = (l: number[][], s: number): { p: THREE.Vector3; h: number; end: b
 
 export class Car {
   readonly root = new THREE.Group(); private readonly movers: Mover[] = []; private readonly wheels: THREE.Group[] = []; heading = 0; speed = 0; private steer = 0; private slip = 0; private roll = 0; readonly up = new THREE.Vector3(0, 1, 0); /** Its lamps are switched on; `lit` is how far up they have come. */ lights = false; lit = 0; /** When its driver thinks it is dark, in degrees of sun either side of the usual: a street never lights up all at once. */ readonly dusk = (Math.random() + Math.random() - 1) * 3.2; private readonly skin: THREE.MeshStandardMaterial[] = []; /** What the middle of the car stands on. */ on: Tyre = "asphalt"; /** Slowing down. */ braking = false;
-  constructor(viewer: Viewer, parts: ReturnType<typeof makeCar>, private readonly rays: { body: Placed; wheel: Placed }, readonly paint: THREE.Color) {
+  constructor(private readonly viewer: Viewer, parts: ReturnType<typeof makeCar>, private readonly rays: { body: Placed; wheel: Placed }, readonly paint: THREE.Color) {
     const mover = (list: CarPart[], parent: THREE.Object3D): void => {
       const prev = { value: new THREE.Matrix4() }, meshes = list.map((p) => {
         const s = specOf(p.mat), make = (): THREE.MeshStandardMaterial => { const m = new THREE.MeshStandardMaterial({ color: s.class === CLASS.painted ? paint : new THREE.Color().setRGB(...s.colour), roughness: s.roughness, metalness: s.metalness }); patchSurface(m, { ...s, class: 0, car: parts.glass }, null, viewer.surface); return m; }, pair = { rays: make(), maps: make() };
@@ -24,8 +24,12 @@ export class Car {
       this.movers.push({ mesh: parent, prev, meshes });
     };
     { const all = new THREE.Box3(), high = new THREE.Box3(), p = new THREE.Vector3(); for (const l of parts.body) { const a = l.geometry.getAttribute("position"); for (let i = 0; i < a.count; i++) { p.fromBufferAttribute(a, i); if (Math.abs(p.x) > 0.95) continue; all.expandByPoint(p); if (p.y > 1.02) high.expandByPoint(p); } } const waist = 0.98, m = all.min, x = all.max; this.boxes.push([[m.x, 0, m.z], [x.x, waist, x.z]], [[high.min.x, waist, high.min.z], [high.max.x, high.max.y, high.max.z]]); }
+    this.glass = new THREE.Mesh(parts.panes.geometry, viewer.glassMaterial); this.glass.matrixAutoUpdate = this.glass.matrixWorldAutoUpdate = false; this.glass.userData.pane = [1, 0, 0]; this.pane = parts.panes.box; this.raised = parts.raised; this.seat = (list) => mover(list, this.board_);
     mover(parts.body, this.root); for (const w of WHEELS) { const g = new THREE.Group(); g.position.set(...w); this.root.add(g); this.wheels.push(g); mover(parts.wheel, g); }
   }
+  readonly glass: THREE.Mesh; private readonly pane: THREE.Matrix4; private readonly raised: number; private readonly seat: (list: CarPart[]) => void; private readonly board_ = new THREE.Group(); private driver: Placed | null = null;
+  /** Somebody gets in: they come once the bodies have loaded. */
+  board(who: { parts: CarPart[]; placed: Placed }): void { if (this.driver) return; this.driver = who.placed; this.board_.position.y = this.raised; this.root.add(this.board_); this.seat(who.parts); this.board_.updateMatrixWorld(true); this.movers[this.movers.length - 1]!.prev.value.copy(this.board_.matrixWorld); }
   /** What of it is in the way: the body, and the cabin above the waist. */ readonly boxes: [number[], number[]][] = [];
   setMode(mode: Mode): void { for (const m of this.movers) for (const x of m.meshes) x.material = (x.userData.pair as Record<Mode, THREE.Material>)[mode]; }
   drive(dt: number, throttle: number, turn: number, brake: boolean, town: Town): void {
@@ -52,8 +56,9 @@ export class Car {
     /* How far the air has pushed the rain back over it. */ this.slip = (this.slip + Math.max(0, Math.abs(this.speed) - 2) * 0.05 * dt) % 900; for (const m of this.skin) { m.emissive.setRGB(this.lit, this.braking ? 1 : 0, this.speed < -0.15 ? 1 : 0); m.userData.slip = this.slip; }
   }
   /** Remember where everything was, then move it: the motion buffer is the difference. */
-  commit(first: boolean): void { for (const m of this.movers) m.prev.value.copy(m.mesh.matrixWorld); this.root.updateMatrixWorld(true); if (first) for (const m of this.movers) m.prev.value.copy(m.mesh.matrixWorld); }
-  instances(): Instance[] { const colour = pack565(this.paint.r, this.paint.g, this.paint.b); return this.movers.map((m, i) => ({ structure: i ? this.rays.wheel : this.rays.body, matrix: m.mesh.matrixWorld, colour })); }
+  commit(first: boolean): void { for (const m of this.movers) m.prev.value.copy(m.mesh.matrixWorld); this.root.updateMatrixWorld(true); if (first) for (const m of this.movers) m.prev.value.copy(m.mesh.matrixWorld); this.glass.visible = this.root.visible; this.glass.matrixWorld.multiplyMatrices(this.root.matrixWorld, this.pane); const w = this.glass.userData.pane as number[]; w[1] = this.viewer.settings.rain ?? 0; w[2] = this.slip; }
+  /** From where it is to where it was a frame ago. */ back(out: THREE.Matrix4): void { const m = this.movers[0]!; out.copy(m.mesh.matrixWorld).invert().premultiply(m.prev.value); }
+  instances(): Instance[] { const colour = pack565(this.paint.r, this.paint.g, this.paint.b); return this.movers.map((m, i) => ({ structure: m.mesh === this.board_ ? this.driver! : i ? this.rays.wheel : this.rays.body, matrix: m.mesh.matrixWorld, colour })); }
   /** Its lamps as points for whoever is far off and high up (gpu/points.ts), into `to` from point `n` on; how many there are then. A head lamp is bright along its beam and little to the side of it, a tail lamp is seen from behind. */
   far(eye: THREE.Vector3, to: Float32Array, n: number): number {
     if (!this.lit) return n; const c = -Math.sin(this.heading), k = -Math.cos(this.heading), P = this.root.position, x = eye.x - P.x, y = eye.y - P.y, z = eye.z - P.z, d = Math.max(1, Math.hypot(x, y, z)), front = ((x * c + z * k) / d); const head = front > 0 ? 1.2 + 26 * front ** 6 : 0, tail = front < 0.2 ? (this.braking ? 5 : 1.6) * Math.min(1, 0.4 - front) : 0;

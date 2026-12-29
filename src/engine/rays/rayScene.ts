@@ -11,8 +11,8 @@ const TOP_ROWS = 14;
 const NODES_PER_ROW = WIDTH / 2;
 const INSTANCES_PER_ROW = 256;
 /** Two rows of them. */ const MAX_MOVERS = INSTANCES_PER_ROW * 2;
-const TRI_ROWS = 3264;
-const NODE_ROWS = 704;
+const TRI_ROWS = 3776;
+const NODE_ROWS = 768;
 export interface Placed { root: number; quant: Quant; nodeRow: number; nodeRows: number; triRow: number; triRows: number; triangles: number }
 export interface Instance { structure: Placed; matrix: THREE.Matrix4; colour?: number; /** Whose skirt, or leg inside one, this is: 1 for the first person. That cloth's own rays pass it by (`leave` in gpu/light.wgsl.ts). */ within?: number }
 
