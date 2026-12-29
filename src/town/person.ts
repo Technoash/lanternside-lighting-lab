@@ -38,7 +38,7 @@ export const solid = (P: Float32Array, I: Uint32Array, colour: (t: number) => [n
 export class Person {
   readonly root = new THREE.Group(); body!: File<BodyHead>; hair!: Hair; readonly bones = Array.from({ length: BONES }, () => new THREE.Matrix4()); readonly at = new THREE.Vector3(); yaw = 0; readonly speed = new THREE.Vector3(); readonly eyes = new THREE.Vector3();
   private pieces: { placed: Placed; bone: number }[] = []; private locks: { placed: Placed; bone: number }[] = []; private readonly placed = new Map<string, { placed: Placed; bone: number }[]>(); private t = 0; private readonly look = new THREE.Vector2(); /** How far the head has turned after the eyes: sideways, and down. */ get turned(): THREE.Vector2 { return this.both.copy(this.look).add(this.left); } private readonly both = new THREE.Vector2(); private readonly left = new THREE.Vector2(); private heed = 0.92; jumped = true;
-  private readonly ground: Ground;
+  private readonly ground: Ground; /** Something that has hold of them and says how they sit (ride.ts). `full`: they do not walk at all. */ ride: { readonly full: boolean; pose(dt: number, J: THREE.Vector3[], Q: THREE.Quaternion[], gaze: { x: number; y: number }): void; /** The pedal under a foot, and how surely the foot is on it. */ tread(k: number, out: THREE.Vector3): number } | null = null;
   constructor(readonly who: number, readonly sex: "f" | "m", private readonly town: Town, private readonly rays: RayScene, private readonly lib: Library, ground?: Ground) { this.ground = ground ?? { under: (p, from, reach) => { const h = town.floor(p.x, p.z, from, reach); if (h) this.on = h.mat; return h ? h.y : null; }, ahead: (p, d, reach, n) => { const h = town.block(p, d, reach, false, this); if (!h || Math.abs(h.normal.y) >= 0.6) return null; n?.copy(h.normal); return h.distance; }, apart: (p, v, dt) => town.apart(p, v, dt, this) }; this.root.matrixAutoUpdate = false; this.t = who * 3.7; }
   /** Each leg's middle and width at STATIONS heights, at rest, and the bone that carries it. */ private shape: Station[][] = [];
   /** What is on the feet: a pair is a mesh of its own in every body file, and the feet themselves show in two of the three. */
@@ -120,7 +120,7 @@ export class Person {
   }
   /** One frame on. `gaze` is where the eyes point, so the head can go part of the way with them. */
   step(dt: number, gaze: { x: number; y: number }): void {
-    const w = this.walker, S = this.body.head.skeleton; w.step(dt); this.at.copy(w.at); this.yaw = w.yaw; this.speed.copy(w.vel); this.t += dt; const p = w.shown; for (let b = 0; b < BONES; b++) this.L[b]!.fromArray(p.local as unknown as number[], b * 4).normalize();
+    const w = this.walker, S = this.body.head.skeleton; if (!this.ride?.full) w.step(dt); this.at.copy(w.at); this.yaw = w.yaw; this.speed.copy(w.vel); this.t += dt; const p = w.shown; for (let b = 0; b < BONES; b++) this.L[b]!.fromArray(p.local as unknown as number[], b * 4).normalize();
     const s = w.swim, swims = Boolean(s?.on); if (swims) { this.swimming(dt, s!); this.settle(dt, true); return; } if (this.wasIn) for (const f of this.planted) { f.on = false; f.step = f.tip = f.back = 0; f.floor = this.at.y; f.off.set(0, 0, 0); }
     if (this.sex === "m") this.manly();
     this.look.x += (THREE.MathUtils.clamp(gaze.x, -0.9, 0.9) * 0.55 - this.look.x) * (1 - Math.exp(-3.4 * dt)); this.look.y += (-gaze.y * 0.5 - this.look.y) * (1 - Math.exp(-3.4 * dt)); // Standing, a head goes where its owner is looking, not where the recorded one did.
@@ -128,7 +128,7 @@ export class Person {
     for (const [b, k] of [[3, 0.4], [4, 0.6]] as const) this.L[b]!.premultiply(this.nod.setFromEuler(E1.set(k * (this.look.y + this.beat * 0.09 - sy * level), k * (this.look.x - sx * this.heed), 0, "YXZ")));
     { const c = Math.cos(this.yaw), s = Math.sin(this.yaw); this.J[0]!.set(this.at.x + p.px * c + p.pz * s, this.at.y + S[0]!.at[1] + p.hip - this.sink, this.at.z - p.px * s + p.pz * c); } this.Q[0]!.setFromAxisAngle(UP, this.yaw).multiply(this.L[0]!); this.fk();
     // Feet: one that is down stays where it came down, on whatever is there; the hips give a little so both can reach.
-    let deep = 0; if (dt > 0) for (const k of [0, 1]) { const f = this.planted[k]!, leg = k ? 16 : 13, toe = this.carried(leg + 2, this.body.head.sole[k]![1]!, P1), heel = this.carried(leg + 2, this.body.head.sole[k]![0]!, P2), down = !w.loose && !w.act && (w.idle || ((p.feet >> k) & 1) === 1), low = Math.min(toe.y, heel.y), lift = low + this.sink - this.at.y;
+    let deep = 0; if (dt > 0 && !this.ride?.full) for (const k of [0, 1]) { const f = this.planted[k]!, leg = k ? 16 : 13, toe = this.carried(leg + 2, this.body.head.sole[k]![1]!, P1), heel = this.carried(leg + 2, this.body.head.sole[k]![0]!, P2), down = !w.loose && !w.act && (w.idle || ((p.feet >> k) & 1) === 1), low = Math.min(toe.y, heel.y), lift = low + this.sink - this.at.y;
       // What it is over: the higher of its ball and its middle, for toes can hang over an edge but not go into it; and, swinging, whatever it is about to be over.
       const under = (p: THREE.Vector3, on: number): number | null => (w.loose ? null : this.ground.under(P3.copy(p).addScaledVector(P4.set(Math.sin(this.yaw), 0, Math.cos(this.yaw)), on), this.at.y + 0.5, 1.1)), swing = down || !dt ? 0 : THREE.MathUtils.clamp((Math.hypot(toe.x - f.last.x, toe.z - f.last.z) / dt) * 0.06, 0, 0.16), other = this.planted[1 - k]!; let back = 0;
       // At a walk, one step at a time: never set down more than a step above the other foot, but short of the edge instead.
@@ -143,6 +143,7 @@ export class Person {
       if (f.tip > 0.005) { const ball = P3.copy(toe).sub(ankle).add(V2.set(Math.sin(this.yaw) * f.back, 0, Math.cos(this.yaw) * f.back)), turn = Q1.setFromAxisAngle(V1.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw)), f.tip); to.add(ball).sub(ball.applyQuaternion(turn)); this.Q[leg + 2]!.premultiply(turn); }
       deep = Math.max(deep, short()); this.reach(leg, to, 1); }
     this.sink += ((w.loose ? 0 : Math.min(0.3, deep)) - this.sink) * (1 - Math.exp(-10 * dt)); this.still += ((w.idle && !w.act ? 1 - w.speaking : 0) - this.still) * (1 - Math.exp(-5 * dt)); if (w.act !== "climb") for (const k of [0, 1] as const) this.arm(k); if (s && s.depth > 0.5 && !w.act) this.wading(dt, s); if (w.grip > 0.01) for (const k of [0, 1]) this.reach(k ? 10 : 6, w.hands[k]!, w.grip);
+    this.ride?.pose(dt, this.J, this.Q, gaze);
     this.settle(dt, false);
   }
   /** Whatever moved them: melt what a change between walking and swimming would make jump, and say where every bone is. */
@@ -198,7 +199,7 @@ export class Person {
   /** The bones for the card, then the shape of each leg, for a skirt to fall round. */
   write(out: Float32Array): void {
     this.feel();
-    this.bones.forEach((m, i) => out.set(m.elements, (this.who * BONES + i) * 16)); const on = this.inSkirt; this.shape.forEach((leg, i) => leg.forEach((s, k) => { const o = (2 * BONES + this.who * STATIONS / 2) * 16 + (i * STATIONS + k) * 4; V.set(s.at[0], s.at[1], s.at[2]).applyMatrix4(this.bones[s.bone]!); out.set([V.x, V.y, V.z, on ? s.wide : 0], o); }));
+    this.bones.forEach((m, i) => out.set(m.elements, (this.who * BONES + i) * 16)); const on = this.inSkirt; this.shape.forEach((leg, i) => leg.forEach((s, k) => { const o = (2 * BONES + this.who * STATIONS / 2) * 16 + (i * STATIONS + k) * 4; V.set(s.at[0], s.at[1], s.at[2]).applyMatrix4(this.bones[s.bone]!); let wide = s.wide; /* A long skirt has to clear the shoe on its pedal too, however high that comes; and the card asks the lowest places only of the lowest cloth. So the ankle and the shoe move up the list. */ if (k >= STATIONS - 3 && this.ride) { const t = this.ride.tread(i, P1); if (t > 0) { const e = leg[STATIONS - 1]!; P2.set(e.at[0], e.at[1], e.at[2]).applyMatrix4(this.bones[e.bone]!); const far = (k - STATIONS + 3) / 2; V.lerp(P2.lerp(P1, far), t); wide += (Math.max(e.wide, 0.062 * Math.min(1, far * 2)) - wide) * t; } } out.set([V.x, V.y, V.z, on ? wide : 0], o); }));
     out.set(this.under, (2 * BONES + STATIONS + this.who) * 16);
   }
 }

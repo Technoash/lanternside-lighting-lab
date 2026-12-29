@@ -74,6 +74,10 @@ const splash = (seed: number): Samples => (rate) => { const r = random(seed), d 
 /** A thong's sole coming back up to the heel. */
 const flip = (seed: number): Samples => (rate) => { const r = random(seed), d = blank(rate, 0.12); ring(d, rate, 0, pitch(r, 240, 330), 0.007, 0.5, 0.001); hiss(d, rate, r, 500, 3800, (t) => 1.1 * smoothstep(t / 0.0012) * Math.exp(-t / 0.008)); return close(d, rate); };
 /** Both feet and all of somebody's weight. */
+/** A thumb bell: a gear inside flicks the striker round, so it is struck again and again and then left to ring. The dome is not quite round, so each note is two and beats. */
+const bell = (seed: number): Samples => (rate) => { const r = random(seed), d = blank(rate, 1.7), blows = 5 + Math.floor(r() * 3); let at = 0; for (let k = 0; k < blows; k++) { const last = k === blows - 1, hard = 0.55 + 0.45 * r(); for (const [hz, long, loud] of [[2143, 0.30, 0.5], [2151, 0.27, 0.4], [4610, 0.17, 0.42], [4633, 0.15, 0.3], [7480, 0.07, 0.2]] as const) ring(d, rate, at, hz, last ? long : long * 0.5, loud * hard * 0.4, 0.00004); at += between(r, 0.034, 0.046) + k * 0.004; } return close(d, rate, 0.2); };
+/** A sprung stand going over: a clack of steel on steel, and the bicycle settling on it. */
+const stand = (seed: number): Samples => (rate) => { const r = random(seed), d = blank(rate, 0.4); for (const [hz, long, loud] of [[860, 0.012, 0.6], [2240, 0.010, 0.5], [3900, 0.006, 0.35]] as const) ring(d, rate, 0, hz * between(r, 0.95, 1.05), long, loud, 0.0001); const t = between(r, 0.09, 0.13); ring(d, rate, t, between(r, 150, 210), 0.02, 0.6, 0.002); ring(d, rate, t, between(r, 1250, 1500), 0.014, 0.2, 0.0004); hiss(d, rate, r, 900, 5000, (s) => 0.5 * smoothstep(s / 0.0008) * Math.exp(-s / 0.006)); return close(d, rate, 0.05); };
 const thud = (seed: number): Samples => (rate) => { const r = random(seed), d = blank(rate, 0.34); ring(d, rate, 0, between(r, 58, 72), 0.05, 1, 0.004); ring(d, rate, between(r, 0.006, 0.02), between(r, 98, 122), 0.03, 0.7, 0.003); hiss(d, rate, r, 180, 1500, (t) => 0.7 * smoothstep(t / 0.004) * Math.exp(-t / 0.024)); return close(d, rate, 0.05); };
 
 // ---- Cloth ----
@@ -95,5 +99,5 @@ export function recipes(): Map<string, Samples> {
   const all = new Map<string, Samples>(); let seed = 1000; const put = (name: string, takes: number, make: (seed: number) => Samples): void => { for (let k = 0; k < takes; k++) all.set(`${name}.${k}`, make(++seed)); };
   for (const s of SHOES) for (const f of FLOORS) { put(`heel.${s}.${f}`, TAKES, (n) => fall(n, s, f, false)); put(`toe.${s}.${f}`, TAKES, (n) => fall(n, s, f, true)); }
   for (const t of TOPS) { put(`grit.${t}`, TAKES + 2, (n) => grit(n, t)); put(`scuff.${t}`, TAKES, (n) => scuff(n, t)); }
-  put("splash", 6, splash); put("flip", TAKES, flip); put("thud", 3, thud); for (const c of CLOTHS) put(`cloth.${c}`, 5, (n) => swish(n, c)); for (let k = 0; k < BIRDS; k++) all.set(`bird.${k}`, song(3000 + k)); return all;
+  put("splash", 6, splash); put("flip", TAKES, flip); put("thud", 3, thud); put("bell", 3, bell); put("stand", 3, stand); for (const c of CLOTHS) put(`cloth.${c}`, 5, (n) => swish(n, c)); for (let k = 0; k < BIRDS; k++) all.set(`bird.${k}`, song(3000 + k)); return all;
 }

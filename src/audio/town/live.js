@@ -203,4 +203,28 @@ class Air extends Live {
     return true;
   }
 }
-for (const [name, made] of Object.entries({ Rain, Wind, Sea, Under, Hum, Engine, Road, Passing, Air })) registerProcessor(`town-${name.toLowerCase()}`, made);
+/**
+ * A bicycle, all in one: narrow tyres, a chain with something pulling on it, the pawls of a free wheel, pads on rims.
+ * `pedal`: turns of the cranks a second. `coast`: pawls a second that drop, which is how fast the wheel runs ahead of its sprocket.
+ */
+class Bike extends Live {
+  static get parameterDescriptors() { return [k("speed", 0, 0, 30), k("rough", 0.06, 0, 1), k("loose", 0, 0, 1), k("soft", 0, 0, 1), k("wet", 0, 0, 1), k("pedal", 0, 0, 4), k("effort", 0, 0, 1), k("coast", 0, 0, 200), k("brake", 0, 0, 1), k("skid", 0, 0, 1)]; }
+  constructor() { super(); this.y = this.z = this.x = this.s = 0; this.g = this.w = this.r = this.q = this.c = 0; this.rub = new Filter(900, 1.2); this.cry = new Filter(1150, 22); this.drag = new Filter(700, 0.9); this.run_ = new Filter(3400, 1.1); this.wild = new Drift(this.dice, 5); this.sway = new Drift(this.dice, 1.3); this.knocks = new Knocks(40); this.link = this.pawl = 0; this.turn = 0; this.odd = 0; this.gone = 0; this.next = 0.1; this.due = 0; }
+  process(_, [out], p) {
+    if (!this.on) return false; const d = out[0], { dice, knocks } = this, dt = 128 / sampleRate, v = p.speed[0], rough = p.rough[0], loose = p.loose[0], soft = p.soft[0], wet = p.wet[0], on = smooth((v - 0.15) / 1.2), far = v / 6, pedal = p.pedal[0], brake = p.brake[0], skid = p.skid[0];
+    // Tyres: a soft hiss that opens up with speed, rounder on rough ground, and thrown water on wet.
+    const a = slope(clamp((520 + 190 * v) * (1 - 0.45 * soft), 300, 3200)), b = slope(90 + 60 * (1 - rough)), g = on * far ** 1.25 * (0.52 + 0.9 * rough + 0.5 * loose) * gainOf(this.sway.next() * 0.8), w = on * far ** 1.7 * wet * (1 - 0.7 * soft) * 0.32, e = slope(2400);
+    // Pads: a rub that comes round with the rim, and in the wet a cry on top of it near the end.
+    this.turn += v / 2.18 * dt; const round = 0.75 + 0.25 * Math.sin(TAU * this.turn), r = brake * on * round * (0.17 + 0.08 * wet), q = Math.max(0, brake - 0.45) * wet * on * smooth(1.6 - v / 5) * round * 1.5, c = smooth(pedal / 0.5) * (0.014 + 0.026 * p.effort[0]); this.rub.set(620 + 90 * Math.min(v, 9), 1.1); this.cry.set(1120 + 26 * this.wild.next() + 14 * v, 24); this.drag.set(640 + 30 * v, 0.9);
+    const G = (g - this.g) / 128, W = (w - this.w) / 128, R = (r - this.r) / 128, Q = (q - this.q) / 128, C = (c - this.c) / 128, K = (skid * on * 1.0 - this.s) / 128; let y = this.y, z = this.z, x = this.x;
+    for (let i = 0; i < 128; i++) { const n = dice.white(); y += (n - y) * a; z += (y - z) * b; x += (n - x) * e; this.g += G; this.w += W; this.r += R; this.q += Q; this.c += C; this.s += K; this.rub.run(n); this.cry.run(n); this.drag.run(n); this.run_.run(n); d[i] = (y - z) * this.g * 2.2 + (n - x) * this.w + this.rub.band * this.r + this.cry.band * this.q * 2 + this.drag.band * this.s + this.run_.band * this.c; } this.y = y; this.z = z; this.x = x;
+    // Each link sits down on the ring: twenty-one pairs a turn, none quite like the last.
+    if (pedal > 0.05) { this.link += pedal * 21 * dt; while (this.link > 1) { this.link -= 1; knocks.hit(0, Math.floor(dice.any() * 128), dice.pitch(2300, 4300), 0.0016, (0.09 + 0.16 * p.effort[0]) * dice.between(0.4, 1)); } }
+    // Two pawls, one a little louder: tick, tock, close together at speed.
+    if (p.coast[0] > 0.5) { this.pawl += p.coast[0] * dt; while (this.pawl > 1) { this.pawl -= 1; this.odd ^= 1; const at = clamp(Math.floor((1 - this.pawl / Math.max(1e-6, p.coast[0] * dt)) * 128), 0, 127), loud = (this.odd ? 0.62 : 0.48) * dice.between(0.85, 1.1); knocks.hit(0, at, 3650 * dice.between(0.985, 1.015), 0.0022, loud); knocks.hit(0, at, 6100 * dice.between(0.98, 1.02), 0.0012, loud * 0.6); } }
+    if (rough > 0.25 && on > 0) { this.gone += v * dt; if (this.gone > this.next) { this.gone = 0; this.next = dice.between(0.05, 0.11); const hard = on * rough * far * 1.3; knocks.hit(0, Math.floor(dice.any() * 128), dice.pitch(95, 210), 0.012, hard * dice.between(0.5, 1)); /* Mudguards and bell answer. */ knocks.hit(0, Math.floor(dice.any() * 128), dice.pitch(1300, 2900), 0.006, hard * 0.13 * dice.any()); } }
+    if (loose > 0.2 && on > 0) { this.due -= dt * loose * Math.min(260, 20 + v * 40); while (this.due < 0) { this.due -= Math.log(dice.any() + 1e-9); knocks.hit(0, Math.floor(dice.any() * 128), dice.pitch(1100, 5200), dice.between(0.0006, 0.0025), on * loose * Math.sqrt(far) * dice.any() ** 3); } }
+    knocks.add(out, 1); return true;
+  }
+}
+for (const [name, made] of Object.entries({ Bike, Rain, Wind, Sea, Under, Hum, Engine, Road, Passing, Air })) registerProcessor(`town-${name.toLowerCase()}`, made);

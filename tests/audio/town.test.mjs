@@ -57,3 +57,10 @@ test("being somewhere else at once leaves nothing broken behind", () => { const 
 test("what lies about: leaves on the side the tree is, the sea where the ground stops, soft under grass", () => {
   const land = boxes([[[-200, -1, -40], [200, 0, 200], "grass"]]), a = new Around([{ x: 8, y: 0, z: 8, wide: 4, tall: 9 }], (m) => m, () => true); for (let i = 0; i < 1200; i++) { a.step(ear, 1 / 60); a.feel((o, d, far) => land.cast(o, d, far)); } const south = a.leaves[3]; assert.ok(south > 0.2 && a.leaves[0] < south / 3 && a.leaves[1] < south / 3, `${a.leaves}`); assert.ok(a.shore > 38 && a.shore < 48, `${a.shore}`); assert.ok(a.sea[1] > 0.3 && a.sea[0] < 0.1, `${a.sea}`); assert.ok(a.soft.every((x) => x > 0.9) && a.hard.every((x) => x < 0.2), `${a.soft} ${a.hard}`);
 });
+
+// After the rest, so that theirs fall on the same dice as before.
+test("a bicycle: at its level, silent standing, clicks when it coasts, and no control makes it jump", async () => {
+  near(await level("bike", {}, 6, { speed: 6, pedal: 1, effort: 0.5 }), -12, 2, "bicycle"); assert.ok((await level("bike", {}, 3, { speed: 0 })) < -75); let was = -200; for (const speed of [1.5, 3, 6, 10]) { const l = await level("bike", {}, 6, { speed }); assert.ok(l > was + 2, `${speed}: ${l} after ${was}`); was = l; }
+  const d = settled((await S.play("bike", {}, 4, { speed: 3, coast: 25 }))[0]), roll = settled((await S.play("bike", {}, 4, { speed: 3 }))[0]); assert.ok(S.crest(d) > S.crest(roll) + 4, `${S.crest(d)} against ${S.crest(roll)}`); const a = S.again(settled((await S.play("bike", {}, 45, { speed: 6, pedal: 1, effort: 0.5 }))[0], 1), 1.5); assert.ok(a.wave < 0.2, `${a.wave}`);
+  for (const [k, hi, more] of [["speed", 9, {}], ["brake", 1, { speed: 5, wet: 1 }], ["skid", 1, { speed: 6 }]]) for (const up of [true, false]) { const at = (v) => S.play("bike", {}, 3, { ...more, [k]: v }), [d] = await at((t) => (t < 1.5 === up ? 0 : hi)), calm = Math.max(S.jump((await at(0))[0].slice(24000)), S.jump((await at(hi))[0].slice(24000))); assert.ok(S.jump(d.slice(1.49 * RATE, 1.6 * RATE)) < calm * 1.6 + 0.004, k); assert.ok(S.peak(d) <= 4); }
+});

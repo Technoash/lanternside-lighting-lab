@@ -4,6 +4,7 @@ import { BASE, Follow } from "./follow.js";
 import { Pad } from "./pad.js";
 import type { Car } from "./vehicles.js";
 import type { Person } from "../town/person.js";
+import type { Bikes } from "./bike.js";
 export type Move = "drive" | "walk" | "fly" | "her" | "him";
 const DOWN = new THREE.Vector3(0, -1, 0);
 export class Controls {
@@ -39,13 +40,14 @@ export class Controls {
     const step = f.multiplyScalar(go).addScaledVector(s, side); if (step.lengthSq() > 0) { step.normalize(); for (const axis of [new THREE.Vector3(step.x, 0, 0), new THREE.Vector3(0, 0, step.z)]) { const l = axis.length() * (fast ? 5.5 : 2.4) * dt; if (l < 1e-6) continue; const d = axis.normalize(); if (![-0.25, -1.1].some((y) => { const h = town.block(cam.position.clone().setY(cam.position.y + y), d, l + 0.3); return h && Math.abs(h.normal.y) < 0.6; })) cam.position.addScaledVector(d, l); } }
     const g = town.cast(cam.position, DOWN, 40); if (g) { const gap = g.distance - 1.66; if (gap > 0.25) { this.vy -= 12 * dt; cam.position.y += Math.max(this.vy * dt, -gap); } else { this.vy = 0; cam.position.y -= gap * Math.min(1, dt * 14); } }
   }
+  /** Bicycles about, for whoever is walked to get on. */ bikes: Bikes | null = null;
   private readonly want = new THREE.Vector3(); private readonly by = new THREE.Vector3(); private held = false;
   /** Walk one of the people about, seen from behind; whoever is not being walked stands. */
   act(dt: number, cam: THREE.PerspectiveCamera, people: Person[], town: Town): void {
     const k = this.mode === "her" ? 0 : this.mode === "him" ? 1 : -1; for (const p of people) if (p.who !== k) { p.walker.want.set(0, 0, 0); p.walker.rise = 0; }
     const p = people[k]; if (!p) return; /* The aim may have been set from outside. */ this.follow.yaw = this.yaw; this.follow.pitch = this.pitch; const go = this.go(), side = this.side(), fast = this.fast, yaw = this.yaw, f = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)), s = new THREE.Vector3(-f.z, 0, f.x);
     /* A stick walks when it is pushed a little and jogs when it is pushed right over. */ const push = Math.hypot(this.pad.move.x, this.pad.move.y), easy = push > 0.02 && !this.keys.size ? (push < 0.8 ? 0.7 + 0.7 * push : 3) : 1.25;
-    this.want.copy(f).multiplyScalar(go).addScaledVector(s, side); if (this.want.lengthSq() > 0) this.want.normalize().multiplyScalar(fast ? (k ? 5.4 : 4.9) : easy); p.walker.want.copy(this.want); /* In water the jump is up, and there is a way down. */ p.walker.rise = Math.max(-1, Math.min(1, (this.keys.has("Space") || this.pad.held.has("a") ? 1 : 0) - (this.keys.has("KeyQ") ? 1 : 0) - (this.pad.rt > 0.3 ? 1 : 0))); const space = this.keys.has("Space") || this.pad.held.has("a"); if (space && !this.held) p.walker.jump(dt || 1 / 60); this.held = space;
+    this.want.copy(f).multiplyScalar(go).addScaledVector(s, side); if (this.want.lengthSq() > 0) this.want.normalize().multiplyScalar(fast ? (k ? 5.4 : 4.9) : easy); const space = this.keys.has("Space") || this.pad.held.has("a"); if (this.bikes?.act(dt, p, { go, side, fast: fast, yaw, space, lt: this.pad.lt, rt: this.pad.rt, want: this.want, keys: this.keys, held: this.pad.held }, cam, this.follow)) { this.held = space; this.yaw = this.follow.yaw; this.pitch = this.follow.pitch; return; } p.walker.want.copy(this.want); /* In water the jump is up, and there is a way down. */ p.walker.rise = Math.max(-1, Math.min(1, (this.keys.has("Space") || this.pad.held.has("a") ? 1 : 0) - (this.keys.has("KeyQ") ? 1 : 0) - (this.pad.rt > 0.3 ? 1 : 0))); if (space && !this.held) p.walker.jump(dt || 1 / 60); this.held = space;
     /* Swimming, it keeps to the water rather than to them: over it by an arm, or beside them when they are down. */ const w = p.walker.swim; if (w?.on) { const deep = w.level - p.eyes.y; this.by.set(p.at.x, deep > 0.5 ? w.y + 0.42 + 0.6 * Math.max(0, Math.sin(Math.min(w.pitch, 2.4))) /* and looks down on somebody lying out, not along them from their feet */ : w.calm + 0.62, p.at.z); this.follow.step(dt, cam, { at: this.by, goal: p.walker.goal, vel: p.walker.vel, tall: 0, off: 0.75 }, town); }
     else this.follow.step(dt, cam, { at: p.at, goal: p.walker.goal, vel: p.walker.vel, tall: 1.42 }, town); this.yaw = this.follow.yaw; this.pitch = this.follow.pitch;
   }

@@ -16,6 +16,7 @@ export class Walker {
   private fallV = 0; private hold = false; private lift = 0; private pace = 1; private start = new THREE.Vector3(); private wall = new THREE.Vector3(); private top = 0; private u = 0; private span = 1; private phase = 0; private drop = 0;
   constructor(readonly moves: Moves, private readonly ground: Ground, private readonly who: number, readonly swim: Swim | null = null) { this.clip = moves.clip("idle", who); this.t = 20; }
   place(p: THREE.Vector3, yaw: number): void { this.at.copy(p); this.goal.copy(p); this.yaw = this.face = yaw; this.vel.set(0, 0, 0); this.acc.set(0, 0, 0); this.want.set(0, 0, 0); this.swim?.reset(); this.act = null; this.idle = true; this.grip = 0; this.hold = false; this.lift = 0; this.clip = this.moves.clip("idle", this.who); this.t = 20; this.side = this.who; this.moves.sample(this.clip, this.t, this.who, this.shown); copyPose(this.shown, this.was); }
+  /** Face this way without going anywhere. */ turn(yaw: number): void { this.face = yaw; }
   private random(): number { this.rnd = (this.rnd * 48271) % 2147483647; return this.rnd / 2147483647; }
   /** Carry on from another moment, melting into it. */
   private cut(clip: Clip, t: number, side: number, half: number, dt: number): void { this.moves.sample(clip, t, side, this.raw); this.moves.sample(clip, Math.max(0, t - dt * 30 * (clip.kind === "move" ? this.rate : 1)), side, this.before); this.seam.start(this.shown, this.was, this.raw, this.before, dt, half); this.clip = clip; this.t = t; this.side = side; }

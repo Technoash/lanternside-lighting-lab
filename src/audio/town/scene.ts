@@ -10,11 +10,13 @@ import { RayAcoustics, type Walls } from "./rays.js";
 export interface Car { root: { position: Vec3; visible: boolean }; speed: number; heading: number; on: string; braking: boolean }
 export interface Someone { sex: "f" | "m"; shoes: string; fit: string; at: Vec3 }
 export interface Passer { at: Vec3; t: number; v: number; live: boolean; still: boolean; cast: { walk: { close: number[]; seconds: number } } }
+/** A bicycle, as far as an ear cares. `coast`: pawls a second; `rings` and `knocks` count up. */
+export interface Cyclist { at: Vec3; speed: number; on: string; /** Turns of the cranks a second. */ pedal: number; coast: number; effort: number; brake: number; skid: number; rings: number; knocks: number }
 interface Ground { mu: number; rough: number; loose: number; drag: number; squeal: number }
 /** What the lab hands over, once. Functions are asked again every frame. */
 export interface World {
   town: Walls & { here(x: number, z: number): boolean }; protos: Parameters<typeof treesOf>[0];
-  car: Car; traffic: Car[]; parked: Car[]; people: Someone[]; passers: () => Passer[]; driving: () => boolean; hour: () => number; /** The clock the wind blows by. */ clock: () => number;
+  car: Car; traffic: Car[]; parked: Car[]; people: Someone[]; passers: () => Passer[]; bikes?: readonly Cyclist[]; driving: () => boolean; hour: () => number; /** The clock the wind blows by. */ clock: () => number;
   /** The sea as it stands now, where there is one: how high it is, the ground under it, how much the wave there is breaking, and how tall it stands. */ sea?: { at(x: number, z: number): { height: number; bed: number; breaking: number; swell: number } } | null;
   /** A material's name in, what a foot meets out. */ made: (mat: string) => string; grip: Record<string, Ground>;
 }
@@ -30,7 +32,7 @@ const away = (a: Vec3, b: Vec3): number => Math.hypot(a.x - b.x, a.y - b.y, a.z 
 interface Other { car: Car; box: Gearbox; handle: Handle; was: number; pitch: number }
 export class Scene {
   readonly rays: RayAcoustics; readonly around: Around; /** 0 outside, 1 in a room. */ indoors = 0; /** 0 to 1: under a roof or an awning at all. */ covered = 0;
-  readonly box = new Gearbox(); private readonly beds = new Map<string, Handle>(); private others: Other[] = []; private readonly rained = new Map<Car, Handle>(); private engine_: Handle | null = null; private tyres: Handle | null = null;
+  readonly box = new Gearbox(); private readonly beds = new Map<string, Handle>(); private others: Other[] = []; private readonly rained = new Map<Car, Handle>(); private readonly cycles = new Map<Cyclist, { h: Handle | null; rings: number; knocks: number }>(); private engine_: Handle | null = null; private tyres: Handle | null = null;
   private heading: number | null = null; private left = 99; private skid = 0; private pick = 0; private drip = 0; private sing = 4; private readonly dice = random(77); private readonly feet = new Map<Passer, { was: number; made: string; stale: number }>(); private readonly fell = new Map<Someone, { y: number; v: number }>(); private wasHeavy = false; private wasIn = false; private quiet = 0;
   /** Metres of water over your ears. */ under = 0; /** How hard the waves are breaking in each quarter. */ readonly falling = [0, 0, 0, 0];
   private readonly audio: AudioEngine; private readonly w: World;
@@ -43,7 +45,7 @@ export class Scene {
   frame(eye: Vec3, dt: number, s: { rain: number; wet: number; wind: number }): void {
     const { w, rays, around, audio } = this, hour = w.hour(); around.step(eye, dt);
     const over = rays.over.floors > 0, shut = over && rays.sky < 0.45 ? smoothstep((0.45 - rays.sky) / 0.2) : 0, k = towards(dt, 0.3); this.indoors += (shut - this.indoors) * k; this.covered += ((over ? 1 : 0) - this.covered) * k; const inside = this.indoors > (this.wasIn ? 0.35 : 0.6); if (inside !== this.wasIn) { this.wasIn = inside; audio.snapshot("indoors", inside); } const heavy = s.rain > (this.wasHeavy ? 0.6 : 0.72); if (heavy !== this.wasHeavy) { this.wasHeavy = heavy; audio.snapshot("heavy-rain", heavy); }
-    this.water(eye); this.rain(eye, s.rain, dt); this.air(eye, s.wind, dt, hour, s.rain); this.drive(dt, s); this.traffic(eye, dt, s.wet); this.crowd(eye, dt); this.falls(dt);
+    this.water(eye); this.rain(eye, s.rain, dt); this.air(eye, s.wind, dt, hour, s.rain); this.drive(dt, s); this.bicycles(s.wet); this.traffic(eye, dt, s.wet); this.crowd(eye, dt); this.falls(dt);
   }
 
   private rain(eye: Vec3, rain: number, dt: number): void {
@@ -74,6 +76,10 @@ export class Scene {
     let turn = this.heading === null || dt <= 0 ? 0 : (car.heading - this.heading) / dt; this.heading = car.heading; turn = Math.abs(turn) > 6 ? 0 : turn; const hold = 9.5 * g.mu, side = smoothstep(((Math.abs(turn) * v) / hold - 0.86) / 0.12), stop = car.braking && v > 6 ? 0.45 : 0; this.skid += (Math.max(side, stop) * smoothstep((v - 2.5) / 4) - this.skid) * towards(dt, 0.07); if (this.skid < 0.004) this.skid = 0;
     const works = { revs: box.revs, load: box.load }; if (box.revs > 40) { if (this.engine_?.alive) this.engine_.set(works); else this.engine_ = audio.cue("car-engine", { follow: at, values: works }); } else if (this.engine_) { this.engine_.stop(); this.engine_ = null; }
     const road = { speed: v, ...ground(g, car.on, s.wet), skid: this.skid, squeal: g.squeal, brake: car.braking && v > 0.1 ? 1 : 0 }; this.quiet = v > 0.12 ? 0 : this.quiet + dt; if (this.quiet < 0.6) { if (this.tyres?.alive) this.tyres.set(road); else if (v > 0.12) this.tyres = audio.cue("car-tyres", { follow: at, values: road }); } else if (this.tyres) { this.tyres.stop(); this.tyres = null; } this.bed("car-air", on && v > 3 ? 1 : v < 2 || !on ? 0 : 0.01, { speed: v });
+  }
+  private bicycles(wet: number): void {
+    const { w, audio } = this; for (const b of w.bikes ?? []) { let s = this.cycles.get(b); if (!s) this.cycles.set(b, (s = { h: null, rings: b.rings, knocks: b.knocks })); if (b.rings > s.rings) audio.cue("bike-bell", { follow: b.at }); if (b.knocks > s.knocks) audio.cue("bike-stand", { at: { ...b.at } }); s.rings = b.rings; s.knocks = b.knocks;
+      const v = Math.abs(b.speed), g = w.grip[b.on]; if (v < 0.12 && b.pedal < 0.05 || !g) { if (s.h) { s.h.stop(); s.h = null; } continue; } const now = { speed: v, ...ground(g, b.on, wet), pedal: b.pedal, coast: b.coast, effort: b.effort, brake: b.brake, skid: b.skid }; if (s.h?.alive) s.h.set(now); else s.h = audio.cue("bike", { follow: b.at, values: now }); }
   }
   /** The nearest few, one sound each. The rest are in the hum of the town. */
   private traffic(eye: Vec3, dt: number, wet: number): void {

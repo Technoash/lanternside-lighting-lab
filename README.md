@@ -25,6 +25,10 @@ WebGPU needs a recent Chrome or Edge. Pick a place at the top, then drive, walk 
 | Dive, and swim further down | Q | right trigger |
 | Drive | W, S, Space to brake | right and left triggers, A to brake |
 | In and out of the car | buttons at the top | Y |
+| On and off the bicycle, when beside one | E | Y |
+| Ride | W to pedal, S or Space to brake, A and D to steer, Shift to stand on the pedals | right and left triggers, left stick, click it to stand, A to brake hard |
+| Bell | B | B |
+| Wheel the bicycle along, after getting off | W A S D; Space gets back on, E leaves it on its stand | left stick; A, Y |
 | Swap between the two people | buttons at the top | X |
 | Hand the camera to a film crew, and take it back | C | left trigger, on foot |
 
@@ -38,9 +42,10 @@ The hour runs, clouds take the sun away and give it back, and rain wets the stre
 - `src/engine/rays/`, `src/engine/lighting/` what rays hit, the light probes, the WebGL2 passes
 - `src/engine/gpu/fabric.wgsl.ts` denim, rib, linen and the rest: threads, seams and stitching worked out in the shader, with no pictures of clothes
 - `src/town/` the town, the people, their faces, how they move and how they talk
+- `src/town/bicycle.ts`, `cycle.ts` and `ride.ts` the bicycle, how it balances and what its rider does; `src/app/bike.ts` puts them in the town
 - `tools/person/` how bodies, clothes, hair and recordings are packed
 - `src/audio/` the sound: made in code, placed in the town, mixed at `/desk.html` ([docs/SOUND.md](docs/SOUND.md))
 - `src/app/` the camera, the film crew, the controller and the panel
-- `scripts/film.mjs` and `scripts/clip.mjs` pictures and films without a screen; `scripts/walk.ts` tests walking without a graphics card; `camera.mjs`, `places.mjs`, `solid.mjs`, `crew.mjs`, `steps.mjs`, `swim.mjs` and `clouds.mjs` each check one thing, and `scenarios.mjs` thirty moments of light and weather, against a running server
+- `scripts/film.mjs` and `scripts/clip.mjs` pictures and films without a screen; `scripts/walk.ts` and `scripts/bike.ts` test walking and riding without a graphics card; `camera.mjs`, `places.mjs`, `solid.mjs`, `crew.mjs`, `steps.mjs`, `swim.mjs` and `clouds.mjs` each check one thing, and `scenarios.mjs` thirty moments of light and weather, against a running server
 
 See [NOTICE.md](NOTICE.md) for the work of others in here.

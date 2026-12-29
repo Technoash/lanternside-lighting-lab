@@ -172,7 +172,7 @@ export class Town {
     { const h = this.solids.ray(o, d, best ? best.distance : far, still); if (h) best = h; }
     if (!still) for (const b of this.bodies) { if (b.who === me) continue; const x = o.x - b.at.x, z = o.z - b.at.z, c = x * x + z * z - b.r * b.r; if (c <= 0 || Math.abs(o.y - b.at.y - 0.9) > 0.95 || c > (far + b.r) ** 2) continue; const a = d.x * d.x + d.z * d.z, e = x * d.x + z * d.z, h = e * e - a * c; if (e >= 0 || h <= 0) continue; const t = (-e - Math.sqrt(h)) / a; if (t < far && (!best || t < best.distance)) best = { distance: t, normal: new THREE.Vector3((x + d.x * t) / b.r, 0, (z + d.z * t) / b.r) }; }
     for (const b of this.blocks) {
-      if (!b.root.visible || (still && Math.abs(b.speed) > 0.5)) continue; const x = o.x - b.root.position.x, z = o.z - b.root.position.z; if (x * x + z * z > (far + 3.2) ** 2) continue;
+      if (!b.root.visible || (still && (b.thin || Math.abs(b.speed) > 0.5)) || (b.own && b.own === me)) continue; const x = o.x - b.root.position.x, z = o.z - b.root.position.z; if (x * x + z * z > (far + 3.2) ** 2) continue;
       // Into the car's own frame, where it is two boxes: the body, and the cabin on it. From inside one there is no way in, only out.
       const c = Math.cos(b.heading), s = Math.sin(b.heading), p = [x * c - z * s, o.y - b.root.position.y, x * s + z * c], v = [d.x * c - d.z * s, d.y, d.x * s + d.z * c];
       for (const [lo, hi] of b.boxes) { let a = -1e9, e = 1e9, axis = 0; for (let k = 0; k < 3; k++) { if (Math.abs(v[k]!) < 1e-7) { if (p[k]! < lo[k]! || p[k]! > hi[k]!) a = 1e9; continue; } const t0 = (lo[k]! - p[k]!) / v[k]!, t1 = (hi[k]! - p[k]!) / v[k]!; if (Math.min(t0, t1) > a) { a = Math.min(t0, t1); axis = k; } e = Math.min(e, Math.max(t0, t1)); } if (a < 0 || a > e || a >= far || (best && a >= best.distance)) continue; const n = [0, 0, 0]; n[axis] = -Math.sign(v[axis]!); best = { distance: a, normal: new THREE.Vector3(n[0]! * c + n[2]! * s, n[1]!, -n[0]! * s + n[2]! * c) }; }
@@ -188,8 +188,8 @@ export class Town {
     // Two boxes on the ground: apart if there is any one of their four directions they are apart along.
     const square = (x: number, z: number, c2: number, s2: number, ax: number, az: number): void => { const dx = cx - x, dz = cz - z; let deep = 1e9, bx = 0, bz = 0; const co = Math.abs(c * c2 + s * s2), si = Math.abs(s * c2 - c * s2); for (const [ux, uz, mine, its] of [[c, -s, hx, ax * co + az * si], [s, c, hz, ax * si + az * co], [c2, -s2, hx * co + hz * si, ax], [s2, c2, hx * si + hz * co, az]] as const) { const on = dx * ux + dz * uz, d = mine + its - Math.abs(on); if (d <= 0) return; if (d < deep) { deep = d; const w = on < 0 ? -1 : 1; bx = ux * w; bz = uz * w; } } take(bx, bz, deep); };
     for (const q of this.solids.near(cx, cz, Math.hypot(hx, hz))) { if (q.top < p.y + 0.16 || q.y > p.y + 1.5) continue; if (q.r) round(q.x, q.z, q.r); else square(q.x, q.z, q.c, q.s, q.hx, q.hz); }
-    for (const b of this.blocks) { if (b === car || !b.root.visible) continue; const q = b.root.position; if (Math.abs(q.x - cx) + Math.abs(q.z - cz) > 9 || Math.abs(q.y - p.y) > 1.8) continue; const [l2, h2] = b.boxes[0]!, m = (h2[2]! + l2[2]!) / 2, c2 = Math.cos(b.heading), s2 = Math.sin(b.heading); square(q.x + m * s2, q.z + m * c2, c2, s2, (h2[0]! - l2[0]!) / 2, (h2[2]! - l2[2]!) / 2); }
-    for (const b of this.bodies) if (Math.abs(b.at.x - cx) + Math.abs(b.at.z - cz) < 6 && Math.abs(b.at.y - p.y) < 1.8) round(b.at.x, b.at.z, b.r);
+    for (const b of this.blocks) { if (b === car || b === car.self || !b.root.visible) continue; const q = b.root.position; if (Math.abs(q.x - cx) + Math.abs(q.z - cz) > 9 || Math.abs(q.y - p.y) > 1.8) continue; const [l2, h2] = b.boxes[0]!, m = (h2[2]! + l2[2]!) / 2, c2 = Math.cos(b.heading), s2 = Math.sin(b.heading); square(q.x + m * s2, q.z + m * c2, c2, s2, (h2[0]! - l2[0]!) / 2, (h2[2]! - l2[2]!) / 2); }
+    for (const b of this.bodies) if (!(car.own && b.who === car.own) && Math.abs(b.at.x - cx) + Math.abs(b.at.z - cz) < 6 && Math.abs(b.at.y - p.y) < 1.8) round(b.at.x, b.at.z, b.r);
     return out.deep > 0 ? out : null;
   }
   /** How far back a camera may stay without its eye being in a post it has gone past. */
@@ -202,4 +202,4 @@ const DOWN = new THREE.Vector3(0, -1, 0), OUT = new THREE.Vector3(), WAY = new T
 /** Somebody afoot, as a post as thick as they are. */
 export interface Body { at: THREE.Vector3; r: number; who: unknown }
 /** Something that moves and is solid, as boxes in its own frame (its front is -z). */
-export interface Block { root: THREE.Object3D; heading: number; speed: number; boxes: [number[], number[]][] }
+export interface Block { root: THREE.Object3D; heading: number; speed: number; boxes: [number[], number[]][]; /** Too thin to keep a camera away. */ readonly thin?: boolean; /** Who has hold of it: they don't bump into each other. */ readonly own?: unknown; /** What this stands for, when it is only asking. */ self?: Block }
