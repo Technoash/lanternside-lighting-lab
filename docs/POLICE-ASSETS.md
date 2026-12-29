@@ -17,7 +17,7 @@ place is `STUFF` in `src/arms/kit.ts`: what the rays take kit for when they meet
 | Cloth and kit close to | `gear.wgsl.ts` | the place at rest of every point drawn, and `Material.more.z` from 45 to 65 |
 | Baton, torch and stun gun in the hand | `held.ts` (shapes, how each is carried, drawn and used), `jolt.ts` (the stun gun's wires and arcs) | the weapons' hands (`arms/`); one moving light for the torch (`Arms.lamps`) |
 | Handcuffing, two people | `cuffing.ts`: the cuffs, their links, and both people's arms worked out each step from where the other's wrists are | the riders' solving (`town/ride.ts`); call `step` before the two are stepped and `after` once both are |
-| Hands round a grip, a wrist or a cuff | `grip.ts`: puts a palm against a cylinder of any thickness and closes the fingers on it | the bodies' finger bones |
+| Hands round a grip, the tank, a wrist, a cuff or the lead | said as `Held` and found by `town/reach.ts` with the grasps of `town/grips.ts`; `grip.ts` only sets fingers outright (the cuffed one's, a slack hand) | the shared hands |
 | Kit: belt, pouches, holster, cuffs, stun gun, baton, spray, torch, radio, camera, badge, keys | `gear.ts`, one function a thing, each with a `fine` and a plain form | the builder of the weapons (`arms/kit.ts`); the holster holds the lab's own pistol. Stun gun, torch, baton and pistol are pieces of their own, so the belt gives up what is in the hand (`stowed()` in `held.ts`) |
 
 A body is asked for by name: `body-f-police-jacket`, or `body-f-police-jacket-plain` with plain kit. What comes back has the clothes
@@ -42,6 +42,8 @@ The dial between its handlebars is live: `motorDash` in `police.wgsl.ts` draws s
 the place of its glow (`motors.ts`). Its number plate is lettering of our own from `letters.ts`. The screen and the covers over the lamps are the
 same glass as the cars' and need glass that can be seen through; the mirrors (`mirror`) are plain polished metal and need reflections that are traced.
 
+`scripts/police-moves.ts` draws getting on and off, cuffing and the lead in the hand in grey with no graphics card (`SHEET=`, `NEAR=1`) and measures wrists, elbows and jumps; `scripts/police.sh` runs it. `scripts/police-look.mjs` takes the same moments in the lab, with the searchlight's shaft and the helicopter going past.
+
 ## The dog
 
 One of the town's animals with measurements, coat and ears of its own; nothing goes after anybody. 
@@ -50,7 +52,7 @@ One of the town's animals with measurements, coat and ears of its own; nothing g
 | --- | --- |
 | `src/police/dog.ts` | `PATROL` (measurements), muscles and face over the common ones, dark sable coat, ears. Registered as the kind `patrol` in `town/animals/kinds.ts`; it never turns up by itself |
 | `src/police/harness.ts` | Harness, collar, badge, buckles, handle and rings, laid on the skin by sums; fur lies flat under them. Words and colours come from `force.ts` |
-| `src/police/leash.ts` | The lead, 1.15 m, kind `leash`, over the links of `town/animals/tack.ts`. `GRIP` says how it is held |
+| `src/police/leash.ts` | The lead, 1.15 m, kind `leash`, over the links of `town/animals/tack.ts`. `GRIP` says how it is held, and `leading.ts` puts the left hand on it (`end` is where the lead ends) |
 | `src/police/dogs.ts` | `WorkingDog`: `heel(who)`, `sit`, `lie`, `stand`, `wait`, `clip(on)`, `bark(times)`, `jump(to, then)`, `free`, `step(dt, wind)` |
 
 On the card, close by with its lead, 2 ms at 1152 x 648 (spread -2 to 6). Triangles by distance: 74,300, 15,000, 4,600, 1,090 with 60,000 tufts (the town's dogs: 15,000 and 42,000); 4.5 MB; about 5 s to make, off the main thread. Lead: 4,648 to 1,472. Rays: 209 triangles in the animals' fixed block, so no more rows; the lead is not known to rays, like the town's leads.

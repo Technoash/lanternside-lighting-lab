@@ -54,7 +54,9 @@ export class Cuffing {
     for (const k of [0, 1]) { const s = k ? -1 : 1, L = o.hand[k]!, to = limb(), when = smooth(t, k ? 0 : 0.12, k ? WHEN.back - 0.12 : WHEN.back), along = vec(-s * 0.60, -0.78, -0.10).normalize(), palm = vec(0, 0.05, -1); palm.addScaledVector(along, -palm.dot(along)).normalize(); hand(f, k, along, palm, to.q); to.q.premultiply(body); const deep = f.her ? -0.150 : -0.178; to.p.set(s * 0.041, 0.095 + (k ? 0.012 : -0.012) - 0.012 * (tug(WHEN.one) + tug(WHEN.two)), deep - (k ? 0.034 : 0)).applyQuaternion(body).add(was.hip); to.pole.set(s * 0.85, -0.05, -0.55).applyQuaternion(body);
       // Round the hip, not through it.
       const mid = vec(s * 0.33, 0.06, -0.05).applyQuaternion(body).add(was.hip), late = vec(s * 0.20, 0.07, -0.24).applyQuaternion(body).add(was.hip); way([L.p.clone(), mid, late, to.p], when, L.p); L.q.slerp(to.q, when); L.pole.lerp(to.pole, when).normalize(); }
-    solve(f, o, J, Qs, w, w); for (const k of [0, 1]) fingers(this.b!.p, k, null, LOOSE, w); for (const k of [0, 1]) { const a = k ? 10 : 6; this.wrist[k]!.copy(J[a + 2]!); this.fore[k]!.copy(J[a + 1]!).sub(J[a + 2]!).normalize(); }
+    // On the way a hand goes as its forearm does, as it hung; only at the end does it turn to where it is held.
+    const hung = [0, 1].map((k) => Qs[k_(k) + 1]!.clone().invert().multiply(Qs[k_(k) + 2]!)); solve(f, o, J, Qs, w, w); for (const k of [0, 1]) { const q = Qs[k_(k) + 2]!, late = smooth(t, 0.55, WHEN.back); q.copy(Q1.copy(Qs[k_(k) + 1]!).multiply(hung[k]!).slerp(q, late)); }
+    for (const k of [0, 1]) fingers(this.b!.p, k, null, LOOSE, w); for (const k of [0, 1]) { const a = k ? 10 : 6; this.wrist[k]!.copy(J[a + 2]!); this.fore[k]!.copy(J[a + 1]!).sub(J[a + 2]!).normalize(); }
   }
   /** The left hand steadies what the right one works on; the cuffs come from the back of the belt. */
   private officer(_dt: number, J: V[], Qs: Q[]): void {
@@ -69,13 +71,13 @@ export class Cuffing {
   }
   /** After both have been stepped: the cuffs go where the hand or the wrists are. */
   after(): void {
-    if (!this.on) return; const { J, Q } = this.a!.p; this.palmAt.copy(J[12]!).add(V1.copy(this.a!.f.palm[1]!.along).applyQuaternion(Q[12]!).multiplyScalar(0.095)); this.palmQ.copy(Q[12]!); if (!this.props) return; const t = this.t, out = t > WHEN.out - 0.1; this.show(out); if (!out) return; const { cuffs, links: chain } = this.props;
+    if (!this.on) return; const { J, Q } = this.a!.p; this.palmAt.copy(J[12]!).add(V1.copy(this.a!.f.palm[1]!.along).applyQuaternion(Q[12]!).multiplyScalar(0.095)); this.palmQ.copy(Q[12]!); const t = this.t, out = t > WHEN.out - 0.1; this.show(out); if (!out) return; const cuffs = this.props?.cuffs, chain = this.props?.links;
     const mid = this.wrist[0]!.clone().add(this.wrist[1]!).multiplyScalar(0.5), held = vec(0, 1).applyQuaternion(this.palmQ);
     [1, 0].forEach((k, i) => {
       const shut = i ? WHEN.two : WHEN.one, z = this.fore[k]!.clone(), c = this.wrist[k]!.clone().addScaledVector(z, UP_ARM), x = mid.clone().sub(c); x.addScaledVector(z, -x.dot(z)).normalize(); const on = M1.makeBasis(x, V2.crossVectors(z, x), z).setPosition(c), near = smooth(t, shut - 0.32, shut - 0.04), h = this.at[i]!; // In the hand until then, the second hanging from the first.
-      const p = this.palmAt.clone().addScaledVector(held, i ? -0.075 : 0.0), q = new THREE.Quaternion().setFromRotationMatrix(on); if (i && t > WHEN.one) p.lerp(V3.setFromMatrixPosition(this.at[0]!).addScaledVector(V2.set(0, -1, 0), 0.10), 0.35); q.slerp(this.palmQ, 0.5 * (1 - near)); h.compose(p.lerp(c, near), q, SIZE); cuffs[i]!.put(h, { joints: { bow: 1 - smooth(t, shut - 0.10, shut) }, loose: {} });
+      const p = this.palmAt.clone().addScaledVector(held, i ? -0.075 : 0.0), q = new THREE.Quaternion().setFromRotationMatrix(on); if (i && t > WHEN.one) p.lerp(V3.setFromMatrixPosition(this.at[0]!).addScaledVector(V2.set(0, -1, 0), 0.10), 0.35); q.slerp(this.palmQ, 0.5 * (1 - near)); h.compose(p.lerp(c, near), q, SIZE); cuffs?.[i]!.put(h, { joints: { bow: 1 - smooth(t, shut - 0.10, shut) }, loose: {} });
     });
-    const e = [0, 1].map((i) => vec(0.0575, 0, 0).applyMatrix4(this.at[i]!)) as [V, V], d = e[1].clone().sub(e[0]), x = d.lengthSq() > 1e-6 ? d.normalize() : vec(1), y = vec(0, 0, 1).addScaledVector(x, -x.z).normalize(); chain.put(M1.makeBasis(x, y, V2.crossVectors(x, y)).setPosition(e[0].clone().add(e[1]).multiplyScalar(0.5)), { joints: {}, loose: {} });
+    const e = [0, 1].map((i) => vec(0.0575, 0, 0).applyMatrix4(this.at[i]!)) as [V, V], d = e[1].clone().sub(e[0]), x = d.lengthSq() > 1e-6 ? d.normalize() : vec(1), y = vec(0, 0, 1).addScaledVector(x, -x.z).normalize(); chain?.put(M1.makeBasis(x, y, V2.crossVectors(x, y)).setPosition(e[0].clone().add(e[1]).multiplyScalar(0.5)), { joints: {}, loose: {} });
   }
   /** For the checks: the palms of one from what they work on, metres. */ gap(): number { return this.palmAt.distanceTo(this.wrist[this.t < WHEN.one + 0.4 ? 1 : 0]!); }
   instances(): Instance[] { return this.props && this.on ? [...this.props.cuffs, this.props.links].flatMap((p) => p.instances()) : []; }

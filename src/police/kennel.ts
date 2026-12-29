@@ -2,14 +2,14 @@
 // fetched, given to somebody, and kept with them. Looks only: it goes after nobody.
 import * as THREE from "three";
 import type { Animals } from "../app/animals.js"; import type { Person } from "../town/person.js";
-import { WorkingDog, type Handler } from "./dogs.js"; import { fingers, inPalm, loosen, shut, slack } from "./grip.js"; import { GRIP } from "./leash.js"; import type { Patrol } from "./patrol.js"; import { HOLD } from "./cars.js";
+import { WorkingDog, type Handler } from "./dogs.js"; import { fingers, loosen, slack } from "./grip.js"; import { Leading } from "./leading.js"; import type { Patrol } from "./patrol.js"; import { HOLD } from "./cars.js";
 /** What it can be told from the panel. */ export const ORDERS = { off: "No dog", heel: "Dog to heel", sit: "Sit", lie: "Lie down", wait: "Stay there", loose: "Off the lead", car: "Into the carrier", bark: "Bark" } as const;
 export type Order = keyof typeof ORDERS;
-/** The left wrist among a person's bones. */ const WRIST = 8, /** Where it lies in the back, across the car, and where it comes down behind it. */ IN = [-0.16, HOLD.y, 1.62] as const, OUT = [0, 0, 3.35] as const, /** Faster than this and they are riding or driving: it stays where it is until they are back. */ FAST = 8, NEAR = 1.0;
+const /** Where it lies in the back, across the car, and where it comes down behind it. */ IN = [-0.16, HOLD.y, 1.62] as const, OUT = [0, 0, 3.35] as const, /** Faster than this and they are riding or driving: it stays where it is until they are back. */ FAST = 8, NEAR = 1.0;
 export class Kennel {
-  dog: WorkingDog | null = null; private p: Person | null = null; private readonly hand = new THREE.Vector3(); private readonly who: Handler = { at: this.hand, vel: { x: 0, z: 0 }, yaw: 0 }; /** Does the lead belong on, and was it left behind? */ private led = true; /** The car it is in, or on its way into or out of. */ private car: Patrol | null = null; private way: "in" | "aboard" | "out" | "gone" = "gone"; private shut = 0; private decked = false; private readonly V = new THREE.Vector3(); private left = false;
+  dog: WorkingDog | null = null; private p: Person | null = null; private readonly lead = new Leading(); private readonly who: Handler = { at: this.lead.end, vel: { x: 0, z: 0 }, yaw: 0 }; /** Does the lead belong on, and was it left behind? */ private led = true; /** The car it is in, or on its way into or out of. */ private car: Patrol | null = null; private way: "in" | "aboard" | "out" | "gone" = "gone"; private shut = 0; private decked = false; private readonly V = new THREE.Vector3(); private left = false;
   constructor(private readonly animals: () => Animals | null) {}
-  /** Closed on the lead's loop; it has no other say in what the arms do. */ private readonly fist = (): void => {};
+  /** The left hand has the loop of the lead; there is no other say in what the arms do. */ private readonly fist = (): void => { if (this.p) this.lead.say(this.p); };
   /** To this person's left side, with its lead on; the same dog if there is one already. */
   bring(p: Person): WorkingDog | null {
     const all = this.animals(); if (!all) return null; if (this.p && this.p !== p) this.open(); this.p = p; if (!this.dog?.a.alive) { const x = p.at.x + Math.cos(p.yaw) * 0.6 - Math.sin(p.yaw) * 0.5, z = p.at.z - Math.sin(p.yaw) * 0.6 - Math.cos(p.yaw) * 0.5, y = all.places.floor(x, z, p.at.y + 0.6, 2)?.y ?? p.at.y; this.dog = new WorkingDog(all.add("patrol", 0, [x, y, z], p.yaw)); all.work(this.dog); }
@@ -42,7 +42,7 @@ export class Kennel {
     if (!this.left && (busy || v > FAST)) { this.left = true; d.wait(this.who); } else if (this.left && !busy && v < 3 && far < 4) { this.left = false; if (this.led) d.heel(this.who); }
     const on = this.led && !this.left; if (!on) d.clip(false); else if (!d.held && far < NEAR) d.clip(true); if (d.held && far > 2.5) d.clip(false); if (d.held) this.close(p); else this.open(); d.step(dt, wind);
   }
-  private follow(): void { const p = this.p!, w = this.who; w.at = p.at; w.vel = { x: p.speed.x, z: p.speed.z }; w.yaw = p.yaw; w.hand = inPalm(p, 0, GRIP.half, this.hand).applyMatrix4(p.bones[WRIST]!); }
-  private close(p: Person): void { if (p.holding) return; p.holding = this.fist; fingers(p, 0, shut(p, 0, GRIP.half), null, 0); fingers(p, 1, slack(0.18), null, 0); }
+  private follow(): void { const p = this.p!, w = this.who; w.at = p.at; w.vel = { x: p.speed.x, z: p.speed.z }; w.yaw = p.yaw; w.hand = this.lead.end; }
+  private close(p: Person): void { if (p.holding) return; p.holding = this.fist; this.lead.say(p); fingers(p, 1, slack(0.18), null, 0); }
   private open(): void { const p = this.p; if (p?.holding === this.fist) { p.holding = null; loosen(p); } }
 }
