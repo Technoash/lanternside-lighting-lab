@@ -44,21 +44,35 @@ struct Frame {
   shot: vec4f,       // what is in focus: one over how far off it is (0, whatever is in the middle), how wide the lens is open; how much of the held picture shows; how dark
   sea: vec4f,        // how big the waves are, whether there is a sea, how far under it the camera is, and whether to forget what it carried
   seaAt: array<vec4f, 3>, seaWas: array<vec4f, 3>, // the three squares of water round the camera: corner, spacing, how far the sea is drawn; and a frame ago
+  flash: array<vec4f, 4>, // two lights that last a frame or two (gpu/fx.wgsl.ts): where, and how far they reach; how bright, and how soft close to
+  optic: array<vec4f, 3>, // a scope's lens (gpu/optic.ts): its middle in the picture, half its width in heights of it; where it looks, now and a frame ago; how much it magnifies, now and then, 0, and whether this is the view through it
   dynPos: array<vec4f, ${MAX_DYNAMIC}>, dynDir: array<vec4f, ${MAX_DYNAMIC}>, dynColour: array<vec4f, ${MAX_DYNAMIC}>,
 };`;
-export const FRAME_FLOATS = 64 + 77 * 4 + 3 * 4 + 7 * 4 + MAX_DYNAMIC * 12;
+export const FRAME_FLOATS = 64 + 77 * 4 + 3 * 4 + 7 * 4 + 4 * 4 + 3 * 4 + MAX_DYNAMIC * 12;
 
+export const IN_LENS_WGSL = /* wgsl */ `// Inside a scope's lens the picture is larger about where the scope looks. \`onLens\` takes a place in the steady picture, the others one in the drawn picture, which is shaken by part of a pixel.
+fn onLens(uv: vec2f) -> bool { let d = (uv - F.optic[0].xy) * vec2f(F.size.z / F.size.w, 1.0); return F.optic[0].z > 0.0 && dot(d, d) < F.optic[0].z * F.optic[0].z; }
+fn inLens(uv: vec2f) -> bool { return onLens(uv - F.jitter.xy / F.size.xy); }
+`;
 export const SURFACE_WGSL = /* wgsl */ `
 struct Coat { rough: f32, glow: f32 };
 fn encodeSurface(rough: f32, glow: f32) -> f32 { if (glow > 0.004) { return 0.52 + 0.48 * clamp(log2(1.0 + glow * 8.0) / 7.0, 0.0, 1.0); } return clamp(rough, 0.0, 1.0) * 0.48; }
 fn decodeSurface(a: f32) -> Coat { if (a > 0.5) { return Coat(1.0, (exp2((a - 0.52) / 0.48 * 7.0) - 1.0) / 8.0); } return Coat(a / 0.48, 0.0); }
 fn octFold(v: vec2f) -> vec2f { return (1.0 - abs(v.yx)) * select(vec2f(-1.0), vec2f(1.0), v >= vec2f(0.0)); }
 fn octEncode(v: vec3f) -> vec2f { let n = v / (abs(v.x) + abs(v.y) + abs(v.z)); if (n.z >= 0.0) { return n.xy; } return octFold(n.xy); }
-fn octDecode(e: vec2f) -> vec3f { var n = vec3f(e, 1.0 - abs(e.x) - abs(e.y)); if (n.z < 0.0) { n = vec3f(octFold(n.xy), n.z); } return normalize(n); }
+/** A metal has its normal written this much to one side: there it reflects in its own colour and has no other. */
+const METAL = 3.0;
+fn metalAt(e: vec2f) -> bool { return e.x > 1.5; }
+fn octDecode(e0: vec2f) -> vec3f { let e = vec2f(select(e0.x, e0.x - METAL, e0.x > 1.5), e0.y); var n = vec3f(e, 1.0 - abs(e.x) - abs(e.y)); if (n.z < 0.0) { n = vec3f(octFold(n.xy), n.z); } return normalize(n); }
 // Depth is kept as the near distance over how far off a thing is: 1 at the lens, nought for the sky, and as fine at ten kilometres as at ten metres. There is no far plane.
 fn viewDepthOf(stored: f32) -> f32 { return F.lens.x / max(stored, 1e-9); }
+${IN_LENS_WGSL}fn zoomAt(uv: vec2f) -> f32 { return select(1.0, F.optic[2].x, inLens(uv)); }
+/** Where this would be with no scope. */
+fn plainAt(uv: vec2f) -> vec2f { let c = F.optic[1].xy + F.jitter.xy / F.size.xy; return select(uv, c + (uv - c) / F.optic[2].x, inLens(uv)); }
+/** Where something was a frame ago, \`was\` with no scope, for a place that is seen at \`uv\` now. */
+fn heldAt(uv: vec2f, was: vec2f) -> vec2f { return select(was, F.optic[1].zw + (was - F.optic[1].zw) * F.optic[2].y, inLens(uv)); }
 /** The way through a place in the picture, as long as it takes to go a metre deep. */
-fn rayAt(uv: vec2f) -> vec3f { return (F.ways * vec4f(uv * 2.0 - 1.0, 1.0, 0.0)).xyz; }
+fn rayAt(uv: vec2f) -> vec3f { return (F.ways * vec4f(plainAt(uv) * 2.0 - 1.0, 1.0, 0.0)).xyz; }
 fn worldAt(uv: vec2f, stored: f32) -> vec3f { return F.eye.xyz + rayAt(uv) * viewDepthOf(stored); }
 `;
 /** What a lit pane or lamp gives off. Needs \`schedule\`. */

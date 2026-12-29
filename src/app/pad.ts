@@ -3,7 +3,7 @@ const DEAD = 0.13, FULL = 0.96;
 /** Buttons by the standard mapping. */ const NAMES = ["a", "b", "x", "y", "lb", "rb", "lt", "rt", "view", "menu", "ls", "rs", "up", "down", "left", "right"] as const;
 export type PadButton = (typeof NAMES)[number];
 export class Pad {
-  /** Right and up are positive. */ readonly move = { x: 0, y: 0 }; readonly look = { x: 0, y: 0 }; lt = 0; rt = 0; readonly held = new Set<PadButton>();
+  /** Right and up are positive. */ readonly move = { x: 0, y: 0 }; readonly look = { x: 0, y: 0 }; lt = 0; rt = 0; /** Less than 1 turns the view slower: a narrow lens. */ fine = 1; readonly held = new Set<PadButton>();
   /** A button has gone down. */ onPress: (b: PadButton) => void = () => {}; /** One has been picked up, or lost, or can't be read. */ onChange: (said: string) => void = () => {};
   private at = -1; private rim = 0; private readonly odd = new Set<string>();
   constructor() { addEventListener("gamepaddisconnected", (e) => { if (e.gamepad.index === this.at) { this.drop(); this.onChange("The controller has gone."); } }); }
@@ -22,5 +22,5 @@ export class Pad {
     NAMES.forEach((n, i) => { const b = p!.buttons[i], down = Boolean(b && (b.pressed || b.value > 0.5)); if (down && !this.held.has(n)) { this.held.add(n); this.onPress(n); } else if (!down) this.held.delete(n); });
   }
   /** How far the right stick turns the view this frame, in radians. Held right over, it speeds up after a moment. */
-  turn(dt: number): { x: number; y: number } { const fast = 2.3 * (1 + 0.6 * Math.min(1, Math.max(0, (this.rim - 0.2) / 0.4))); return { x: -this.look.x * fast * dt, y: this.look.y * fast * 0.7 * dt }; }
+  turn(dt: number): { x: number; y: number } { const fast = 2.3 * this.fine * (1 + 0.6 * Math.min(1, Math.max(0, (this.rim - 0.2) / 0.4))); return { x: -this.look.x * fast * dt, y: this.look.y * fast * 0.7 * dt }; }
 }

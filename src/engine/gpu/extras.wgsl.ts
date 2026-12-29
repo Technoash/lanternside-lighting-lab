@@ -104,7 +104,7 @@ fn spot(n: u32, i: u32) -> vec3f { return bitcast<vec3f>(strands[n * ${STEPS + 1
 struct Seen { @location(0) colour: vec4f, @builtin(sample_mask) mask: u32 };
 @fragment fn fs(v: Out) -> Seen {
   // Something well in front of her hides the hair: the drawn frame knows.
-  let uv = F.crop.xy + vec2f(v.clip.x, v.clip.y) / vec2f(textureDimensions(size)) * F.crop.zw; let there = textureLoad(gDepth, clamp(vec2i(uv * F.size.xy), vec2i(0), vec2i(F.size.xy) - 1), 0); if (there > 0.0 && viewDepthOf(there) < viewDepthOf(v.clip.z) - 0.4) { discard; }
+  let uv = F.crop.xy + vec2f(v.clip.x, v.clip.y) / vec2f(textureDimensions(size)) * F.crop.zw; let there = textureLoad(gDepth, clamp(vec2i(uv * F.size.xy), vec2i(0), vec2i(F.size.xy) - 1), 0); if ((there > 0.0 && viewDepthOf(there) < viewDepthOf(v.clip.z) - 0.4) || onLens(uv)) { discard; }
   // Thinner than a pixel: cover some of its samples, and always the same ones, so it does not twinkle.
   // A brow is few hairs: each covers just what it should, faintly if that is little, or the brow would break into dots.
   if (v.own.z > 0.5) { let want = clamp(v.cover * 4.0, 0.05, 4.0); let k = ceil(want); let at = u32(v.own.x * 4.0); var m = 0u; for (var i = 0u; i < u32(k); i++) { m |= 1u << ((at + i) & 3u); } return Seen(vec4f(v.light, 1.0) * (want / k), m); }
@@ -138,7 +138,7 @@ export const HAZE = SURFACE_WGSL + RAYS_WGSL(256) + /* wgsl */ `
     let l = pickLamp(P, vec3f(0.0), fract(u2 + f32(i) * 0.61803)); if (l.ok) { let e = l.at - P; let r = length(e); let k = min(l.e, vec3f(14.0)) * 0.32; could += dot(k, vec3f(0.33)); let p = clamp(dot(k, vec3f(0.33)) * seen, 0.4, 1.0); if (r > 0.3 && rnd() < p) { L += k / p * transmitted(P, e / r, r - 0.3); } }
     S += L * here; most += could * here;
   }
-  var now = vec4f(min(S, vec3f(8.0)), exp(-thick * far)); let near = F.prevVP * vec4f(F.eye.xyz + d * min(whole, 18.0), 1.0); let was = select(near.xy / near.w * 0.5 + 0.5, uv - textureLoad(gMotion, at, 0).zw, depth > 0.0 && whole < 18.0 /* something that moves takes the air in front of it along */); if (F.flags.x < 0.5 && near.w > 0.0 && all(was > vec2f(0.0)) && all(was < vec2f(1.0))) {
+  var now = vec4f(min(S, vec3f(8.0)), exp(-thick * far)); let near = F.prevVP * vec4f(F.eye.xyz + d * min(whole, 18.0), 1.0); let was = select(heldAt(uv, near.xy / near.w * 0.5 + 0.5), uv - textureLoad(gMotion, at, 0).zw, depth > 0.0 && whole < 18.0 /* something that moves takes the air in front of it along */); if (F.flags.x < 0.5 && near.w > 0.0 && all(was > vec2f(0.0)) && all(was < vec2f(1.0))) {
     // What was here may have been the far end of the street and is now somebody's back. How much light got through says how much air it was: keep its light, but only this much air's worth.
     let old = textureSampleLevel(hazeWas, linear, was, 0.0); let air = (1.0 - now.a) / max(1.0 - old.a, 1e-4); let same = smoothstep(0.6, 0.9, min(air, 1.0 / max(air, 1e-4))); // Headlights sweep on faster than the air forgets them: it may keep no more than every light that reaches this place now could give it with nothing in the way.
     let kept = old.rgb * min(air, 4.0); now = vec4f(mix(kept * min(1.0, (most * 1.6 + 1e-4) / max(dot(kept, vec3f(0.33)), 1e-6)), now.rgb, mix(0.2, 0.05, same)), now.a);
@@ -181,7 +181,7 @@ export const GLOW_UP = /* wgsl */ `
 export const LENS = SURFACE_WGSL + /* wgsl */ `
 fn moving(uv: vec2f) -> vec3f { // how far this place went since the last frame, across the picture, and how far away it is
   let p = clamp(vec2i(uv * F.size.xy), vec2i(0), vec2i(F.size.xy) - 1); let d = textureLoad(gDepth, p, 0); if (d > 0.0) { return vec3f(textureLoad(gMotion, p, 0).zw, viewDepthOf(d)); }
-  let w = normalize(rayAt(uv)); let a = F.stillVP * vec4f(w, 0.0); let b = F.prevVP * vec4f(w, 0.0); return vec3f((a.xy / a.w - b.xy / max(b.w, 1e-4)) * 0.5, 4000.0);
+  let w = normalize(rayAt(uv)); let a = F.stillVP * vec4f(w, 0.0); let b = F.prevVP * vec4f(w, 0.0); return vec3f((a.xy / a.w - b.xy / max(b.w, 1e-4)) * 0.5 * zoomAt(uv), 4000.0);
 }
 // With somebody behind the camera (Frame.shot) the lens is a real one, at any distance; without, only what is held up close goes soft.
 fn coc(z: f32) -> f32 { if (F.shot.y > 0.0) { return min(abs(1.0 / z - F.shot.x) * F.shot.y, 0.018); } let f = max(eye4.y, 0.02); let z0 = 1.0 / f; return min(abs(1.0 / z - f) * 0.0055 * smoothstep(4.5, 1.1, z0), 0.012); }

@@ -34,8 +34,8 @@ export class SeaPass {
     part("sea", (p) => { this.heights!.run(p, { F: this.F, bedMap: this.bed!, oSum: this.sum.view }, n * 3, n); this.carry!.run(p, { F: this.F, heights: this.sum.view, seaWas: this.now[1]!.view, shoreWas: this.shore[1]!.view, linear: this.linear, stirs: this.stirs, oSea: this.now[0]!.view, oShore: this.shore[0]!.view }, n * 3, n); });
   }
   private readonly frustum = new THREE.Frustum(); private readonly m = new THREE.Matrix4(); private readonly box = new THREE.Box3(); private readonly p = new THREE.Vector3();
-  draw(pass: GPURenderPassEncoder, camera: THREE.PerspectiveCamera): void {
-    if (!this.pipe) return; this.frustum.setFromProjectionMatrix(this.m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)); pass.setPipeline(this.pipe); pass.setBindGroup(0, this.binds.with({ F: this.F, ...this.views, linear: this.linear })); pass.setIndexBuffer(this.index!, "uint32"); const e = camera.position;
+  draw(pass: GPURenderPassEncoder, camera: THREE.PerspectiveCamera, F = this.F): void {
+    if (!this.pipe) return; this.frustum.setFromProjectionMatrix(this.m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)); pass.setPipeline(this.pipe); pass.setBindGroup(0, this.binds.with({ F, ...this.views, linear: this.linear })); pass.setIndexBuffer(this.index!, "uint32"); const e = camera.position;
     for (let i = 0; i < SLICES; i++) { this.box.makeEmpty().expandByPoint(this.p.set(e.x, -4, e.z)); for (const a of [i, i + 1]) { const t = (a / SLICES) * Math.PI * 2; this.box.expandByPoint(this.p.set(e.x + Math.cos(t) * this.reach, 4, e.z + Math.sin(t) * this.reach)); } if (this.frustum.intersectsBox(this.box)) pass.drawIndexed(RINGS * IN_SLICE * 6, 1, 0, 0, i); }
   }
 }

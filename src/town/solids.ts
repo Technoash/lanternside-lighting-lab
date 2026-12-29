@@ -69,11 +69,11 @@ export class Solids {
   /** The top of whatever is under a point, for standing on. */
   under(x: number, z: number, from: number, reach: number): Solid | null { let best: Solid | null = null; for (const q of this.cells.get(this.key(Math.floor(x / SIZE), Math.floor(z / SIZE))) ?? []) if (q.top <= from && q.top >= from - reach && (!best || q.top > best.top) && Solids.gap(q, x, z) < 0) best = q; return best; }
   /** The first side a ray comes to from outside. A body's rays start above its shins, so what would only catch those is taken as higher than it is; a camera (`eye`) goes past anything thin. */
-  ray(o: THREE.Vector3, d: THREE.Vector3, far: number, eye: boolean): { distance: number; normal: THREE.Vector3 } | null {
+  ray(o: THREE.Vector3, d: THREE.Vector3, far: number, eye: boolean, low = LOW): { distance: number; normal: THREE.Vector3; mat: string } | null {
     let best = far, hit: Solid | null = null, nx = 0, ny = 0, nz = 0, i = Math.floor(o.x / SIZE), j = Math.floor(o.z / SIZE); const si = d.x > 0 ? 1 : -1, sj = d.z > 0 ? 1 : -1, wi = Math.abs(d.x) > 1e-9 ? SIZE / Math.abs(d.x) : 1e9, wj = Math.abs(d.z) > 1e-9 ? SIZE / Math.abs(d.z) : 1e9; let ti = wi < 1e9 ? ((i + (si > 0 ? 1 : 0)) * SIZE - o.x) / d.x : 1e9, tj = wj < 1e9 ? ((j + (sj > 0 ? 1 : 0)) * SIZE - o.z) / d.z : 1e9;
     for (let t = 0; t <= best; ) {
       for (const q of this.cells.get(this.key(i, j)) ?? []) {
-        if (eye && q.thin) continue; const top = eye ? q.top : Math.max(q.top, q.y + LOW), px = o.x - q.x, pz = o.z - q.z; if (o.y > top && d.y >= 0) continue;
+        if (eye && q.thin) continue; const top = eye ? q.top : Math.max(q.top, q.y + low), px = o.x - q.x, pz = o.z - q.z; if (o.y > top && d.y >= 0) continue;
         if (q.r) {
           const a = d.x * d.x + d.z * d.z, b = px * d.x + pz * d.z, c = px * px + pz * pz - q.r * q.r; if (a > 1e-9 && c > 0) { const h = b * b - a * c; if (b >= 0 || h <= 0) continue; const u = (-b - Math.sqrt(h)) / a, y = o.y + d.y * u; if (u < best && y <= top && y >= q.y - 0.3) { best = u; hit = q; nx = (px + d.x * u) / q.r; nz = (pz + d.z * u) / q.r; ny = 0; continue; } }
           if (d.y < 0 && o.y > top) { const u = (top - o.y) / d.y; if (u < best && Math.hypot(px + d.x * u, pz + d.z * u) < q.r) { best = u; hit = q; nx = nz = 0; ny = 1; } } continue;
@@ -84,7 +84,7 @@ export class Solids {
       }
       if (ti < tj) { t = ti; ti += wi; i += si; } else { t = tj; tj += wj; j += sj; } if (t >= 1e9) break;
     }
-    return hit ? { distance: best, normal: new THREE.Vector3(nx, ny, nz) } : null;
+    return hit ? { distance: best, normal: new THREE.Vector3(nx, ny, nz), mat: hit.mat } : null;
   }
 }
 const LOW = 0.6;

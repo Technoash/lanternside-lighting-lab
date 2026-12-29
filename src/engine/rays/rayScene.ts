@@ -10,9 +10,9 @@ const WIDTH = ATLAS_WIDTH;
 const TOP_ROWS = 14;
 const NODES_PER_ROW = WIDTH / 2;
 const INSTANCES_PER_ROW = 256;
-const MAX_MOVERS = INSTANCES_PER_ROW;
-const TRI_ROWS = 2688;
-const NODE_ROWS = 640;
+/** Two rows of them. */ const MAX_MOVERS = INSTANCES_PER_ROW * 2;
+const TRI_ROWS = 2880;
+const NODE_ROWS = 704;
 export interface Placed { root: number; quant: Quant; nodeRow: number; nodeRows: number; triRow: number; triRows: number; triangles: number }
 export interface Instance { structure: Placed; matrix: THREE.Matrix4; colour?: number; /** Whose skirt, or leg inside one, this is: 1 for the first person. That cloth's own rays pass it by (`leave` in gpu/light.wgsl.ts). */ within?: number }
 
@@ -82,11 +82,11 @@ export class RayScene {
     const data = new Float32Array(Math.max(1, Math.ceil(total / INSTANCES_PER_ROW)) * INSTANCES_PER_ROW * 16), n = new Uint32Array(TOP_ROWS * WIDTH * 4);
     const top = buildTop(list.map((g) => g.box), list.map((_, i) => i), this.world, NODES_PER_ROW), at: number[] = []; let node = top.length / 8, first = 0;
     if (top.length + list.reduce((k, g) => k + g.tree.length, 0) > n.length) throw new Error("top tree outgrew its rows: raise TOP_ROWS");
-    for (const g of list) { at.push(NODES_PER_ROW + node); const o = node * 8; n.set(g.tree, o); for (let i = 3; i < g.tree.length; i += 4) { const l = g.tree[i]!; n[o + i] = (l & 0x80000000 ? ((l >>> 26) & 31 ? l + MAX_MOVERS + first : l) /* ids start after the movers' row */ : l + NODES_PER_ROW + node) >>> 0; } data.set(g.data, first * 16); node += g.tree.length / 8; first += g.count; }
+    for (const g of list) { at.push(NODES_PER_ROW + node); const o = node * 8; n.set(g.tree, o); for (let i = 3; i < g.tree.length; i += 4) { const l = g.tree[i]!; n[o + i] = (l & 0x80000000 ? ((l >>> 26) & 31 ? l + MAX_MOVERS + first : l) /* ids start after the movers' rows */ : l + NODES_PER_ROW + node) >>> 0; } data.set(g.data, first * 16); node += g.tree.length / 8; first += g.count; }
     for (let i = 3; i < top.length; i += 4) { const l = top[i]!; if (l & 0x80000000 && (l >>> 26) & 31) top[i] = at[l & 0x03ffffff]!; } n.set(top);
-    this.nodes.write(1, n); this.instances.write(1, data); this.staticBox = list.length ? around(list.map((g) => g.box)) : { min: [...this.world.min], max: [...this.world.min] };
+    this.nodes.write(1, n); this.instances.write(MAX_MOVERS / INSTANCES_PER_ROW, data); this.staticBox = list.length ? around(list.map((g) => g.box)) : { min: [...this.world.min], max: [...this.world.min] };
   }
-  private readonly moverRow = new Float32Array(INSTANCES_PER_ROW * 16);
+  private readonly moverRow = new Float32Array(MAX_MOVERS * 16);
   private readonly rootRow = new Uint32Array(WIDTH * 4);
   /** What moves, whole, every frame. */
   updateMovers(list: Instance[]): void {

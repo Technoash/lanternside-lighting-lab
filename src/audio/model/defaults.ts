@@ -27,6 +27,7 @@ export function defaultMix(): Mix {
       channel("cars", "Cars", { level: -3, sends: { reverb: -18 }, spatial: spatial({ near: 2, far: 250 }), limit: 12, priority: 6 }),
       channel("weather", "Weather", { sends: { reverb: -26 }, spatial: spatial({ far: 60 }), limit: 12, priority: 5 }),
       channel("shelter", "Rain overhead", { sends: { reverb: -20 }, limit: 6, priority: 5 }), // Apart from the weather, which being indoors shuts out.
+      channel("arms", "Weapons", { sends: { reverb: -13 }, spatial: spatial({ near: 1, far: 600, air: 1 }), limit: 24, priority: 8 }),
       channel("water", "In the water", { sends: { reverb: -30 }, spatial: spatial({ far: 40 }), limit: 8, priority: 6 }), // Apart from the weather, for it is what is left when your head goes under.
       channel("town", "Town", { sends: { reverb: -12 }, spatial: spatial({ far: 180 }), limit: 16, priority: 3 }),
       channel("music", "Music", { sends: { reverb: -20 }, spatial: spatial({ near: 1.5, far: 90 }), limit: 4, priority: 7, hdr: false }),
@@ -40,6 +41,7 @@ export function defaultMix(): Mix {
       snapshot("underwater", "Under water", { priority: 50, fadeIn: 0.09, fadeOut: 0.16, channels: { voice: { level: -12, lowpass: 450 }, steps: { level: -14, lowpass: 500 }, cars: { level: -20, lowpass: 260 }, weather: { level: -11, lowpass: 320 }, shelter: { level: -18, lowpass: 300 }, town: { level: -26, lowpass: 220 } } }),
       snapshot("heavy-rain", "Heavy rain", { priority: 5, fadeIn: 2.5, fadeOut: 4, channels: { weather: { level: 3 }, town: { level: -4, lowpass: 7000 } } }),
       snapshot("talking", "Talking", { priority: 30, fadeIn: 0.6, fadeOut: 1.2, channels: { town: { level: -2 }, music: { level: -3 } }, master: { clarity: 0.85 } }),
+      snapshot("deaf", "Ears ringing", { priority: 60, fadeIn: 0.03, fadeOut: 3.5, channels: Object.fromEntries(["voice", "steps", "cars", "weather", "town", "arms", "music"].map((id) => [id, { level: -16, lowpass: 520 }])) }),
       snapshot("night", "Night listening", { priority: 40, fadeIn: 1, fadeOut: 1, master: { night: 0.7 } }),
       snapshot("menu", "Menu", { priority: 100, mode: "replace", fadeIn: 0.25, fadeOut: 0.4, channels: Object.fromEntries(["voice", "steps", "cars", "weather", "town"].map((id) => [id, { level: -14, lowpass: 700 }])) }),
     ],

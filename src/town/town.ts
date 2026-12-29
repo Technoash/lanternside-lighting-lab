@@ -160,7 +160,7 @@ export class Town {
   /** How high what is under a point is, furniture and all, and what it is made of. */
   floor(x: number, z: number, from: number, reach: number): { y: number; mat: string } | null { const h = this.cast(this.o.set(x, from, z), DOWN, reach), on = this.solids.under(x, z, from, reach); return on && (!h || on.top > from - h.distance) ? { y: on.top, mat: on.mat } : h ? { y: from - h.distance, mat: h.mat } : null; }
   private readonly o = new THREE.Vector3();
-  private pane(o: THREE.Vector3, d: THREE.Vector3, far: number): { distance: number; normal: THREE.Vector3 } | null { let best: { distance: number; normal: THREE.Vector3 } | null = null;
+  pane(o: THREE.Vector3, d: THREE.Vector3, far: number): { distance: number; normal: THREE.Vector3 } | null { let best: { distance: number; normal: THREE.Vector3 } | null = null;
     for (const t of this.tiles.values()) { const g = t.collision?.panes; if (!g) continue; this.ray.set(o, d); if (!t.collision!.box.containsPoint(o) && !this.ray.intersectsBox(t.collision!.box)) continue; const h = g.raycastFirst(this.ray, THREE.DoubleSide); if (h && h.distance < far && (!best || h.distance < best.distance)) best = { distance: h.distance, normal: h.face!.normal.clone() }; } return best;
   }
   /** Has the ground here come, if there is any? */
@@ -210,6 +210,6 @@ export class Town {
 /** From the middle of somebody walking to the side of a thing. */ const REACH = 0.28;
 const DOWN = new THREE.Vector3(0, -1, 0), OUT = new THREE.Vector3(), WAY = new THREE.Vector3();
 /** Somebody afoot, as a post as thick as they are. */
-export interface Body { at: THREE.Vector3; r: number; who: unknown }
+export interface Body { at: THREE.Vector3; r: number; who: unknown; /** Something hit them, going this way. */ struck?: (m: { way: THREE.Vector3; gave: number }) => "hit"; /** A loud noise from there. */ hear?: (from: THREE.Vector3, far: number) => void }
 /** Something that moves and is solid, as boxes in its own frame (its front is -z). */
 export interface Block { root: THREE.Object3D; heading: number; speed: number; boxes: [number[], number[]][]; /** Too thin to keep a camera away. */ readonly thin?: boolean; /** Who has hold of it: they don't bump into each other. */ readonly own?: unknown; /** What this stands for, when it is only asking. */ self?: Block }

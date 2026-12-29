@@ -11,15 +11,15 @@ export class Controls {
   readonly keys = new Set<string>(); /** A thumb's push, -1 to 1 each way; pushed right out it runs. */ readonly stick = { x: 0, y: 0 }; mode: Move = "drive"; readonly follow = new Follow(); readonly pad = new Pad(); yaw = 0; pitch = -0.08; private orbit = 0; private lift = 0; private idle = 9; private vy = 0; private readonly chase = new THREE.Vector3(); private snap = true;
   constructor(el: HTMLElement) {
     addEventListener("keydown", (e) => { if ((e.target as HTMLElement).matches("input,select,button") && !e.code.startsWith("Key") && !e.code.startsWith("Arrow")) return; this.keys.add(e.code); if (/^(Arrow|Space)/.test(e.code)) e.preventDefault(); }); addEventListener("keyup", (e) => this.keys.delete(e.code)); addEventListener("blur", () => this.keys.clear());
-    let last: PointerEvent | null = null; el.addEventListener("pointerdown", (e) => { if (last) return; last = e; el.setPointerCapture(e.pointerId); (document.activeElement as HTMLElement | null)?.blur(); });
+    let last: PointerEvent | null = null; el.addEventListener("pointerdown", (e) => { if (last || document.pointerLockElement /* it is turned by whoever holds it (arms/arms.ts) */) return; last = e; el.setPointerCapture(e.pointerId); (document.activeElement as HTMLElement | null)?.blur(); });
     el.addEventListener("pointermove", (e) => { if (!last || e.pointerId !== last.pointerId) return; const by = e.pointerType === "mouse" ? 1 : 1.35, dx = (e.clientX - last.clientX) * 0.0042 * by, dy = (e.clientY - last.clientY) * 0.0036 * by; last = e; if (this.mode === "drive") { this.orbit -= dx; this.lift = Math.max(-0.25, Math.min(1.1, this.lift + dy)); this.idle = 0; } else this.turn(-dx, -dy); }); for (const t of ["pointerup", "pointercancel"]) el.addEventListener(t, (e) => { if (last && (e as PointerEvent).pointerId === last.pointerId) last = null; });
   }
   /** Turn the view, whoever asks: a mouse, a thumb or a stick. */
-  private turn(x: number, y: number): void { if (this.mode === "her" || this.mode === "him") { this.follow.look(x, y); this.yaw = this.follow.yaw; this.pitch = this.follow.pitch; return; } this.yaw += x; this.pitch = Math.max(-1.45, Math.min(1.45, this.pitch + y)); }
+  turn(x: number, y: number): void { if (this.mode === "her" || this.mode === "him") { this.follow.look(x, y); this.yaw = this.follow.yaw; this.pitch = this.follow.pitch; return; } this.yaw += x; this.pitch = Math.max(-1.45, Math.min(1.45, this.pitch + y)); }
   axis(a: string[], b: string[]): number { return (a.some((k) => this.keys.has(k)) ? 1 : 0) - (b.some((k) => this.keys.has(k)) ? 1 : 0); }
   private get push(): number { return Math.min(1, Math.hypot(this.stick.x, this.stick.y)); }
   /** A click of the left stick runs flat out, until the stick is let go. */ private dash = false;
-  private get fast(): boolean { return this.keys.has("ShiftLeft") || this.keys.has("ShiftRight") || this.push > 0.92 || this.dash; }
+  get fast(): boolean { return this.keys.has("ShiftLeft") || this.keys.has("ShiftRight") || this.push > 0.92 || this.dash; }
   private go(): number { return Math.max(-1, Math.min(1, this.axis(["KeyW", "ArrowUp"], ["KeyS", "ArrowDown"]) + this.stick.y + this.pad.move.y)); }
   private side(): number { return Math.max(-1, Math.min(1, this.axis(["KeyD", "ArrowRight"], ["KeyA", "ArrowLeft"]) + this.stick.x + this.pad.move.x)); }
   /** Seconds since the player last turned the view. */ get looked(): number { return this.mode === "drive" ? this.idle : this.follow.looked; }

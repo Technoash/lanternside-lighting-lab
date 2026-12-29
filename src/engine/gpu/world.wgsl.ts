@@ -8,9 +8,10 @@ import { CAR_SIDE, CAR_TOP, CAR_USE, CAR_WGSL } from "./car.wgsl.js";
 import { CRAFT_GLASS_FS, CRAFT_GLASS_VS, CRAFT_USE, CRAFT_WGSL } from "./craft.wgsl.js";
 import { GROWTH_WGSL, GUST_WGSL, LAWN } from "./grass.wgsl.js";
 import { HOLE, LEAFY, LETTERS, SEA, WEAR_WGSL, WORN } from "./surfaces.wgsl.js";
-import { EMISSION_WGSL, PROBES_WGSL, SKY_WGSL, SURFACE_WGSL } from "./light.wgsl.js";
+import { EMISSION_WGSL, IN_LENS_WGSL, PROBES_WGSL, SKY_WGSL, SURFACE_WGSL } from "./light.wgsl.js";
 import { seaLook } from "./sea.wgsl.js";
 import { WET_WGSL } from "./rain.wgsl.js";
+import { STEEL_USE, STEEL_WGSL } from "../../arms/steel.wgsl.js";
 export const MATERIAL_FLOATS = 16;
 export const NOISE_WGSL = /* wgsl */ `
 fn hash2(p: vec2f) -> f32 { let q = fract(p * vec2f(0.1031, 0.1130)); let r = q + dot(q, q.yx + 33.33); return fract((r.x + r.y) * r.x); }
@@ -63,7 +64,7 @@ struct Out { @builtin(position) clip: vec4f, @location(0) tint: vec3f, @location
 ${o.posed ? FABRIC_WGSL : ""}${o.detail ? GROWTH_WGSL + COUNTRY_WGSL : ""}
 const SHELL = ${(o.shell ?? 0).toFixed(1)};
 ${o.posed ? "" : WEAR_WGSL + WET_WGSL}
-${o.moves ? CAR_WGSL + CRAFT_WGSL : ""}
+${o.moves ? CAR_WGSL + STEEL_WGSL + CRAFT_WGSL : ""}
 ${o.leaf ? GUST_WGSL : ""}
 /** Leaves in the wind: a crown leans over with the same gusts that cross the grass, its sprays nod a little out of step, and every leaf trembles. The rays' leaves stay still, so none goes further than they allow for. */
 ${o.leaf ? `fn swing(at: vec3f, l: vec2f, t: f32) -> vec3f { let blow = length(F.wind.xz); let d = F.wind.xz / max(blow, 0.01); let g = gustAt(at.xz, t); let ph = dot(at, vec3f(1.9, 1.3, 1.7)); let nod = sin(t * (1.5 + 0.3 * blow) + ph); let push = min(0.07, (0.008 + 0.06 * g * g) * (0.35 + blow * 0.62)); let shake = min(0.012, 0.0035 * blow) * (0.4 + g); return vec3f(d.x, -0.18, d.y) * push * (0.75 + 0.35 * nod) + vec3f(sin(t * 5.1 + ph * 3.0 + l.x * 9.0), sin(t * 4.3 + l.y * 9.0 + ph), sin(t * 4.7 + l.y * 7.0 - ph)) * shake; }` : ""}
@@ -80,7 +81,7 @@ struct Surface { @location(0) colour: vec4f, @location(1) motion: vec4f };
   let size = length(fwidth(v.at)); let m = materials[v.material]; let kind = i32(m.glow.w); var c = m.colour.rgb; var e = m.glow.rgb; if (kind == 2) { e = glowRadiance(v.tint.r, v.tint.b); } else if (kind == 3) { e = paneRadiance(v.tint.r, v.tint.g); } else { c *= v.tint * v.tint; }
   ${o.detail ? "let a = abs(v.n); let at = select(select(v.at.xy, v.at.zy, a.x > a.z), v.at.xz, a.y > a.x && a.y > a.z) * m.more.y; let gx = dpdx(at) * exp2(F.lens.w); let gy = dpdy(at) * exp2(F.lens.w); let grain = textureSampleBias(details, rich, at, i32(m.more.x), F.lens.w); c *= grain.rgb * 2.0;" : ""}
   var rough_ = m.colour.a; let more = i32(m.more.z); ${o.moves ? CAR_USE + CRAFT_USE : ""}
-  let g = max(e.r, max(e.g, e.b)); if (g > 0.004) { c = e / g; } var n = normalize(v.n)${o.leaf || o.both ? " * select(-1.0, 1.0, front)" : ""}; var rough = rough_; ${o.moves ? "n = normalize(n + vec3f(0.0, dent * 0.4, 0.0));" : ""}
+  let g = max(e.r, max(e.g, e.b)); if (g > 0.004) { c = e / g; } var n = normalize(v.n)${o.leaf || o.both ? " * select(-1.0, 1.0, front)" : ""}; var rough = rough_; var metal = false; var g_ = g; ${o.moves ? `n = normalize(n + vec3f(0.0, dent * 0.4, 0.0)); ${STEEL_USE}` : ""}
   ${o.detail ? LAWN + FAR_LAND : ""}
   ${o.detail ? WORN : ""}
   // Where the town stands by the sea at nought: grass gives way to sand as the ground comes down to it, and what the waves reach is dark.
@@ -108,14 +109,14 @@ struct Surface { @location(0) colour: vec4f, @location(1) motion: vec4f };
   }
   // Some roughnesses are names (skin, cloth, leaves, water): whatever drifts past one, wetting or drying, must not be taken for it.
   if (more < 2 || more == 5 || more == 9${o.moves ? " || more >= 20" : ""}) { for (var i = 0; i < 4; i++) { let named = array<f32, 4>(0.531, 0.98, 0.8665, 0.0572)[i]; if (abs(rough - named) < 0.009) { rough = named + select(0.0125, -0.0125, i == 1); } } }
-  return Surface(vec4f(sqrt(clamp(c, vec3f(0.0), vec3f(1.0))), encodeSurface(rough, g)), vec4f(octEncode(n), (v.now.xy / v.now.w - v.was.xy / v.was.w) * 0.5));
+  return Surface(vec4f(sqrt(clamp(c, vec3f(0.0), vec3f(1.0))), encodeSurface(rough, g_)), vec4f(octEncode(n) + vec2f(select(0.0, METAL, metal), 0.0), (v.now.xy / v.now.w - v.was.xy / v.was.w) * 0.5));
 }`;
-export const GLASS = SKY_WGSL + PROBES_WGSL + NOISE_WGSL + WET_WGSL + /* wgsl */ `
+export const GLASS = IN_LENS_WGSL + SKY_WGSL + PROBES_WGSL + NOISE_WGSL + WET_WGSL + /* wgsl */ `
 struct Out { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) n: vec3f, @location(2) own: vec3f, @location(3) @interpolate(flat) extra: vec4f };
 @vertex fn vs(@builtin(instance_index) i: u32, @location(0) pos: vec4f, @location(1) nrm: vec4f) -> Out { let M = matrices[i]; let kind = i32(M[0].w); var w = M[0].xyz * pos.x + M[1].xyz * pos.y + M[2].xyz * pos.z + M[3].xyz; var n = nrm.xyz; var own = vec3f(0.0); var extra = vec4f(0.0); ${CRAFT_GLASS_VS}
   let c = F.drawVP * vec4f(w, 1.0); return Out(vec4f(c.x, -c.y, F.lens.x, c.w), w, n, own, extra); }
 @fragment fn fs(v: Out) -> @location(0) vec4f {
-  let size = length(fwidth(v.at)); let hidden = v.clip.z < textureLoad(gDepth, vec2i(v.clip.xy), 0); if (hidden) { discard; } let d = normalize(v.at - F.eye.xyz); ${CRAFT_GLASS_FS}
+  let size = length(fwidth(v.at)); let hidden = v.clip.z < textureLoad(gDepth, vec2i(v.clip.xy), 0) || inLens(v.clip.xy / F.size.xy) != (F.optic[2].w > 0.5); if (hidden) { discard; } let d = normalize(v.at - F.eye.xyz); ${CRAFT_GLASS_FS}
   let n = normalize(v.n); let k = 1.0 - abs(dot(d, n)); let r = reflect(d, n * -sign(dot(d, n)));
   var o = vec4f(skyRadiance(r) * 0.8, 0.05 + 0.7 * k * k * k * k * k);
   // On an aircraft the drops keep their places on the glass, cloud leaves a mist of them, and the air drives them back.

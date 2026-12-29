@@ -3,8 +3,8 @@
 // the hair's depth and the motion vectors all read that one result.
 /** Links each point of the cloth's net has, rows a point takes in `net0`, bones a person has. */
 export const LINKS = 16, NET_ROWS = 11, BONES = 19, STATIONS = 12, /** Metres between two of the eight. */ TREAD = 0.16;
-/** Matrices a frame sends: everybody's bones, then for each of the two people two legs of STATIONS places, four to a matrix, then for each the ground under a skirt: heights at eight places from behind to in front, left and right. */
-export const BONE_ROWS = 2 * BONES + STATIONS + 2;
+/** Matrices a frame sends: everybody's bones, then for each of the two people two legs of STATIONS places, four to a matrix, then for each the ground under a skirt: heights at eight places from behind to in front, left and right. Last, fifteen finger joints a hand (arms/fingers.ts), hers and then his, left and then right. */
+export const FINGER_ROW = 2 * BONES + STATIONS + 2, BONE_ROWS = FINGER_ROW + 60;
 const BIND = /* wgsl */ `
 struct Row { a: vec4f };
 fn skinned(ids: u32, share: u32) -> mat4x4f { let w = unpack4x8unorm(share); return bones[ids & 255u] * w.x + bones[(ids >> 8u) & 255u] * w.y + bones[(ids >> 16u) & 255u] * w.z + bones[ids >> 24u] * w.w; }`;

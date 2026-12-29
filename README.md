@@ -30,7 +30,17 @@ WebGPU needs a recent Chrome or Edge. Pick a place at the top, then drive, walk 
 | Bell | B | B |
 | Wheel the bicycle along, after getting off | W A S D; Space gets back on, E leaves it on its stand | left stick; A, Y |
 | Swap between the two people | buttons at the top | X |
-| Hand the camera to a film crew, and take it back | C | left trigger, on foot |
+| Hand the camera to a film crew, and take it back | C | left trigger, on foot with nothing in hand |
+| Take a weapon up, put it away | 1 to 9 and 0, or the wheel for the next; H | right bumper for the next; B |
+| Fire, aim | left and right mouse button (the first click takes the mouse) | right and left triggers |
+| With a knife, a bat or bare fists: blows, one hard one | left and right mouse button | right and left triggers |
+| Hold a scope steady | Shift, while aiming | click the left stick |
+| Reload | R | X, with a weapon in hand |
+| Strike with it | Q | click the right stick |
+| Throw a grenade: hold it back, let go; aim as well for a short toss | G | left bumper, with a weapon in hand |
+| The next kind of grenade | X | right |
+| Look it over, check the magazine | T, N | |
+| See through their eyes, or from behind | V | View, with a weapon in hand |
 
 **Flying.** Pick one under *Move around*: a light plane, a helicopter, a camera drone, a military jet, an airliner or a freighter. Planes start on a runway out in the bay, the helicopter and the drone by whoever you are; each can also start on its way in to land, or high up. It is a real flight model with a computer between you and the controls: let go and it keeps to what it is doing, and it will not let you stall it.
 
@@ -74,6 +84,7 @@ The hour runs, clouds take the sun away and give it back, and rain wets the stre
 - `src/town/bicycle.ts`, `cycle.ts` and `ride.ts` the bicycle, how it balances and what its rider does; `src/app/bike.ts` puts them in the town
 - `tools/person/` how bodies, clothes, hair and recordings are packed
 - `src/audio/` the sound: made in code, placed in the town, mixed at `/desk.html` ([docs/SOUND.md](docs/SOUND.md))
+- `src/arms/` weapons, modelled in code: the hands on them, how they move, rounds and what those meet, their sounds; `scripts/arms.mts` checks the sums without a browser, `scripts/arms-keys.mjs` the keys and the controller with one
 - `src/app/` the camera, the film crew, the controller and the panel
 - `scripts/film.mjs` and `scripts/clip.mjs` pictures and films without a screen; `scripts/walk.ts` and `scripts/bike.ts` test walking and riding without a graphics card; `camera.mjs`, `places.mjs`, `solid.mjs`, `crew.mjs`, `steps.mjs`, `swim.mjs` and `clouds.mjs` each check one thing, and `scenarios.mjs` thirty moments of light and weather, against a running server
 
