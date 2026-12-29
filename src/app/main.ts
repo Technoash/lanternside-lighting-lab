@@ -1,3 +1,6 @@
+import { openVest } from "../clothes/vest.js";
+import { openCloset } from "../clothes/dress.js";
+import { everyday } from "../clothes/panel.js";
 import * as THREE from "three";
 import { openGpu, wrong, type Gpu } from "../engine/gpu/device.js";
 import { Viewer } from "../engine/viewer.js";
@@ -221,6 +224,7 @@ async function start(): Promise<void> {
     shine = (to?: Lamps): void => { if (car instanceof Patrol && to) police.lamps(car, to); press("beacon", car instanceof Patrol ? Police.state(car) : "off"); for (const b of $("beacon").querySelectorAll("button")) b.disabled = !(car instanceof Patrol); }, flash = (steady: boolean): void => { Patrol.steady = steady; press("flash", steady ? "steady" : "turn"); };
   $("force").innerHTML = Object.entries({ own: { name: "Your own car" }, ...FLEET }).filter(([k]) => k !== "second").map(([k, f]) => `<button value="${k}" data-icon="car"><span>${f.name}</span></button>`).join(""); drawIcons($("force")); wire("force", (x) => { force(x); if (coarse) panel(false); }); wire("beacon", (x) => shine(x as Lamps)); wire("flash", (x) => flash(x === "steady")); press("force", "own"); shine(); flash(Patrol.steady);
   /** Officers among the passers-by. They are filmed the first time, which takes some seconds. */ let walking = 0; const patrols = async (on: boolean): Promise<void> => { const mine = ++walking; press("beat", on ? "on" : "off"); crowd.dismiss(); if (!on) return; const lib = await library(); if (mine === walking) await crowd.enlist(lib, BEAT); }; wire("beat", (x) => void patrols(x === "on").catch((e: Error) => note(`The officers did not come: ${e.message}`))); press("beat", "off");
+  openCloset(); if (!location.search.includes("plaintop")) openVest(); everyday(wire, press, note, (k, fit) => (people[k] ? dress(k, "wear", fit) : Promise.resolve()));
   for (const k of [0, 1]) $(`wear${k}`).insertAdjacentHTML("afterend", `<h2 data-icon="tee">Police uniform</h2><div id="duty${k}" class="tiles">${Object.entries(ROLES).map(([r, o]) => `<button value="${fitOf(r)}" data-icon="tee"><span>${o.name}</span></button>`).join("")}</div>`); drawIcons(document); for (const k of [0, 1]) wire(`duty${k}`, (x) => { if (people[k]) void dress(k, "wear", x).then(() => press(`duty${k}`, x)).catch((e: Error) => note(`That did not fit: ${e.message}`)); });
   addEventListener("keydown", (e) => { if (e.repeat || e.metaKey || e.ctrlKey || controls.mode !== "drive" || !(car instanceof Patrol) || (e.target as HTMLElement).matches("input,select,textarea")) return; if (e.code === "KeyL") shine(car.lamping ? "off" : "on"); else if (e.code === "KeyH") shine(car.siren ? "on" : "siren"); });
   let arms: Arms | null = null;

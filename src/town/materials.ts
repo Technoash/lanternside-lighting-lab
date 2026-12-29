@@ -2,6 +2,7 @@
 // mean linear albedo of its texture: the rays shade a hit with it (times the
 // vertex tint), and the drawn surface averages to the same.
 import { clothCode, GEAR } from "../police/gear.wgsl.js";
+import { cutSpec } from "../clothes/weave.wgsl.js";
 import { weaveCode } from "../engine/gpu/fabric.wgsl.js";
 export type Detail = "none" | "asphalt" | "paving" | "brick" | "grass" | "rough" | "wood" | "tiles";
 export interface SurfaceSpec { colour: [number, number, number]; roughness: number; metalness: number; detail: Detail; metres: number; class: number; /** Drawn from behind as well. */ both?: boolean; /** 1: rain wets it. 2: skin. 3: cloth. 4: an eye. 5: a lawn, with blades on it. 6: leaves. 7: water. 8: lettering. 9: fields and woods beyond the town. 19: what stands in them. */ more?: number; car?: number[] }
@@ -40,6 +41,7 @@ const woven = new Map<string, SurfaceSpec>();
 /** "person.cloth:denim:f" is cloth to the rays, and a weave of its own close up (gpu/fabric.wgsl.ts). */
 export function specOf(material: string): SurfaceSpec {
   if (material.startsWith("person.uniform:")) { let w = woven.get(material); if (!w) { const [, cloth, sex, arm] = material.split(":"); woven.set(material, (w = { ...TABLE[cloth === "hide" ? "person.leather" : "person.cloth"]!, both: true, more: clothCode(cloth!, arm === "arm", sex!) })); } return w; }
+  if (material.startsWith("person.cut:")) { let w = woven.get(material); if (!w) woven.set(material, (w = { ...TABLE[material.startsWith("person.cut:leather") ? "person.leather" : "person.cloth"]!, both: true, ...cutSpec(material) })); return w; }
   if (material.startsWith("person.cloth:")) { let w = woven.get(material); if (!w) { const [, weave, sex] = material.split(":"); woven.set(material, (w = { ...TABLE["person.cloth"]!, more: weaveCode(weave!, sex!) })); } return w; }
   return TABLE[material] ?? (/timber|wood/.test(material) ? TABLE["furniture.timber"]! : /plaster/.test(material) ? TABLE.plaster! : /gravel|soil/.test(material) ? TABLE.gravel! : /corrugated|cladding/.test(material) ? s([0.55, 0.56, 0.58], 0.6) : PLAIN);
 }
