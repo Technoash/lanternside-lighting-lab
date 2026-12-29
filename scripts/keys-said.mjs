@@ -7,7 +7,7 @@ const codes = new Set(["Mouse0", "Mouse2", "Wheel"]); for (const dir of ["app", 
 const PADS = ["a", "b", "x", "y", "lb", "rb", "lt", "rt", "view", "menu", "ls", "rs", "up", "down", "left", "right"], AIR = ["light", "heli", "jet", "airliner", "freighter", "drone"];
 const b = await chromium.launch({ channel: "chrome", headless: true, args: ["--enable-unsafe-webgpu", "--enable-gpu", "--use-angle=metal", "--ignore-gpu-blocklist"] }), page = await b.newPage({ viewport: { width: 1280, height: 720 } }); page.setDefaultTimeout(180000); page.on("pageerror", (e) => no(e.message.slice(0, 300)));
 await page.addInitScript(() => { const pad = (window.fake = { connected: true, mapping: "standard", index: 0, id: "made up", axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) }); navigator.getGamepads = () => [pad]; document.hasFocus = () => true; Element.prototype.requestFullscreen = async () => {}; });
-await page.goto(`http://localhost:${PORT}/${WORLD ? `#${WORLD}` : ""}`); await page.waitForFunction(() => window.proto && document.getElementById("load").parentElement.hidden);
+await page.goto(`http://localhost:${PORT}/${WORLD ? `#${WORLD}` : ""}`); await page.waitForFunction(() => window.proto && document.getElementById("load").parentElement.hidden && proto.home()); /* home(): until the ground they stand on has come, they are called back to it. */
 await page.evaluate(async ({ AIR }) => {
   const q = proto, S = q.screen, c = q.controls; q.pause(true); await q.go("High Street"); window.run = (s) => { for (let i = 0; i < s * 30; i++) q.tick(1 / 30); };
   // What is asked of the keys that are down, by name: whatever is asked about is listened to.

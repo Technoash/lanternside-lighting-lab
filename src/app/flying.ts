@@ -21,12 +21,13 @@ import type { Controls } from "./controls.js";
 import { Chase, type Rides } from "./chase.js";
 import { droneAsks } from "./drone.js";
 import { BASE } from "./follow.js";
+import type { Aloft, Warn } from "./hud/air.js";
 import type { PadButton } from "./pad.js";
 export type From = "ground" | "approach" | "high";
 export const LOOKS = { chase: "Behind", cockpit: "Cockpit", wing: "By the wing", tower: "From the ground", pass: "Going by" } as const; type Look = keyof typeof LOOKS;
 export const NAMES: Record<CraftKind, string> = { light: "Light plane", heli: "Helicopter", drone: "Drone", jet: "Military jet", airliner: "Airliner", freighter: "Freighter" };
 /** Those that start from where the player stands, and not from the runway. */ export const CRAFT_NEAR = new Set<CraftKind>(["heli", "drone"]);
-const DOWN = new THREE.Vector3(0, -1, 0), UP = new THREE.Vector3(0, 1, 0), O = new THREE.Vector3(), D = new THREE.Vector3(), E = new THREE.Vector3(), Q = new THREE.Quaternion(), T = new THREE.Quaternion(), KT = 1.944, FT = 3.281;
+const DOWN = new THREE.Vector3(0, -1, 0), UP = new THREE.Vector3(0, 1, 0), O = new THREE.Vector3(), D = new THREE.Vector3(), E = new THREE.Vector3(), Q = new THREE.Quaternion(), T = new THREE.Quaternion(); const KT = 1.944, FT = 3.281;
 const near = (k: number, dt: number): number => 1 - Math.exp(-dt * k);
 export class Flying {
   now: Aircraft | null = null; look: Look = "chase"; from: From = "ground"; readonly fleet = new Map<CraftKind, Aircraft>(); private field: Field | null = null; private vapour: Vapour | null = null; private readonly hands: Hands = still(); private readonly asked: Hands = still(); private readonly was: THREE.Vector3[] = []; private far: MeshBVH | null | undefined; private time = 0; /** Seconds since it came to grief. */ private ended = 0; private readonly parked = new Map<CraftKind, number>();
@@ -146,9 +147,20 @@ export class Flying {
   }
   private chirp = 0;
   setMode(): void { for (const a of this.fleet.values()) a.setMode("rays"); }
-  /** What the strip along the foot of the page says. */
-  words(): { name: string; items: [string, string][]; warn: string } | null {
-    const a = this.now; if (!a) return null; const f = a.flight, o = f.now, p = this.plane, items: [string, string][] = [["Speed", `${f.type === "plane" && o.ground && o.speed < 4 ? 0 : Math.round(o.dial * KT)} kt`], ["Height", `${Math.round(Math.max(0, o.over) * FT)} ft`], ["Heading", `${String(this.compass(o.heading)).padStart(3, "0")}°`], ["Climb", `${Math.round((o.climb * 196.85) / 50) * 50} ft/min`], [f.type === "plane" ? "Throttle" : "Power", `${Math.round((f.type === "plane" ? f.lever : o.power) * 100)}%`]]; if (p) { items.push(["Flaps", p.stage ? `${p.stage}/${p.spec.stages.length - 1}` : "up"]); if (p.spec.retracts) items.push(["Wheels", p.gear > 0.99 ? "down" : p.gear < 0.01 ? "up" : "moving"]); if (p.airbrake) items.push(["Airbrakes", "out"]); } items.push(this.quad ? ["N: mode", this.quad.acro ? "acrobatic" : "steady"] : ["P: help", { some: "light", full: "full", none: "none" }[f.help]]); if (f.hold.height !== null || f.hold.heading !== null) items.push(["Autopilot", "on"]);
-    return { name: NAMES[a.kind], items, warn: f.over ? `${f.over}. R starts again.` : o.limit === "slow" && !o.ground ? (f.type === "heli" ? "Rotor" : "Too slow") : o.limit === "fast" ? "Too fast" : p && p.spec.retracts && !p.gearDown && o.over < 90 && o.climb < -1 ? "Wheels are up" : o.stall > 0.4 && !o.ground ? "Stall" : "" };
+  /** What the flight display shows (hud/air.ts). */
+  reads(): Aloft | null {
+    const a = this.now; if (!a) return null; const f = a.flight, o = f.now, p = this.plane, q = this.quad, stages = p?.spec.stages.length ?? 0;
+    return { name: NAMES[a.kind], look: LOOKS[this.look].toLowerCase(), kind: f.type, speed: p && o.ground && o.speed < 4 ? 0 : o.dial, height: o.over, climb: o.climb, heading: o.heading, pitch: o.pitch, lever: p ? p.lever : o.power, burner: Boolean(p && p.lever > 1.02), reverse: Boolean(p?.reverse), holds: f.hold.height !== null || f.hold.heading !== null, help: q ? (q.acro ? "Acrobatic" : null) : { some: null, full: "Help full", none: "Help none" }[f.help],
+      gear: p?.spec.retracts ? p.gear : null, gearDown: p?.gearDown ?? true, flaps: p && stages > 1 ? { at: p.flaps / Math.max(...p.spec.stages), stage: p.stage, of: stages - 1, moving: Math.abs(p.spec.stages[p.stage]! - p.flaps) > 0.01 } : null, airbrake: Boolean(p?.airbrake), brake: Boolean(p && o.ground && this.hands.brake), far: q ? this.pilot.distanceTo(O.set(...f.body.at)) : null, way: o.speed > 3 && !o.ground ? f.body.v : null, warn: this.warns(a), seat: this.look === "cockpit", glass: a.kind === "jet" || a.kind === "airliner" || a.kind === "freighter" };
+  }
+  /** The one thing a pilot would want to be told now, the worst first, and nothing that is not so. */
+  private warns(a: Aircraft): Warn | null {
+    const f = a.flight, o = f.now, p = this.plane; if (f.over) return { text: `${f.over}. R starts again.`, bad: true }; if (o.ground) return null; const soon = o.climb < -0.5 ? o.over / -o.climb : 99;
+    if (p) {
+      const [most, least] = p.spec.manners.loads, landing = p.gear > 0.99 && o.dial < p.spec.manners.approach * 1.45; if (o.stall > 0.4) return { text: "Stall", bad: true }; if (!p.engines.some((e) => e.on)) return { text: "Engine out", bad: true };
+      if (o.climb < -(landing ? 6 : 9) && soon < (landing ? 4 : 7)) return { text: "Sinking fast", bad: soon < 4 }; if (p.spec.retracts && p.gear < 0.99 && !p.gearDown && o.over < 150 && o.climb < -1 && o.dial < p.spec.manners.approach * 1.6) return { text: "Wheels are up", bad: o.over < 60 };
+      if (o.g > most * 0.95) return { text: "Pulling too hard", bad: o.g > most * 1.05 }; if (o.g < least * 0.95) return { text: "Pushing too hard", bad: o.g < least * 1.05 }; if (o.stall > 0.12 || o.limit === "slow" || (o.dial < p.slowest * 1.08 && o.g > 0.7)) return { text: "Near the stall", bad: false }; if (o.limit === "fast" || o.dial > p.spec.manners.fast || o.mach > p.spec.manners.mach) return { text: "Too fast", bad: false };
+    } else if (f.type === "heli") { const h = f as HeliFlight; if (!h.engine) return { text: "Engine out", bad: true }; if (h.turns < 0.93) return { text: "Rotor slow", bad: h.turns < 0.85 }; if (h.settling > 0.35) return { text: "Sinking in its own wind", bad: true }; if (o.climb < -5 && soon < 5) return { text: "Sinking fast", bad: soon < 2.5 }; }
+    return null;
   }
 }

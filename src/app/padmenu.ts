@@ -4,6 +4,7 @@ import type { Menu, PadButton } from "./pad.js";
 type Way = "up" | "down" | "left" | "right"; const WAYS: Way[] = ["up", "down", "left", "right"];
 /** A held direction, as a held key: seconds before it goes on by itself, and between one and the next. */ const FIRST = 0.4, NEXT = 0.12, /** A stick is a direction from here, and until it is back here. */ ON = 0.5, OFF = 0.35, SCROLL = 1400;
 const CSS = `#panel .marked{outline:3px solid #fff!important;outline-offset:2px;box-shadow:0 0 0 7px #000a;position:relative;z-index:1}#panel:has(.marked){bottom:max(66px,calc(50px + env(safe-area-inset-bottom)))}#padhint{position:fixed;left:50%;bottom:max(16px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:4;display:flex;flex-wrap:wrap;justify-content:center;width:max-content;max-width:calc(100vw - 20px);box-sizing:border-box;gap:4px 16px;background:var(--panel);border-radius:7px;padding:8px 14px;font-size:14px;pointer-events:none;white-space:nowrap}#padhint span{display:flex;align-items:center;gap:7px}#padhint kbd{padding:2px 5px}@media(max-width:820px){#padhint{font-size:12px;gap:4px 10px;padding:6px 10px}}`;
+/** On the page and not folded away: what lies in a closed fold still has a place, so that alone does not tell. */ const seen = (e: HTMLElement): boolean => e.offsetParent !== null && (e.checkVisibility?.() ?? true);
 export class PadMenu implements Menu {
   private mark: HTMLElement | null = null; private way: Way | null = null; private wait = 0; private readonly hint = document.createElement("div"); private readonly pushed = new Set<Way>(); private readonly begun = new Set<Way>();
   /** `hints`: what the buttons do here, from the table. `chosen`: something has been picked, in this box of the panel. */
@@ -13,17 +14,17 @@ export class PadMenu implements Menu {
   }
   open(): boolean { return this.root.classList.contains("open"); }
   private get tabs(): HTMLButtonElement[] { return [...this.root.querySelectorAll<HTMLButtonElement>("#rail button[aria-expanded]")].filter((b) => b.offsetParent); }
-  /** Everything there is to choose now. */ private get all(): HTMLElement[] { return [...this.root.querySelectorAll<HTMLElement>("button,input,select")].filter((e) => !(e as HTMLButtonElement).disabled && e.offsetParent !== null); }
+  /** Everything there is to choose now. */ private get all(): HTMLElement[] { return [...this.root.querySelectorAll<HTMLElement>("button,input,select,summary")].filter((e) => !(e as HTMLButtonElement).disabled && seen(e)); }
   private show(e: HTMLElement | null): void { if (this.mark !== e) { this.mark?.classList.remove("marked"); e?.classList.add("marked"); this.mark = e; } this.hint.hidden = !e; if (e) { e.scrollIntoView({ block: "nearest" }); e.focus({ preventScroll: true }); } }
   /** The mark, or somewhere to start: what is chosen already on this page, or its first thing. */
-  private here(): HTMLElement | null { if (this.mark?.isConnected && this.mark.offsetParent) return this.mark; const page = this.all.filter((e) => e.closest("#drawer")), e = page.find((x) => x.getAttribute("aria-pressed") === "true") ?? page[0] ?? this.tabs[0] ?? null; this.show(e); return e; }
+  private here(): HTMLElement | null { if (this.mark?.isConnected && seen(this.mark)) return this.mark; const page = this.all.filter((e) => e.closest("#drawer")), e = page.find((x) => x.getAttribute("aria-pressed") === "true") ?? page[0] ?? this.tabs[0] ?? null; this.show(e); return e; }
   /** Opened, with the controller. */ begin(): void { if (!this.tabs.some((b) => b.getAttribute("aria-expanded") === "true")) this.tab(this.tabs[0]!.value); this.show(null); this.way = null; this.pushed.clear(); /* The push that was walking is not a choice. */ for (const w of WAYS) this.begun.add(w); this.here(); }
   end(): void { this.mark?.blur(); this.show(null); this.way = null; this.pushed.clear(); }
   press(b: PadButton): void {
     if (b === "b" || b === "menu") { this.end(); this.close(); return; }
     if (b === "lb" || b === "rb") { const t = this.tabs, i = t.findIndex((x) => x.getAttribute("aria-expanded") === "true"), n = t[(Math.max(0, i) + (b === "rb" ? 1 : t.length - 1)) % t.length]!; this.show(null); this.tab(n.value); this.here(); return; }
     const had = this.mark, e = this.here(); if (b !== "a" || !e || !had) return;
-    if (e instanceof HTMLSelectElement) this.turn(e, 1, true); else if (e instanceof HTMLButtonElement) { const box = e.closest("[id]:not(button)")?.id ?? ""; e.click(); if (this.open()) this.here(); this.chosen(box); }
+    if (e instanceof HTMLSelectElement) this.turn(e, 1, true); else if (e instanceof HTMLButtonElement || e.tagName === "SUMMARY") { const box = e.closest("[id]:not(button)")?.id ?? ""; e.click(); if (this.open()) this.here(); this.chosen(box); }
   }
   /** Left and right on something that has a value. */
   private turn(e: HTMLElement, by: number, round = false): boolean {

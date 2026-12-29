@@ -1,36 +1,99 @@
 // Whoever is played, at the wheel of a car: the body itself sits there, not a copy of it, so the street has no second one, and what
 // is seen through the glass is drawn, traced and dressed like anywhere else. It is posed as in a boat (town/boats/crew.ts), whose
-// bow is +z where a car's is -z: so the car is given to it turned half round.
+// bow is +z where a car's is -z: so the car is given to it turned half round. Getting in is a walk to the door, a hand to its handle,
+// one foot over the sill, down on to the seat, the other foot after it, and the door pulled to; getting out is the same backwards.
 import * as THREE from "three";
 import type { Person } from "../town/person.js";
-import { Crew } from "../town/boats/crew.js";
+import { along, Crew, type Pose, turned as hipOf, type Work } from "../town/boats/crew.js";
 import type { Craft } from "../town/boats/craft.js";
 import type { Afloat } from "../town/boats/float.js";
-import type { Mountable } from "./mounts.js";
+import type { Hands, Mountable } from "./mounts.js";
 import type { Car } from "./vehicles.js";
 import { clench, closing, grasp, handsOf } from "../arms/fingers.js";
 type V = [number, number, number];
-const HALF = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI), V1 = new THREE.Vector3(), CALM = { height: -99, bed: -99, breaking: 0, x: 0, z: 0 }, /** How far the front wheels turn at most. */ LOCK = 0.58;
+const HALF = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI), V1 = new THREE.Vector3(), V2 = new THREE.Vector3(), V3 = new THREE.Vector3(), S1 = new THREE.Vector3(), Q1 = new THREE.Quaternion(), CALM = { height: -99, bed: -99, breaking: 0, x: 0, z: 0 }, /** How far the front wheels turn at most. */ LOCK = 0.58, smooth = THREE.MathUtils.smoothstep, lerp = THREE.MathUtils.lerp, clamp = THREE.MathUtils.clamp, turnTo = (a: number, b: number, t: number): number => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * t;
 /** Says that the hands are in use, so that they are traced finger by finger. */ const shut = (): void => {};
-export class AtWheel implements Mountable {
-  // Only so that whoever is sent elsewhere is let go of like from anything else (Mounts.leave).
-  readonly what = "boat"; holds(): boolean { return false; } gap(): number { return Infinity; } key(): boolean { return false; } tell(): void {} act(): boolean { return false; } button(): boolean { return false; } leave(p: Person): void { if (this.who === p) this.out(); }
-  private readonly body = { at: new THREE.Vector3(), q: new THREE.Quaternion(), vel: new THREE.Vector3(), felt: new THREE.Vector3(), spin: new THREE.Vector3(), yaw: 0, speed: 0, steer: 0, slam: 0, lever: 0, rev: 0, over: false, righting: 0, water: CALM };
-  private readonly craft = { kind: "launch", seats: [{ hip: [0, 0, 0] as V, face: 0, how: "sit", feet: [[0, 0, 0], [0, 0, 0]] as [V, V], lean: 0 }], pieces: { wheel: { at: [0, 0, 0] as V } }, rake: 0, ride: { thrust: { kind: "prop", swing: LOCK } }, grips: [/* The palms on the outside of the rim, and the fingers round the far side of it. */ { at: [0.180, 0, 0.02], along: [0, 0, 1], out: [1, 0.55, 0], on: "wheel" }, { at: [-0.180, 0, 0.02], along: [0, 0, 1], out: [-1, 0.55, 0], on: "wheel" }] };
-  private readonly crew = new Crew(this.craft as unknown as Craft, this.body as unknown as Afloat, 0); car: Car | null = null; private was = 0;
-  get who(): Person | null { return this.crew.who; }
-  sit(p: Person, car: Car): void {
-    if (this.who === p && this.car === car) return; this.out(); this.car = car; const c = car.cockpit, s = this.craft.seats[0]!, turned = (a: V): V => [-a[0], a[1], -a[2]]; s.hip = turned(c.hip); s.lean = -c.lean; s.feet = [[-c.hip[0] + 0.11, c.floor + 0.03, -c.pedals], [-c.hip[0] - 0.09, c.floor + 0.03, -c.pedals + 0.03]]; this.craft.pieces.wheel.at = turned(c.wheel); this.craft.rake = Math.PI / 2 - c.rake;
-    this.was = car.speed; this.body.felt.set(0, 0, 0); this.follow(0); /* Put there, not dragged there: nothing smears or swings. */ p.place(this.body.at, this.body.yaw); this.crew.sit(p);
+/** Where they stand to open it, in the car's own axes: right of the middle, and behind the door's edge. */ export const STAND = { x: 1.30, z: 0.52 } as const;
+/** Seconds from the hand on the handle to the hand on the wheel. */ const LONG = 1.6;
+class Seat extends Crew {
+  car: Car | null = null; /** Somebody is in a hurry to drive, or to walk away. */ hurry = false; /** The car was still going when they got out: nobody holds on to its door. */ rolling = false; private end = 1; private short = 0; private closest = 9;
+  protected override get long(): number { return this.hurry ? LONG / 4 : this.rolling ? LONG * 0.75 : LONG; }
+  /** A place in the car's own axes, in the world. */ private c(x: number, y: number, z: number): THREE.Vector3 { return this.world([-x, y, -z], new THREE.Vector3()); }
+  /** How far open the door is for how far in they are. */ get door(): number { return smooth(this.u, 0.09, 0.27) * (1 - smooth(this.u, 0.70, 0.90)); }
+  private get facing(): number { return this.body.yaw + 0.62; }
+  override take(p: Person, spot: THREE.Vector3): void { super.take(p, spot); this.hurry = this.rolling = false; const z = this.car!.root.worldToLocal(V1.copy(p.at)).z; this.end = z > 0 ? 1 : -1; this.short = 0; this.closest = 9; }
+  override leave(spot: THREE.Vector3): void { if (!this.aboard) return; const v = this.car!.speed; super.leave(spot); this.who!.walker.place(spot, this.facing); this.hurry = false; this.rolling = Math.abs(v) > 0.8; }
+  /** The other way about, from wherever they have got to. */ back(): void { if (this.phase === "out") this.phase = "in"; else if (this.phase === "in") this.phase = "out"; this.hurry = false; }
+  /** Walks to the door, round the car if need be; after the player's own hands have been asked, which would stand them still. */
+  come(dt: number): void {
+    const p = this.who; if (!p || this.phase !== "coming" || dt <= 0) return; const w = p.walker, l = this.car!.root.worldToLocal(V1.copy(w.at)); if (this.hurry) { this.begin(); this.u = 0.5; return; }
+    const [x, z] = l.x > 1.05 ? [STAND.x, STAND.z] : Math.abs(l.z) < 2.55 ? [l.x < 0 ? -1.45 : 1.45, this.end * 2.85] : [1.5, this.end * 2.8], to = V2.set(x, 0, z).applyMatrix4(this.car!.root.matrixWorld), last = l.x > 1.05, dx = to.x - w.at.x, dz = to.z - w.at.z, d = Math.hypot(dx, dz), left = d + (last ? 0 : 3) + (Math.abs(l.z) < 2.55 && !last ? 3 : 0);
+    if (left < this.closest - 0.3 * dt) { this.closest = left; this.short = 0; } else this.short += dt; if (last && (d < 0.22 || (d < 0.7 && this.short > 0.15))) { this.begin(); return; } if (this.short > 0.7) { /* Something is in the way: nobody is kept waiting for it. */ this.begin(); this.u = 0.3; return; }
+    const v = last ? clamp(d * 4, 0.9, 2.4) : 2.6; w.want.set((dx / d) * v, 0, (dz / d) * v);
   }
-  out(): void { const p = this.who; if (p?.holding === shut) { p.holding = null; for (const m of p.fingers) m.identity(); } if (p) this.crew.free(); this.car = null; }
+  override step(dt: number, k: Work): void {
+    const p = this.who, w = p?.walker; if (this.phase === "coming") { this.place(); return; }
+    if (w && dt > 0 && (this.phase === "in" || this.phase === "out")) { this.place(); /* Where their feet are on the street goes with the car until they have stepped off it. */ if (this.phase === "in" || !this.rolling || this.u > 0.35) { const y = this.spot.y; this.spot.copy(this.c(STAND.x, 0, STAND.z)); this.spot.y = this.rolling ? this.c(STAND.x, 0, STAND.z).y : y; } const t = this.u > 0.3 ? 1 : 1 - Math.exp(-dt * 11); w.at.lerp(this.spot, t); w.goal.copy(w.at); w.yaw = turnTo(w.yaw, this.facing, t); }
+    const rolled = this.phase === "out" && this.rolling, v = this.body.vel; super.step(dt, k); if (rolled && !this.who && w) w.vel.set(v.x, 0, v.z).clampLength(0, 3);
+  }
+  /** Between standing by the door (`a`) and sitting at the wheel (`b`). */
+  protected override across(a: Pose, b: Pose, u: number, o: Pose): void {
+    const f = this.fit, car = this.car!, seat = car.cockpit.hip, stand = f.stand, C = (x: number, y: number, z: number): THREE.Vector3 => this.c(x, y, z), z = seat[2];
+    // The hips: in under the edge of the roof while they go down.
+    along([a.hip, C(1.08, lerp(seat[1], stand, 0.80), z + 0.14), C(0.72, lerp(seat[1], stand, 0.26), z + 0.03), b.hip], smooth(u, 0.20, 0.72), o.hip);
+    const side = V2.set(Math.cos(this.body.yaw), 0, -Math.sin(this.body.yaw)), ahead = V3.set(Math.sin(this.body.yaw), 0, Math.cos(this.body.yaw)), duck = Math.sin(Math.PI * smooth(u, 0.20, 0.80)), pull = Math.sin(Math.PI * smooth(u, 0.64, 0.92));
+    for (let i = 0; i < 5; i++) { o.back[i]!.copy(a.back[i]!).slerp(b.back[i]!, smooth(u, 0.18, 0.62)); o.back[i]!.premultiply(Q1.setFromAxisAngle(side, duck * [0.18, 0.38, 0.50, 0.55, 0.35][i]!)).premultiply(Q1.setFromAxisAngle(ahead, -duck * [0.10, 0.22, 0.32, 0.36, 0.30][i]! + pull * [0, 0.05, 0.12, 0.10, 0.04][i]!)); } for (const k of [0, 1]) o.clav[k]!.copy(a.clav[k]!).slerp(b.clav[k]!, smooth(u, 0.3, 0.8));
+    // The feet: the inner one first, over the sill, and the other once they sit.
+    const sill = 0.46 + (car.cockpit.floor - 0.25);
+    for (const k of [0, 1]) { const t = k ? smooth(u, 0.48, 0.74) : smooth(u, 0.22, 0.50), F = o.foot[k]!, A = a.foot[k]!, B = b.foot[k]!; along([A.p, C(1.0, sill + 0.08, z - 0.20 + 0.10 * k), C(0.74, sill + 0.06, z - 0.32), B.p], t, F.p); F.q.copy(A.q).slerp(B.q, t).multiply(Q1.setFromAxisAngle(S1.set(1, 0, 0), 0.35 * Math.sin(Math.PI * t))); F.pole.copy(A.pole).lerp(B.pole, t).normalize(); }
+    // The right hand opens the door, lets go of it, and pulls it to from inside; the left goes to the wheel.
+    for (const k of [0, 1]) {
+      const H = o.hand[k]!, A = a.hand[k]!, B = b.hand[k]!, t = k ? smooth(u, 0.86, 1) : smooth(u, 0.42, 0.80); H.p.copy(A.p).add(V1.copy(o.hip).sub(a.hip).multiplyScalar(1 - t)).lerp(B.p, t); H.p.y += (0.10 * Math.sin(Math.PI * t) + (k ? 0.12 * duck : 0)); H.q.copy(A.q).slerp(B.q, t); H.pole.copy(A.pole).lerp(B.pole, t).normalize();
+      if (k) for (const [on, off, at, back, L] of [[smooth(u, 0.01, 0.09), smooth(u, 0.24, 0.36), this.handle(0.935, 0.80 + (car.cockpit.hip[1] > 0.6 ? 0.12 : 0), 0.13), [-0.35, -1, 0], GRIP[0]], [smooth(u, 0.62, 0.74), smooth(u, 0.88, 0.96), this.handle(0.80, car.cockpit.wheel[1] - 0.02, -0.02), [0, 1, 0], GRIP[1]]] as [number, number, THREE.Vector3, V, Pose["hand"][number]][]) { const w = this.rolling && u < 0.5 ? 0 : on * (1 - off); if (w <= 0) continue; this.grasp(1, at, S1.set(0, 0, 1).applyQuaternion(this.body.q), new THREE.Vector3(...back).applyQuaternion(this.body.q), L); H.p.lerp(L.p, w); H.q.slerp(L.q, w); }
+      const from = this.shoulder(o, k, S1), all = f.upper[k]! + f.fore[k]!, d = H.p.distanceTo(from), soft = 0.93 * all, room = 0.055 * all; if (d > soft) H.p.sub(from).multiplyScalar((soft + room * (1 - Math.exp(-(d - soft) / room))) / d).add(from);
+    }
+    for (const k of [0, 1]) { const from = hipOf(o.back[0]!, f, o.hip, k, S1), all = f.thigh[k]! + f.shin[k]!, d = o.foot[k]!.p.distanceTo(from), soft = lerp(0.9990, 0.95, smooth(u, 0, 0.12)) * all, room = all - soft; if (d > soft) o.foot[k]!.p.sub(from).multiplyScalar((soft + room * (1 - Math.exp(-(d - soft) / room))) / d).add(from); }
+  }
+  /** A place on the door, however far open, in the world. */ private handle(x: number, y: number, z: number): THREE.Vector3 { const p = this.car!.onDoor(x, y, z, new THREE.Vector3()); return this.c(p.x, p.y, p.z); }
+}
+const GRIP = [0, 1].map(() => ({ p: new THREE.Vector3(), q: new THREE.Quaternion(), pole: new THREE.Vector3() }));
+export class AtWheel implements Mountable {
+  // In the list of things to be got on to so that whoever is sent elsewhere is let go of like from anything else (Mounts.leave), and so that nothing else is taken hold of on the way out.
+  readonly what = "boat"; holds(p: Person): boolean { return this.who === p && this.phase === "out"; } readonly passing = true; gap(): number { return Infinity; } key(): boolean { return false; } tell(): void {} act(_dt: number, _p: Person, h: Hands): boolean { if (Math.hypot(h.go, h.side) > 0.1) this.crew.hurry = true; return true; } button(): boolean { return false; } leave(p: Person): void { if (this.who === p) this.out(); }
+  private readonly body = { at: new THREE.Vector3(), q: new THREE.Quaternion(), vel: new THREE.Vector3(), felt: new THREE.Vector3(), spin: new THREE.Vector3(), yaw: 0, speed: 0, steer: 0, slam: 0, lever: 0, rev: 0, over: false, righting: 0, water: CALM };
+  private readonly craft = { kind: "launch", turned: 0, seats: [{ hip: [0, 0, 0] as V, face: 0, how: "sit", feet: [[0, 0, 0], [0, 0, 0]] as [V, V], lean: 0 }], pieces: { wheel: { at: [0, 0, 0] as V } }, rake: 0, ride: { thrust: { kind: "prop", swing: LOCK } }, grips: [/* The palms on the outside of the rim, and the fingers round the far side of it. */ { at: [0.180, 0, 0.02], along: [0, 0, 1], out: [1, 0.55, 0], on: "wheel" }, { at: [-0.180, 0, 0.02], along: [0, 0, 1], out: [-1, 0.55, 0], on: "wheel" }] };
+  private readonly crew = new Seat(this.craft as unknown as Craft, this.body as unknown as Afloat, 0); car: Car | null = null; private was = 0; /** One whose door is still falling shut. */ private left: Car | null = null;
+  get who(): Person | null { return this.crew.who; } get phase(): Seat["phase"] { return this.crew.phase; } /** How far in they are. */ get in(): number { return this.crew.u; } /** On the way in: the car waits. */ get coming(): boolean { return this.who !== null && (this.phase === "coming" || this.phase === "in"); }
+  /** Whoever drives is wanted at the wheel now. */ hurry(): void { this.crew.hurry = true; }
+  private fit(car: Car, who: Person): void {
+    this.car = this.crew.car = car; const c = car.cockpit, s = this.craft.seats[0]!, turned = (a: Readonly<V>): V => [-a[0], a[1], -a[2]]; s.hip = turned(c.hip); s.lean = -c.lean; if (who.sex === "m") { /* Longer arms: he sits further into the seat, and leans back more. */ s.hip[2] -= 0.035; s.lean -= 0.09; } s.feet = [[-c.hip[0] + 0.11, c.floor + 0.03, -c.pedals], [-c.hip[0] - 0.09, c.floor + 0.03, -c.pedals + 0.03]]; this.craft.pieces.wheel.at = turned(c.wheel); this.craft.rake = Math.PI / 2 - c.rake;
+    this.was = car.speed; this.body.felt.set(0, 0, 0); this.follow(0);
+  }
+  /** Put there at once. */
+  sit(p: Person, car: Car): void { if (this.who === p && this.car === car && this.phase === "aboard") return; this.out(); this.fit(car, p); /* Put there, not dragged there: nothing smears or swings. */ p.place(this.body.at, this.body.yaw); this.crew.sit(p); }
+  /** Goes and gets in. `spot`: by the door, on the ground. */
+  enter(p: Person, car: Car, spot: THREE.Vector3): void { if (this.who === p && this.car === car) { if (this.phase === "out") this.crew.back(); return; } this.out(); this.fit(car, p); this.crew.take(p, spot); }
+  /** Gets out by the door, and lets go of the car once out. */
+  alight(spot: THREE.Vector3): void { const p = this.who; if (!p) return; this.open(p); if (this.phase === "in") this.crew.back(); else if (this.phase === "aboard") this.crew.leave(spot); else if (this.phase === "coming") this.out(); }
+  /** All of the way in, or out, without waiting: for tests. */ finish(): void { const p = this.who, c = this.car; if (p && c && this.coming) this.sit(p, c); }
+  out(): void { const p = this.who; if (p) { this.open(p); this.crew.free(); } if (this.car) this.left = this.car; this.car = null; }
+  private open(p: Person): void { if (p.holding === shut) { p.holding = null; for (const m of p.fingers) m.identity(); } }
   /** Fingers closed on the rim, once whatever was in the hands has been put away. */
   private close(p: Person): void { if (p.holding) return; p.holding = shut; const at = Array.from({ length: 15 }, () => new THREE.Matrix4()); handsOf(p.body).forEach((h, k) => { const c = h.wrist.clone().addScaledVector(h.along, 0.072).addScaledVector(h.palm, 0.030); const f = grasp(h, (q) => { V1.copy(q).sub(c); return V1.addScaledVector(h.across, -V1.dot(h.across)).length() - 0.014; }, [0, 0.9, 0.9, 0.9, 0.9], [0, 0, 0, 0, 0]); /* The thumb lies along the rim. */ closing(0, 0.45, f.bend); clench(h, f, at); at.forEach((m, i) => p.fingers[k * 15 + i]!.copy(m)); }); }
   private follow(dt: number): void {
-    const c = this.car!, b = this.body; b.at.copy(c.root.position); b.q.copy(c.root.quaternion).multiply(HALF); b.yaw = c.heading + Math.PI; b.speed = c.speed; b.steer = -c.steered; c.forward(b.vel).multiplyScalar(c.speed);
+    const c = this.car!, b = this.body; b.at.copy(c.root.position); b.q.copy(c.root.quaternion).multiply(HALF); b.yaw = c.heading + Math.PI; b.speed = c.speed; b.steer = -c.steered; /* Round with it as far as the arms go; from there it runs through the hands. */ this.craft.turned = 1.2 * Math.tanh(c.rim().angle / 1.2); c.forward(b.vel).multiplyScalar(c.speed);
     // Pressed back, thrown forward, and leaning out of a bend.
     if (dt > 0) { const turn = (-Math.tan(c.steered) * c.speed * c.speed) / 2.62, ahead = (c.speed - this.was) / dt; this.was = c.speed; V1.set(Math.sin(b.yaw) * ahead - Math.cos(b.yaw) * turn, 0, Math.cos(b.yaw) * ahead + Math.sin(b.yaw) * turn).clampLength(0, 12); b.felt.lerp(V1, 1 - Math.exp(-dt * 8)); }
   }
   /** Once a frame, after the car has moved. */
-  step(dt: number): void { const p = this.who; if (!p || !this.car) return; this.close(p); this.follow(dt); this.crew.floor = this.body.at.y + this.car.cockpit.floor; this.crew.step(dt, { go: 0, turn: Math.max(-1, Math.min(1, -this.car.steered / LOCK)), look: 0, level: () => -99 }); }
+  step(dt: number): void {
+    const l = this.left; if (l && l !== this.car) { l.ajar = Math.max(0, l.ajar - dt * 3); if (!l.ajar) this.left = null; }
+    const p = this.who, car = this.car; if (!p || !car) return; if (this.phase === "aboard") this.close(p); this.follow(dt); this.crew.floor = this.phase === "coming" ? null : this.body.at.y + lerp(0, car.cockpit.floor, smooth(this.crew.u, 0.3, 0.6)); this.crew.step(dt, { go: 0, turn: Math.max(-1, Math.min(1, -car.steered / LOCK)), look: 0, level: () => -99 });
+    if (!this.who) { /* Out, and on their own feet. */ this.left = car; this.car = null; } else car.ajar = this.phase === "in" || this.phase === "out" ? this.crew.door : Math.max(0, car.ajar - dt * 4);
+  }
+  /** After the player's hands: the walk to the door. Whoever else stands where the door swings steps back from it. */
+  come(dt: number, others: readonly Person[]): void {
+    this.crew.come(dt); const c = this.car; if (!c || !this.who || this.phase === "aboard") return;
+    for (const p of others) { if (p === this.who || p.ride || p.walker.swim?.on) continue; const l = c.root.worldToLocal(V1.copy(p.at)); if (l.x > 0.8 && l.x < 2.3 && Math.abs(l.z) < 1.5 && Math.abs(l.y) < 0.6) p.walker.want.set(Math.cos(c.heading), 0, -Math.sin(c.heading)).multiplyScalar(1.5); }
+  }
 }

@@ -4,7 +4,7 @@ import type { DynamicLight } from "../engine/lighting/lights.js";
 import type { Instance, Placed } from "../engine/rays/rayScene.js";
 import { patchGbuffer, patchSurface } from "../engine/render/surface.js";
 import { pack565 } from "../engine/rays/format.js";
-import { type Cockpit, makeCar, WHEELS, type CarPart } from "../town/car.js";
+import { AJAR, type Cockpit, HINGE, makeCar, RIM, WHEELS, type CarPart } from "../town/car.js";
 import { CLASS, specOf } from "../town/materials.js";
 import { GRIP, tyreOf, type Tyre } from "../town/surfaces.js";
 import type { Mode, Town } from "../town/town.js";
@@ -14,7 +14,7 @@ const lineAt = (l: number[][], s: number): { p: THREE.Vector3; h: number; end: b
 
 export class Car {
   readonly root = new THREE.Group(); protected readonly movers: Mover[] = []; private readonly wheels: THREE.Group[] = []; heading = 0; speed = 0; private steer = 0; private slip = 0; private roll = 0; readonly up = new THREE.Vector3(0, 1, 0); /** Its lamps are switched on; `lit` is how far up they have come. */ lights = false; lit = 0; /** When its driver thinks it is dark, in degrees of sun either side of the usual: a street never lights up all at once. */ readonly dusk = (Math.random() + Math.random() - 1) * 3.2; protected readonly skin: THREE.MeshStandardMaterial[] = []; /** How far the front wheels are turned. */ get steered(): number { return this.steer; } /** What the middle of the car stands on. */ on: Tyre = "asphalt"; /** Slowing down. */ braking = false;
-  constructor(private readonly viewer: Viewer, parts: ReturnType<typeof makeCar>, private readonly rays: { body: Placed; wheel: Placed }, readonly paint: THREE.Color) {
+  constructor(private readonly viewer: Viewer, parts: ReturnType<typeof makeCar>, private readonly rays: { body: Placed; wheel: Placed; door?: Placed; steering?: Placed }, readonly paint: THREE.Color) {
     const mover = (list: CarPart[], parent: THREE.Object3D): void => {
       const prev = { value: new THREE.Matrix4() }, meshes = list.map((p) => {
         const s = specOf(p.mat), make = (): THREE.MeshStandardMaterial => { const m = new THREE.MeshStandardMaterial({ color: s.class === CLASS.painted ? paint : new THREE.Color().setRGB(...s.colour), roughness: s.roughness, metalness: s.metalness }); patchSurface(m, { ...s, class: 0, car: parts.glass }, null, viewer.surface); return m; }, pair = { rays: make(), maps: make() };
@@ -26,8 +26,15 @@ export class Car {
     { const all = new THREE.Box3(), high = new THREE.Box3(), p = new THREE.Vector3(); for (const l of parts.body) { const a = l.geometry.getAttribute("position"); for (let i = 0; i < a.count; i++) { p.fromBufferAttribute(a, i); if (Math.abs(p.x) > 0.95) continue; all.expandByPoint(p); if (p.y > 1.02) high.expandByPoint(p); } } const waist = 0.98, m = all.min, x = all.max; this.boxes.push([[m.x, 0, m.z], [x.x, waist, x.z]], [[high.min.x, waist, high.min.z], [high.max.x, high.max.y, high.max.z]]); }
     this.glass = new THREE.Mesh(parts.panes.geometry, viewer.glassMaterial); this.glass.matrixAutoUpdate = this.glass.matrixWorldAutoUpdate = false; this.glass.userData.pane = [1, 0, 0]; this.pane = parts.panes.box; this.raised = parts.raised; this.cockpit = parts.cockpit; this.seat = (list) => mover(list, this.board_);
     mover(parts.body, this.root); for (const w of WHEELS) { const g = new THREE.Group(); g.position.set(...w); this.root.add(g); this.wheels.push(g); mover(parts.wheel, g); }
+    if (parts.door) { this.root.add(this.leaf); mover(parts.door.parts, this.leaf); const g = new THREE.Mesh(parts.door.panes.geometry, viewer.glassMaterial); g.matrixAutoUpdate = g.matrixWorldAutoUpdate = false; g.userData.pane = this.glass.userData.pane; this.glass.add(g); this.leafPane = { mesh: g, box: parts.door.panes.box }; }
+    if (parts.steering) { this.steering.position.set(...parts.cockpit.wheel); this.root.add(this.steering); mover(parts.steering.parts, this.steering); }
   }
   /** Where its driver sits and what they hold. */ readonly cockpit: Cockpit; readonly glass: THREE.Mesh; private readonly pane: THREE.Matrix4; private readonly raised: number; private readonly seat: (list: CarPart[]) => void; private readonly board_ = new THREE.Group(); private driver: Placed | null = null;
+  /** The driver's door, hung at its front edge, and how far open it is, 0 to 1. */ private readonly leaf = new THREE.Group(); protected get door_(): THREE.Group { return this.leaf; } private leafPane: { mesh: THREE.Mesh; box: THREE.Matrix4 } | null = null; ajar = 0; get opens(): boolean { return this.leafPane !== null; }
+  /** A place on the driver's door, given for when it is shut, in the car's own axes. */ onDoor(x: number, y: number, z: number, out: THREE.Vector3): THREE.Vector3 { const a = this.ajar * AJAR, c = Math.cos(a), s = Math.sin(a), X = x - HINGE[0], Z = z - HINGE[2]; return out.set(HINGE[0] + X * c + Z * s, y, HINGE[2] - X * s + Z * c); }
+  protected readonly steering = new THREE.Group();
+  /** The steering wheel, in the car's own axes, for whoever puts hands on it: its middle, how far its top leans away (about x), how far it is turned from straight ahead (to the left is more), and its rim. */
+  rim(): { centre: readonly [number, number, number]; tilt: number; angle: number; radius: number; thick: number } { return { centre: this.cockpit.wheel, tilt: this.cockpit.rake, angle: this.steer * 7, radius: RIM.radius, thick: RIM.thick }; }
   /** Somebody gets in: they come once the bodies have loaded. */
   board(who: { parts: CarPart[]; placed: Placed }): void { if (this.driver) return; this.driver = who.placed; this.board_.position.y = this.raised; this.root.add(this.board_); this.seat(who.parts); this.board_.updateMatrixWorld(true); this.movers[this.movers.length - 1]!.prev.value.copy(this.board_.matrixWorld); }
   /** What of it is in the way: the body, and the cabin above the waist. */ readonly boxes: [number[], number[]][] = [];
@@ -53,12 +60,13 @@ export class Car {
   pose(dt: number): void {
     this.roll -= (this.speed / 0.31) * dt; const f = this.forward(new THREE.Vector3()).projectOnPlane(this.up).normalize(), s = new THREE.Vector3().crossVectors(f, this.up); this.root.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(s, this.up, f.clone().negate()));
     this.wheels.forEach((w, i) => w.rotation.set(this.roll, i < 2 ? this.steer : 0, 0, "YXZ"));
+    { const r = this.rim(); this.steering.rotation.set(-r.tilt, 0, r.angle, "XYZ"); this.leaf.rotation.y = this.ajar * AJAR; this.onDoor(0, 0, 0, this.leaf.position); }
     /* How far the air has pushed the rain back over it. */ this.slip = (this.slip + Math.max(0, Math.abs(this.speed) - 2) * 0.05 * dt) % 900; for (const m of this.skin) { m.emissive.setRGB(this.lit, this.braking ? 1 : 0, this.speed < -0.15 ? 1 : 0); m.userData.slip = this.slip; }
   }
   /** Remember where everything was, then move it: the motion buffer is the difference. */
-  commit(first: boolean): void { for (const m of this.movers) m.prev.value.copy(m.mesh.matrixWorld); this.root.updateMatrixWorld(true); if (first) for (const m of this.movers) m.prev.value.copy(m.mesh.matrixWorld); this.glass.visible = this.root.visible; this.glass.matrixWorld.multiplyMatrices(this.root.matrixWorld, this.pane); const w = this.glass.userData.pane as number[]; w[1] = this.viewer.settings.rain ?? 0; w[2] = this.slip; }
+  commit(first: boolean): void { for (const m of this.movers) m.prev.value.copy(m.mesh.matrixWorld); this.root.updateMatrixWorld(true); if (first) for (const m of this.movers) m.prev.value.copy(m.mesh.matrixWorld); this.glass.visible = this.root.visible; this.glass.matrixWorld.multiplyMatrices(this.root.matrixWorld, this.pane); const w = this.glass.userData.pane as number[]; w[1] = this.viewer.settings.rain ?? 0; w[2] = this.slip; if (this.leafPane) this.leafPane.mesh.matrixWorld.multiplyMatrices(this.leaf.matrixWorld, this.leafPane.box); }
   /** From where it is to where it was a frame ago. */ back(out: THREE.Matrix4): void { const m = this.movers[0]!; out.copy(m.mesh.matrixWorld).invert().premultiply(m.prev.value); }
-  instances(): Instance[] { const colour = pack565(this.paint.r, this.paint.g, this.paint.b); return this.movers.map((m, i) => ({ structure: m.mesh === this.board_ ? this.driver! : i ? this.rays.wheel : this.rays.body, matrix: m.mesh.matrixWorld, colour })); }
+  instances(): Instance[] { const colour = pack565(this.paint.r, this.paint.g, this.paint.b); const r = this.rays, of = (m: THREE.Object3D): Placed | null | undefined => (m === this.root ? r.body : m === this.board_ ? this.driver : m === this.leaf ? r.door : m === this.steering ? r.steering : this.wheels.includes(m as THREE.Group) ? r.wheel : null); return this.movers.flatMap((m) => { const s = of(m.mesh); return s ? [{ structure: s, matrix: m.mesh.matrixWorld, colour }] : []; }); }
   /** Its lamps as points for whoever is far off and high up (gpu/points.ts), into `to` from point `n` on; how many there are then. A head lamp is bright along its beam and little to the side of it, a tail lamp is seen from behind. */
   far(eye: THREE.Vector3, to: Float32Array, n: number): number {
     if (!this.lit) return n; const c = -Math.sin(this.heading), k = -Math.cos(this.heading), P = this.root.position, x = eye.x - P.x, y = eye.y - P.y, z = eye.z - P.z, d = Math.max(1, Math.hypot(x, y, z)), front = ((x * c + z * k) / d); const head = front > 0 ? 1.2 + 26 * front ** 6 : 0, tail = front < 0.2 ? (this.braking ? 5 : 1.6) * Math.min(1, 0.4 - front) : 0;
