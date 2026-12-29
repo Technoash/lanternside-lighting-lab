@@ -1,6 +1,6 @@
 // What a boat is made of, painted on it from where on it a point is. town/boats/build.ts gives every triangle a number for
 // its material (MADE); everything finer than the shape is here: grain and caulking, stitches of rope, grip in a deck, dials.
-/** Material.more.z of anything that floats. */ export const BOAT = 30;
+/** Material.more.z of anything that floats. */ export const BOAT = 40;
 /** Needs hash2, smooth2, smooth3, rect and dotOf (car.wgsl.ts). m.glow: lamps lit, engine on, and how bright a dial is. m.car: revs and speed, 0 to 1, how high it has been splashed, and its heading in turns. */
 export const BOAT_WGSL = /* wgsl */ `
 struct Hull { c: vec3f, rough: f32, e: vec3f };
