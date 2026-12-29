@@ -15,7 +15,7 @@ const r = await p.evaluate(async () => {
   // Time stopped and the camera still: whatever changes from frame to frame is a fault. How many pixels jump by more than a tenth.
   const still = async (name, y, back, pitch) => { await look(x, y, z - back, pitch, 40, 1 / 30); await look(x, y, z - back, pitch, 24, 0); let was = null, jump = 0, worst = 0; for (let f = 0; f < 8; f++) { await look(x, y, z - back, pitch, 1, 0); const { data, width, height } = await v.gpu.snapshot(); if (was) { let n = 0; for (let i = 0; i < data.length; i += 4) { const a = Math.abs(data[i] - was[i]) + Math.abs(data[i + 1] - was[i + 1]) + Math.abs(data[i + 2] - was[i + 2]); if (a > 75) n++; } jump += n / 7; worst = Math.max(worst, n / (width * height)); } was = data; } out[name] = { pixels: Math.round(jump), worst: +(worst * 100).toFixed(3) }; };
   await still("beach", 3, 14, -0.12); await still("air", 60, 70, -0.55); await still("high", 220, 180, -0.65); return out;
-}); await b.close();
+}); await Promise.race([b.close(), new Promise((r) => setTimeout(r, 5000))]);
 let ok = bad.length === 0; const say = (good, t) => { ok &&= good; console.log(good ? "ok  " : "BAD ", t); };
 if (r.agree) { say(r.agree.worst < 0.05, `the picture's water is where the swimmer's is: ${(r.agree.worst * 1000).toFixed(0)} mm off at worst, ${(r.agree.mean * 1000).toFixed(1)} mm on average, over ${r.agree.n} places`); say(r.agree.top > 0.4 && r.agree.low < -0.2, `waves from ${r.agree.low.toFixed(2)} to ${r.agree.top.toFixed(2)} m`); }
 for (const k of ["beach", "air", "high"]) say(r[k].worst < 0.05, `${k}, with time stopped: ${r[k].pixels} pixels jump a frame (${r[k].worst}% at worst)`); for (const m of bad) say(false, m); process.exit(ok ? 0 : 1);

@@ -48,8 +48,8 @@ export class Arms {
   get onFoot(): boolean { return this.played !== null; }
   /** A controller's button, if it means something with a weapon in hand. */
   press(b: PadButton): boolean {
-    if (!this.played) return false; if (b === "rb") { const l = this.order, i = this.id ? l.indexOf(this.next && this.next !== "none" ? this.next : this.id) : -1; this.equip(l[(i + 1) % l.length]!); return true; } if (!this.id) return false;
-    if (b === "x") this.reload(); else if (b === "rs") this.jab(); else if (b === "b") this.equip(null); else if (b === "view") this.view(!this.first); else if (b === "right") this.nextNade(); else return b === "lt" || b === "rt" || b === "lb"; return true;
+    if (!this.played) return false; if (b === "rb") { const l = this.order, i = this.id ? l.indexOf(this.next && this.next !== "none" ? this.next : this.id) : -1; this.equip(l[(i + 1) % l.length]!); return true; } if (b === "rs") { this.view(!this.first); return true; } if (!this.id) return false;
+    if (b === "x") this.reload(); else if (b === "b") this.jab(); else if (b === "left") this.equip(null); else if (b === "right") this.nextNade(); else return b === "lt" || b === "rt" || b === "lb"; return true;
   }
   /** A narrower lens turns slower: the same push of the hand moves the picture as far. */ get fine(): number { const s = this.now?.kit.model.sights, a = clamp(this.rig?.handling?.up.x ?? 0, 0, 1), M = this.first && s?.kind === 2 ? s.power! : 1; return Math.tan((this.v.camera.fov * Math.PI) / 360) / Math.tan((BASE * Math.PI) / 360) / (1 + (M - 1) * a * a); }
   /** Their hands are wanted for something else: a bicycle, or keeping afloat. */ taken: (p: Person) => boolean = () => false; private later: string | null = null;
@@ -83,7 +83,8 @@ export class Arms {
     if (e === "cocked" && this.cook) { const v = this.who!.walker.vel; this.cook.live = true; h.play("ready"); s.prop.hidden.add("spoon").add("pin"); this.lobs.spoon(this.rig!.weapon, new THREE.Vector3(v.x, 0, v.z)); return; } if (e === "throw" && this.cook) { this.lobbed(this.rig!, s); return; } if ((e === "end throw" || e === "end toss") && this.cook) { this.done(); return; }
     if (e === "end away") { const to = this.next; this.next = null; this.take(to === "none" ? null : to); return; } if (e === "end open" || e === "end load") { h.play(s.mag < s.kit.spec.mag && s.spare > 0 && !this.ask.fire && !this.pad.fire ? "load" : "shut"); return; } if (e === "hit") this.strike(h.name); if (!e.startsWith("end") && !(s.kit.spec.how === "pump" && (e === "back" || e === "home"))) this.say(e, this.rig!.weapon);
   }
-  private say(what: string, at: THREE.Matrix4 | THREE.Vector3, values: Record<string, number | string> = {}): void { const p = at instanceof THREE.Matrix4 ? new THREE.Vector3().setFromMatrixPosition(at) : at; this.sound.engine?.cue(`arms.${what}`, { at: { x: p.x, y: p.y, z: p.z }, values: { weapon: this.id ?? "", ...values } }); }
+  /** Something a hand would feel, or a chest: a shot, a blow, a bang. */ onFeel: (what: string, at: THREE.Vector3, weapon: string | null) => void = () => {};
+  private say(what: string, at: THREE.Matrix4 | THREE.Vector3, values: Record<string, number | string> = {}): void { const p = at instanceof THREE.Matrix4 ? new THREE.Vector3().setFromMatrixPosition(at) : at; if (what === "shot" || what === "boom" || what === "bang" || what === "punch" || what === "thud") this.onFeel(what, p, this.id); this.sound.engine?.cue(`arms.${what}`, { at: { x: p.x, y: p.y, z: p.z }, values: { weapon: this.id ?? "", ...values } }); }
   /** What is asked for next, and how far into the run of blows that follow on from each other. */ private wants: "" | "on" | "hard" = ""; private nth = 0; private since = 9; private heavy = false;
   /** Hitting with it: one blow after another for as long as they are asked for, and a slow hard one on the other button. One asked for early waits its turn. */
   private fight(dt: number, r: Rig, s: Slot): void {

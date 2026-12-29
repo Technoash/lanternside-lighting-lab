@@ -35,4 +35,4 @@ await page.evaluate(async (even) => {
     return out; };
 }, Boolean(process.env.EVEN));
 let bad = 0; for (const w of wears.length ? wears : ["maxi", "dress", "skirt"]) for (const r of await page.evaluate((w) => trial(w), w)) { const no = r.most > 1.05; if (no) bad++; console.log(`${no ? "BAD " : "ok  "} ${w.padEnd(6)} ${r.name.padEnd(24)} longest thread ${(r.most * 100).toFixed(0).padStart(4)}% of its length, at ${r.when.toFixed(1)} s in a frame of ${(r.dt * 1000).toFixed(0)} ms; the hem on average ${(r.mean * 100).toFixed(0)}%, straight from the waist ${(r.reach * 100).toFixed(0)}%; over in ${r.over} of ${r.looks} frames`); }
-await b.close(); console.log(bad ? `${bad} wrong` : "all as it should be"); process.exit(bad ? 1 : 0);
+await Promise.race([b.close(), new Promise((r) => setTimeout(r, 5000))]); console.log(bad ? `${bad} wrong` : "all as it should be"); process.exit(bad ? 1 : 0);

@@ -30,7 +30,7 @@ That leaves about 14 ms of the 40 a frame has at 25 a second, on a wet night, fo
 | Trees, firs, bushes and planters: leaves, light through them, wind | `town/leaves.ts`, `details.ts` | `trees.mjs`: pictures, and how much they change from frame to frame |
 | Strand hair, and cloth that goes round a leg | `gpu/extras.ts`, `gpu/people.ts` | `cloth.mjs`, `steps.mjs` |
 | Walking, stairs and feet that stay put | `town/walker.ts` | `feet.ts`, `steps.mjs` |
-| The camera behind whoever is played, and a controller | `app/follow.ts`, `app/pad.ts` | `camera.mjs` |
+| The camera behind whoever is played, and a controller | `app/follow.ts`, `app/pad.ts`, `app/padmenu.ts`, `app/rumble.ts` | `camera.mjs`, `pad.mjs` |
 | The film crew: shots, cuts, dissolves, focus | `app/director.ts` | `crew.mjs`, `director.mjs` |
 | Wading, swimming, diving, coming ashore, on the waves that are drawn | `town/swim.ts`, `strokes.ts`, `water.ts`, `app/afloat.ts` | `swim.mjs` |
 | Solid furniture, trees and people | `town/solids.ts` | `solid.mjs` |

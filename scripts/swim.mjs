@@ -37,4 +37,4 @@ if (!r) console.log("no moving sea in this world: nothing to check"); else if (!
   say(R.deepest < -0.8, `${n} dived to ${(-R.deepest).toFixed(1)} m, eyes under`); say(R.down < 40 && R.breath > 0.05, `${n} came up by themselves after ${(5 + R.down).toFixed(0)} s, with ${(R.breath * 100).toFixed(0)}% of a breath left`); say(R.dry && R.home < 150, `${n} back on dry land in ${R.home.toFixed(0)} s`); say(R.swaps <= 4, `${n} changed between standing and swimming ${R.swaps} times`);
   say(R.blur < 0.03 * R.frames, `${n} camera at the very top of the water in ${((100 * R.blur) / R.frames).toFixed(1)}% of frames, through it ${R.passes} times`);
 }
-await b.close(); process.exit(bad ? 1 : 0);
+await Promise.race([b.close(), new Promise((r) => setTimeout(r, 5000))]); process.exit(bad ? 1 : 0);

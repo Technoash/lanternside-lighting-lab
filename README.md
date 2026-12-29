@@ -14,63 +14,15 @@ Every light, shadow and reflection in these is traced as the frame is drawn, the
 
 WebGPU needs a recent Chrome or Edge. Pick a place at the top, then drive, walk as either person, or fly. The camera stays behind whoever you are and keeps out of walls; look about with the mouse at any time.
 
-| | Keys | Controller |
-|---|---|---|
-| Move | W A S D | left stick |
-| Look | mouse | right stick |
-| Run | Shift | click the left stick |
-| Jump, vault or climb | Space | A |
-| Swim | walk in; W A S D, and Shift for a fast crawl | left stick, and click it |
-| Up, in the water | Space | A |
-| Dive, and swim further down | Q | right trigger |
-| Drive | W, S, Space to brake | right and left triggers, A to brake |
-| In and out of the car | buttons at the top | Y |
-| On and off the bicycle, when beside one | E | Y |
-| Ride | W to pedal, S or Space to brake, A and D to steer, Shift to stand on the pedals | right and left triggers, left stick, click it to stand, A to brake hard |
-| Bell | B | B |
-| Wheel the bicycle along, after getting off | W A S D; Space gets back on, E leaves it on its stand | left stick; A, Y |
-| In and out of a boat, when beside one: motorboat, jet ski or canoe | E | Y |
-| Drive it, or paddle | W and S, A and D to steer | right and left triggers, left stick |
-| Swap between the two people | buttons at the top | X |
-| Pet the nearest dog or cat, or call one over; hold to throw a ball | Y | |
-| Hand the camera to a film crew, and take it back | C | left trigger, on foot with nothing in hand |
-| Take a weapon up, put it away | 1 to 9 and 0, or the wheel for the next; H | right bumper for the next; B |
-| Fire, aim | left and right mouse button (the first click takes the mouse) | right and left triggers |
-| With a knife, a bat or bare fists: blows, one hard one | left and right mouse button | right and left triggers |
-| Hold a scope steady | Shift, while aiming | click the left stick |
-| Reload | R | X, with a weapon in hand |
-| Strike with it | Q | click the right stick |
-| Throw a grenade: hold it back, let go; aim as well for a short toss | G | left bumper, with a weapon in hand |
-| The next kind of grenade | X | right |
-| Look it over, check the magazine | T, N | |
-| See through their eyes, or from behind | V | View, with a weapon in hand |
+**Every key and button** is in [docs/KEYS.md](docs/KEYS.md), for each thing you can be doing. The short of it: W A S D and the mouse, Shift to run, Space to jump, E to get on, in or off whatever you are beside, H for the keys of the moment. With a controller: left stick to move, right to look, A to jump, Y to get on, in or off, Menu for the panel, which can be worked with the controller from end to end.
 
-**Flying.** Pick one under *Move around*: a light plane, a helicopter, a camera drone, a military jet, an airliner or a freighter. Planes start on a runway out in the bay, the helicopter and the drone by whoever you are; each can also start on its way in to land, or high up. It is a real flight model with no limits put on it: roll right round, loop, fly upside down, stall and spin, as far as that kind of aircraft can. (A helicopter can't: leaned past its side its rotor holds nothing up, and it falls until it is let go.) Let go and it stays as you left it. P asks for more help, which levels it and will not let you stall, or for none. The keys are on the screen for the first half minute.
+**Controller.** Plug it in and press something. How far the left stick is pushed sets how fast you walk; the names on the screen go over to the buttons when you touch it and back when you touch the keys. It shakes with the road, knocks, slides, shots and hard landings; *Controller* under *Move around* sets how much, or none. Filling the screen has to be asked for with a key or a click: browsers do not take it from a controller.
 
-| | Keys | Controller |
-|---|---|---|
-| Plane: throttle | W, S | right and left triggers |
-| Plane: roll, and climb or dive | A D or ← →, ↓ and ↑ | left stick |
-| Plane: rudder, and steering on the ground | Q, E | left and right bumpers |
-| Plane: wheel brakes | Space | A |
-| Plane: wheels up and down | G | X |
-| Plane: flaps in and out | Z, X | up and down |
-| Plane: airbrakes | B | left |
-| Helicopter: up and down | W, S | right and left triggers |
-| Helicopter: tip and roll, and turn round | arrows, A D | left stick, bumpers |
-| Drone: go where you look, and sideways | W S, A D | left stick |
-| Drone: look and turn | drag, or arrows | right stick |
-| Drone: up and down | Space, Q | right and left triggers |
-| Drone: faster | Shift | click the left stick |
-| Drone: acrobatic, for flips, and back | N | X |
-| Drone, acrobatic: motors and turn; tip and roll; camera | W S, A D; arrows; Z X | left stick; right stick; triggers |
-| Autopilot: hold this height, heading and speed | T | right |
-| Next view | V | B |
-| Look about | mouse | right stick |
-| Landing lights | L | |
-| How much help: light, full, none | P | click the right stick |
-| Start again | R | View |
-| Get out, back to whoever was flying | J | Y |
+**On the screen.** At the bottom, what the last key or button did, or "Nothing here"; a switch under *Move around* turns it off. H lists the keys for whatever you are doing now (with a weapon in hand H puts it away, so look under *Move around*). In the car there is a dial for speed, gear and revs. *Words and dials* under *Picture* hides all of it.
+
+**Flying.** Pick one under *Move around*: a light plane, a helicopter, a camera drone, a military jet, an airliner or a freighter. Planes start on a runway out in the bay, the helicopter and the drone by whoever you are; each can also start on its way in to land, or high up. It is a real flight model with no limits put on it: roll right round, loop, fly upside down, stall and spin, as far as that kind of aircraft can. (A helicopter can't: leaned past its side its rotor holds nothing up, and it falls until it is let go.) Let go and it stays as you left it. P asks for more help, which levels it and will not let you stall, or for none. H lists the keys.
+
+Its keys and buttons are in [docs/KEYS.md](docs/KEYS.md) too.
 
 To take off: hold W; at about 55 knots in the light plane, 135 in the jet and 150 in the big ones, pull back with ↓ until it climbs, then G. To land: *On its way in*, ease the throttle back and keep the four lamps beside the runway two white and two red. Let go near the ground and it sets itself down.
 

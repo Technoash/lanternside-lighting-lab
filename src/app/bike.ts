@@ -53,7 +53,7 @@ export class Bike implements Block {
 }
 /** From how far one is walked up to. */ const REACH = 4.6;
 export class Bikes implements Mountable {
-  readonly what = "bike"; holds(p: Person): boolean { return this.of(p) !== undefined; } gap(p: Person): number { const b = this.near(p); return b ? Math.max(0, b.ride.cycle.at.distanceTo(p.at) - 0.6) : Infinity; } tell(): void { this.hint("near", "E gets on the bicycle (Y on a controller)."); }
+  readonly what = "bike"; holds(p: Person): boolean { return this.of(p) !== undefined; } gap(p: Person): number { const b = this.near(p); return b ? Math.max(0, b.ride.cycle.at.distanceTo(p.at) - 0.6) : Infinity; } words(p: Person): string { const r = this.of(p)?.ride; return !r ? "Get on the bicycle" : r.phase === "coming" ? "Leave the bicycle" : r.riding ? "Get off the bicycle" : "Stand it here"; } tell(): void { this.hint("near", "E gets on the bicycle (Y on a controller)."); }
   readonly list: Bike[] = []; /** Something worth telling the player. */ say: (t: string) => void = () => {}; private told = new Set<string>(); private readonly down = new Set<string>(); private asked: { ask: Ask; look: number; walk: THREE.Vector3; who: Person } | null = null; private readonly goal = new THREE.Vector3(); private readonly vel = new THREE.Vector3(); private far = 0; onFoot: (p: Person, at: THREE.Vector3) => void = () => {};
   constructor(private readonly viewer: Viewer, private readonly town: Town) {
     const model = makeBike(), placed = {} as Record<PartName, Placed>; for (const n of PARTS) placed[n] = viewer.rays.place(model.rays[n].structure, model.rays[n].quant)!;

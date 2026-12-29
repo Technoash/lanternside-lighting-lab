@@ -19,7 +19,7 @@ export interface Flown { of: "prop" | "rotor" | "quad" | "jet" | "fan"; at: Vec3
 /** What the lab hands over, once. Functions are asked again every frame. */
 export interface World {
   town: Walls & { here(x: number, z: number): boolean }; protos: Parameters<typeof treesOf>[0];
-  car: Car; traffic: Car[]; parked: Car[]; people: Someone[]; passers: () => Passer[]; bikes?: readonly Cyclist[]; boats?: () => readonly Floating[]; driving: () => boolean; flying?: () => Flown | null; hour: () => number; /** The clock the wind blows by. */ clock: () => number;
+  car: Car; /** Its gears and revs, if somebody else already works them out: the dial shows what is heard. */ box?: Gearbox; traffic: Car[]; parked: Car[]; people: Someone[]; passers: () => Passer[]; bikes?: readonly Cyclist[]; boats?: () => readonly Floating[]; driving: () => boolean; flying?: () => Flown | null; hour: () => number; /** The clock the wind blows by. */ clock: () => number;
   /** The sea as it stands now, where there is one: how high it is, the ground under it, how much the wave there is breaking, and how tall it stands. */ sea?: { at(x: number, z: number): { height: number; bed: number; breaking: number; swell: number } } | null;
   /** A material's name in, what a foot meets out. */ made: (mat: string) => string; grip: Record<string, Ground>;
 }
@@ -35,12 +35,12 @@ const away = (a: Vec3, b: Vec3): number => Math.hypot(a.x - b.x, a.y - b.y, a.z 
 interface Other { car: Car; box: Gearbox; handle: Handle; was: number; pitch: number }
 export class Scene {
   readonly rays: RayAcoustics; readonly around: Around; /** 0 outside, 1 in a room. */ indoors = 0; /** 0 to 1: under a roof or an awning at all. */ covered = 0;
-  readonly box = new Gearbox(); private readonly beds = new Map<string, Handle>(); private others: Other[] = []; private readonly rained = new Map<Car, Handle>(); private readonly cycles = new Map<Cyclist, { h: Handle | null; rings: number; knocks: number }>(); private engine_: Handle | null = null; private tyres: Handle | null = null;
+  readonly box: Gearbox; private readonly beds = new Map<string, Handle>(); private others: Other[] = []; private readonly rained = new Map<Car, Handle>(); private readonly cycles = new Map<Cyclist, { h: Handle | null; rings: number; knocks: number }>(); private engine_: Handle | null = null; private tyres: Handle | null = null;
   private heading: number | null = null; private left = 99; private skid = 0; private pick = 0; private drip = 0; private sing = 4; private readonly dice = random(77); private readonly feet = new Map<Passer, { was: number; made: string; stale: number }>(); private readonly fell = new Map<Someone, { y: number; v: number }>(); private wasHeavy = false; private wasIn = false; private quiet = 0;
   /** Metres of water over your ears. */ under = 0; /** How hard the waves are breaking in each quarter. */ readonly falling = [0, 0, 0, 0];
   private readonly boats = new Afloats(); private readonly audio: AudioEngine; private readonly w: World;
   constructor(audio: AudioEngine, w: World) {
-    this.audio = audio; this.w = w; this.rays = new RayAcoustics(w.town, w.made); this.around = new Around(treesOf(w.protos), w.made, (x, z) => w.town.here(x, z)); this.rays.also = (cast) => this.around.feel(cast); audio.acoustics = this.rays;
+    this.audio = audio; this.w = w; this.box = w.box ?? new Gearbox(); this.rays = new RayAcoustics(w.town, w.made); this.around = new Around(treesOf(w.protos), w.made, (x, z) => w.town.here(x, z)); this.rays.also = (cast) => this.around.feel(cast); audio.acoustics = this.rays;
   }
   /** A bed that is there while there is anything of it. */
   private bed(id: string, much: number, values: Values): void { const h = this.beds.get(id); if (much > 0.012) { if (h?.alive) h.set(values); else { const n = this.audio.cue(id, { values }); if (n) this.beds.set(id, n); } } else if (h && much < 0.006) { h.stop(); this.beds.delete(id); } }
@@ -74,7 +74,7 @@ export class Scene {
     const song = curveAt(SONG, hour) * clamp(1 - rain * 3, 0, 1) * clamp(1.6 - wind / 5, 0, 1); if (song > 0.01 && (this.sing -= dt * song) < 0) { this.sing = 1.2 + 5 * this.dice(); const { trees } = a, t = trees[Math.floor(this.dice() * trees.length)]; if (t) audio.cue("bird", { at: { x: t.x, y: t.y + t.tall * 0.75, z: t.z } }); }
   }
   private drive(dt: number, s: { rain: number; wet: number; wind: number }): void {
-    const { w, audio, box } = this, { car } = w, at = car.root.position, on = w.driving(); this.left = on ? 0 : this.left + dt; const running = this.left < 8, v = Math.abs(car.speed), g = w.grip[car.on]; box.step(dt, car.speed, running, 9.81 * g.drag);
+    const { w, audio, box } = this, { car } = w, at = car.root.position, on = w.driving(); this.left = on ? 0 : this.left + dt; const running = this.left < 8, v = Math.abs(car.speed), g = w.grip[car.on]; if (!w.box) box.step(dt, car.speed, running, 9.81 * g.drag);
     // The lab turns the car no harder than its tyres hold, so it is on the edge just as it reaches that.
     let turn = this.heading === null || dt <= 0 ? 0 : (car.heading - this.heading) / dt; this.heading = car.heading; turn = Math.abs(turn) > 6 ? 0 : turn; const hold = 9.5 * g.mu, side = smoothstep(((Math.abs(turn) * v) / hold - 0.86) / 0.12), stop = car.braking && v > 6 ? 0.45 : 0; this.skid += (Math.max(side, stop) * smoothstep((v - 2.5) / 4) - this.skid) * towards(dt, 0.07); if (this.skid < 0.004) this.skid = 0;
     const works = { revs: box.revs, load: box.load }; if (box.revs > 40) { if (this.engine_?.alive) this.engine_.set(works); else this.engine_ = audio.cue("car-engine", { follow: at, values: works }); } else if (this.engine_) { this.engine_.stop(); this.engine_ = null; }

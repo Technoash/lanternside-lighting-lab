@@ -1,5 +1,5 @@
-// The car has no gears or revs of its own, only a speed. This makes them up, for the ear alone: an automatic with six
-// gears, and the throttle worked out backwards from how the car sped up.
+// The car has no gears or revs of its own, only a speed. This works them out for the ear and for the dial: an automatic
+// with six gears, and the throttle worked out backwards from how the car sped up. They change nothing about how it drives.
 import { clamp, towards } from "../model/math.js";
 
 const RATIOS = [3.7, 2.15, 1.45, 1.08, 0.86, 0.72], FINAL = 4.05, WHEEL = 0.31, SHIFT = 0.24;

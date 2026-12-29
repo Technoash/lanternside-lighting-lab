@@ -14,6 +14,7 @@ export class Animals {
   /** One for a game, or a film, to drive (docs/ANIMALS.md). */ add(kind: string, coat: number, at: Point, yaw = 0): Animal { return this.all.add(kind, coat, at, yaw); }
   /** Whoever is being played puts out a hand, or calls if there is nothing to put it on. */
   meet(only?: "petted"): "petted" | "called" | null { const m = this.places.movers.find((q) => q.what === "player"); return m ? this.all.greet(m.at, only) : null; }
+  /** The dog or cat a hand would find. */ near(): Animal | null { const m = this.places.movers.find((q) => q.what === "player"); return m ? this.all.reach(m.at) : null; }
   /** They throw a ball the way this points. */
   throwBall(way: THREE.Vector3): void { const m = this.places.movers.find((q) => q.what === "player"); if (!m) return; const l = Math.hypot(way.x, way.z) || 1, x = way.x / l, z = way.z / l, up = Math.max(0, Math.min(0.6, way.y)); this.ask("ball"); this.all.throwBall([m.at.x + x * 0.45, m.at.y + 1.45, m.at.z + z * 0.45], [x * 9, 3.6 + up * 6, z * 9]); }
   /** Collars and leads, for dogs that belong to somebody. */ private readonly leads = new Map<Animal, { slot: number; lead: Lead }>(); private readonly pegs = Array.from({ length: 24 }, (_, i) => 231 + i);

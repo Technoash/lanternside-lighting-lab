@@ -98,7 +98,7 @@ If the spot is taken, somebody comes close, or the line is bad, it climbs away a
 | `menagerie.noise(at, loud)` | Everything near hears it, and looks if it minds. |
 | `menagerie.bang(at, far)` | A shot or the like, frightening for `far` metres. Birds go up, dogs and cats run or cower. |
 
-The player has these on one key, Y: a tap pets or calls, holding it throws the ball. On a controller, clicking the right stick beside an animal pets it.
+The player has these on one key, Y: a tap pets or calls, holding it throws the ball. On a controller, Y beside an animal pets it, unless there is something to get on.
 
 An animal does as it likes about being called. A warm one comes, a wary one looks, and a cat may only blink.
 

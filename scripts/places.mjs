@@ -16,4 +16,4 @@ const out = await page.evaluate(async () => {
   for (const n of streets) { press("move", "walk"); press("places", n); press("move", "her"); await wait(100); await q.visit(n); await there(0, n, "picked on the way"); }
   return said;
 });
-for (const [good, name, note] of out) { if (!good) bad++; console.log(good ? "ok  " : "BAD ", name, `(${note})`); } await b.close(); process.exit(bad ? 1 : 0);
+for (const [good, name, note] of out) { if (!good) bad++; console.log(good ? "ok  " : "BAD ", name, `(${note})`); } await Promise.race([b.close(), new Promise((r) => setTimeout(r, 5000))]); process.exit(bad ? 1 : 0);

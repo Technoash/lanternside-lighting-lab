@@ -8,7 +8,8 @@
     "build": "vite build",
     "test:tracks": "node --experimental-strip-types --test tests/tracks.test.ts",
     "test:surfaces": "node --experimental-strip-types --test tests/surfaces.test.ts",
-    "test:keys": "esbuild tests/keys.test.ts --bundle --platform=node --format=esm --packages=external --log-level=error --outfile=node_modules/.cache/keys.test.mjs && node node_modules/.cache/keys.test.mjs",
+    "keys": "node --experimental-strip-types scripts/keys-doc.mjs",
+    "test:keys": "node --experimental-strip-types scripts/keys-doc.mjs --check && esbuild tests/keys.test.ts --bundle --platform=node --format=esm --packages=external --log-level=error --outfile=node_modules/.cache/keys.test.mjs && node node_modules/.cache/keys.test.mjs",
     "test:flying": "esbuild tests/flying.test.ts --bundle --platform=node --format=esm --packages=external --log-level=error --outfile=node_modules/.cache/flying.test.mjs && node node_modules/.cache/flying.test.mjs && node scripts/flight.mjs && node scripts/freedom.mjs && node scripts/skin.mjs && node scripts/surfaces.mjs",
     "test:audio": "node --import ./scripts/audio-node.mjs --test \"tests/audio/*.test.mjs\""
   },
