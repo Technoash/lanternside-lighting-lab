@@ -4,7 +4,7 @@
 import * as THREE from "three";
 import type { Joint, Pose } from "./motion.js";
 type V3 = [number, number, number];
-/** What the arms are doing meanwhile. */ export type Hold = "hang" | "fold" | "clasp" | "hips" | "hip" | "behind" | "phone";
+/** What the arms are doing meanwhile. */ export type Hold = "hang" | "fold" | "clasp" | "hips" | "hip" | "behind" | "phone" | /** A hand up for a moment: hers puts her hair back behind an ear, his rubs the back of his neck. */ "hair";
 const TAU = Math.PI * 2, clamp = THREE.MathUtils.clamp, wrap = (a: number): number => a - TAU * Math.round(a / TAU), ease = (u: number): number => u * u * u * (u * (6 * u - 15) + 10), DEG = Math.PI / 180;
 const UP = new THREE.Vector3(0, 1, 0), X = new THREE.Vector3(1, 0, 0);
 interface Foot { x: number; z: number; yaw: number; fx: number; fz: number; fy: number; tx: number; tz: number; ty: number; /** Through a step, 0 to 1; 1 is standing. */ u: number }
@@ -12,7 +12,7 @@ export class Stance {
   /** Which leg has the weight, 1 left and -1 right, and how far over it is now. */ side: 1 | -1; over = 0; private overV = 0; private wait = 3; private t: number; private rnd: number;
   private readonly foot: [Foot, Foot] = [0, 1].map(() => ({ x: 0, z: 0, yaw: 0, fx: 0, fz: 0, fy: 0, tx: 0, tz: 0, ty: 0, u: 1 })) as [Foot, Foot]; private quick = 1;
   /** Hands full, or talking with them: stand squarer. */ square = 0; private squared = 0; /** Stay as they are: nobody shifts about on one spot at a counter or in a picture. */ hush = false;
-  /** Arms: what they do and how much of it is there yet. */ hold: Hold = "hang"; held = 0; private next: Hold = "hang"; /** Choose for themselves after standing a while. */ free = true; /** That pose is kept walking too. */ keep = false; /** Something hangs in this hand, left and right: that arm swings little. */ readonly load = [0, 0]; /** Years in the back: 0 upright, 1 old. */ age = 0; private since = 0; private until = 9;
+  /** Arms: what they do and how much of it is there yet. */ hold: Hold = "hang"; held = 0; private next: Hold = "hang"; /** Choose for themselves after standing a while. */ free = true; /** That pose is kept walking too. */ keep = false; /** Something hangs in this hand, left and right: that arm swings little. */ readonly load = [0, 0]; /** Years in the back: 0 upright, 1 old. */ age = 0; /** How far through it that hand is, 0 to 1. */ brush = 0; private since = 0; private until = 9;
   /** Where the head has wandered: sideways and down. */ readonly glance = new THREE.Vector2(); private readonly toward = new THREE.Vector2(); private look = 2;
   private readonly l1: number; private readonly l2: number; private readonly rest: { thigh: THREE.Quaternion; shin: THREE.Quaternion }[]; private readonly m: boolean;
   private readonly W = Array.from({ length: 19 }, () => new THREE.Quaternion());
@@ -36,7 +36,7 @@ export class Stance {
   settle(at: THREE.Vector3, yaw: number): void { this.begin([0.1, 0, this.ball, -0.1, 0, this.ball], at, yaw); this.over = this.side; const c = Math.cos(yaw), s = Math.sin(yaw); for (const k of [0, 1] as const) { this.wish(k, this.w); const f = this.foot[k]; f.x = at.x + this.w.x * c + this.w.z * s; f.z = at.z - this.w.x * s + this.w.z * c; f.yaw = yaw + this.w.yaw; } }
   /** A pose for the arms, until told otherwise; null lets them choose again. */
   ask(h: Hold | null): void { this.free = h === null; if (h !== null) this.next = h; }
-  private choose(): Hold { const r = this.random(); return this.m ? (r < 0.45 ? "hang" : r < 0.65 ? "fold" : r < 0.8 ? "clasp" : r < 0.9 ? "hip" : "hips") : r < 0.45 ? "hang" : r < 0.65 ? "clasp" : r < 0.82 ? "fold" : "hip"; }
+  private choose(): Hold { const r = this.random(); if (!this.load[1] && this.hold !== "hair" && this.random() < (this.m ? 0.08 : 0.15)) return "hair"; return this.m ? (r < 0.45 ? "hang" : r < 0.65 ? "fold" : r < 0.8 ? "clasp" : r < 0.9 ? "hip" : "hips") : r < 0.45 ? "hang" : r < 0.65 ? "clasp" : r < 0.82 ? "fold" : "hip"; }
   step(dt: number, at: THREE.Vector3, yaw: number, out: Pose): void {
     this.t += dt; this.since += dt; const { W, foot, t } = this, c = Math.cos(yaw), s = Math.sin(yaw), k2 = (r: number): number => 1 - Math.exp(-r * dt); this.squared += (this.square - this.squared) * k2(3);
     // Feet: is one of them standing where nobody would leave it?
@@ -61,7 +61,8 @@ export class Stance {
     for (let b = 0; b < 19; b++) { const p = S[b]!.parent; (p < 0 ? I.copy(W[b]!) : I.copy(W[p]!).invert().multiply(W[b]!)).normalize().toArray(out.local as unknown as number[], b * 4); }
     out.hip = y - root[1]; out.px = px; out.pz = pz; out.vx = out.vz = out.spin = 0; out.own = 1; out.feet = (L.u < 1 ? 0 : 1) | (R.u < 1 ? 0 : 2);
     // Arms and eyes find something else to do now and then.
-    if (this.free && this.since > this.until) { this.until = this.since + 9 + 16 * this.random(); this.next = this.square > 0.3 ? "hang" : this.choose(); } if (this.free && this.square > 0.3) this.next = "hang"; if (this.next !== this.hold) { this.held = Math.max(0, this.held - dt / 0.8); if (this.held === 0 || this.hold === "hang") { this.hold = this.next; this.held = 0; } } else this.held = Math.min(1, this.held + dt / 1.0);
+    if (this.free && this.since > this.until) { this.until = this.since + 9 + 16 * this.random(); this.next = this.square > 0.3 ? "hang" : this.choose(); } if (this.free && this.square > 0.3) this.next = "hang"; if (this.next !== this.hold) { this.held = Math.max(0, this.held - dt / 0.8); if (this.held === 0 || this.hold === "hang") { this.hold = this.next; this.held = 0; if (this.hold === "hair") { this.brush = 0; if (this.free) this.until = this.since + 2.6 + 0.8 * this.random(); this.look = 2; this.toward.set(0, 0.07); } } } else this.held = Math.min(1, this.held + dt / (this.hold === "hair" ? 0.8 : 1.0));
+    /* It is there, moves once, and comes down again. */ if (this.hold === "hair") { if (this.held > 0.8) this.brush = Math.min(1, this.brush + dt / 1.5); if (this.free && this.next === "hair" && this.since > this.until - 0.02) this.next = "hang"; }
     if ((this.look -= dt) < 0) { this.look = 2.5 + 6 * this.random(); if (this.random() < 0.35) this.toward.set(0, 0.02); else this.toward.set((this.random() - 0.5) * 0.75, (this.random() - 0.4) * 0.18); } this.glance.lerp(this.toward, k2(3.2));
   }
   /** Talking with the hands: how much each is up, and the small moves it makes. One at a time, low, a beat or three on what is said, and down again for a good while: most talk has no hands in it. */
@@ -78,7 +79,8 @@ const E = new THREE.Euler(), V = new THREE.Vector3(), D = new THREE.Vector3(), H
 /** Where a wrist goes in one of those poses, and where its elbow points, in the trunk's own frame: x out to its own side, y up from the shoulder, z ahead. `front` gives how far ahead the trunk comes at a height and a place across, `wide` how far out.
  * The fingers' way and the thumb's come after, in the same frame. */
 export interface Lay { at: V3; elbow: V3; along: V3; thumb: V3 }
-export function lay(h: Hold, k: 0 | 1, long: number, waist: number, front: (y: number, x: number) => number, wide: (y: number) => number, back: (y: number, x: number) => number, m: boolean): Lay | null {
+export function lay(h: Hold, k: 0 | 1, long: number, waist: number, front: (y: number, x: number) => number, wide: (y: number) => number, back: (y: number, x: number) => number, m: boolean, brush = 0): Lay | null {
+  if (h === "hair") { const b = ease(brush), w = Math.sin(Math.PI * 2 * brush); return !k ? null : m ? { at: [0.158 - 0.012 * w, 0.150 + 0.022 * w, 0.062], elbow: [0.7, -0.5, 0.8], along: [-0.62, 0.02, -0.78], thumb: [0.1, -1, -0.05] } : { at: [0.150, 0.135 - 0.03 * b, 0.105 - 0.035 * b], elbow: [0.5, -1, 0.7], along: [-0.42, 0.72 - 0.1 * b, -0.55], thumb: [0.05, -0.6, -0.8] }; }
   const over = k === 0; /* the left lies over the right */ /* High on the ribs, hers under the bust: each forearm reaches a little past the middle and no further, the lower hand on into the crook of the other arm, the upper one laid on the other upper arm (person.ts puts it there). */ if (h === "fold") { const y = -long * (m ? 0.28 : 0.335), x = over ? -0.03 : -0.045; return { at: [x, y, front(y, x) + (over ? 0.115 : 0.034)], elbow: [0.55, -1, 0.9], along: [-0.8, 0.5, -0.36], thumb: [0.4, 0.7, -0.5] }; }
   if (h === "phone") return k ? { at: [0.075, -long * 0.47, front(-long * 0.47, 0.075) + 0.215], elbow: [0.38, -1, -0.3], along: [-0.38, 0.52, 0.76], thumb: [0.86, 0.42, 0.14] } : null; /* held up before the chest, its face to theirs */
   if (h === "clasp") { const y = -long * (m ? 0.95 : 0.92), x = over ? 0.03 : 0.045; return { at: [x, y, front(Math.max(y, waist - 0.14), x) + (over ? 0.082 : 0.045)], elbow: [1, -0.25, -0.35], along: [-0.55, -0.83, over ? -0.12 : 0.02], thumb: [-0.8, 0.5, 0.3] }; }

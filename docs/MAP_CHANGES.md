@@ -287,15 +287,17 @@ In other places two pieces that should meet stop a few millimetres short of each
 no face closes the step, and a look in under it meets nothing, a face is hung from the edge to 2 cm below the lower ground. Over a crack it carries on
 as a tongue beneath the far side. Along the sides of a tile, where the neighbour is not known, there is always a short one. It starts 3 mm in under the edge and hangs back 7 mm at its foot, so that it
 never lies in one plane with a kerb. A bank of more than 5 cm that is open for 25 cm in under it gets a face as well, even where the lower ground runs on
-beneath it: that showed as a dark hole at the ends of low banks. A bank of more than 5 cm between turf and bare ground is made of the bare ground.
+beneath it: that showed as a dark hole at the ends of low banks. Earth (grass, soil, gravel, sand) is closed up to 80 cm high; paving, concrete and slabs up to 40 cm, for higher
+they may be a deck with room underneath. Where earth is cut away wider than a crack, over nothing at all, and ground begins again within 55 cm,
+the tongue reaches across, but only if it lies under that ground or over nothing all along. A bank of more than 5 cm between turf and bare ground is made of the bare ground.
 `scripts/hems.ts` counts the looks that meet nothing, before and after.
 
 | Sample town | Before | After |
 | --- | --- | --- |
-| Looks in under a step that meet nothing, of 951,525 | 35,296 | 259 |
-| Looks straight down into a crack that meet nothing | 4,676 | 279 |
-| Banks open for 25 cm in under them, of 117,133 | 26,615 | 765 |
-| Triangles in all tiles | 2,342,836 | 2,405,504 (3% more) |
+| Looks in under a step that meet nothing, of 951,525 | 35,296 | 256 |
+| Looks straight down into a crack that meet nothing | 4,676 | 264 |
+| Banks open for 25 cm in under them, of 117,133 | 26,615 | 753 |
+| Triangles in all tiles | 2,342,836 | 2,406,144 (3% more) |
 
 **Rule for the kits and the terrain**
 - Ground is one closed surface. Two pieces at one height share their corners; two at different heights have a face between them, however small the step.
