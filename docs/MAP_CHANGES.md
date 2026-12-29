@@ -255,7 +255,27 @@ from where a place is, and near an aircraft hedges, trees and houses stand up on
 - Everything that can be hit must be solid to the whole of its height: roofs, water tanks, the far hills. Today the far hills are only drawn, and flying lays its own mesh over them to hit.
 - Ground is seen from 500 m up and at 200 m a second. Streets must stay loaded, or have a stand-in that matches in colour, for 3 km around and not only near the eye.
 
-## 15. Edges of the ground with nothing under them
+## 15. Things to climb
+
+People get up, over and down whatever is drawn, by its real shape: how high, how deep, how the edge runs, what is behind it and what is over it. Nothing has to be marked. `CLIMB.highest` in `src/town/moves.ts` is the one setting: 3.0 m, which is what a fit person reaches with a run and a foot on the wall. A game that wants less climbed sets it lower.
+
+| What | Sizes that work | Why |
+|---|---|---|
+| A top to stand on | 0.25 m deep or more, flat to 13 cm across that, with 2 m clear over it | Less than that is gone over, not stood on |
+| A top to go over | up to 0.95 m deep, with level ground behind it no more than 5.5 m down | Astride it, then down the far side |
+| Reached without a run | up to about 2.2 m for a shorter person and 2.4 m for a taller one | Standing, or a jump from standing |
+| Width | 0.25 m to either side of the hands | Narrower is a post, and is walked round |
+| Room in front | 1.5 m for a walk, 4 m for a run | The run is what reaches a high wall |
+
+- An edge that should not be climbed needs to be higher than the setting, or have something over it. A wall 2.8 to 3.2 m high looks like it might go and might not: make it clearly one or the other.
+- Close the tops of walls, fences, bins and planters. A thing with sides and no top has nothing to hold.
+- Where somebody can get up, they can get anywhere that leads to: flat roofs need a parapet, a way down, and real ground on all of it.
+- Glass is never held or stood on, so it needs a material of its own, on cars as well as buildings.
+- Leaves must be named as leaves. A hedge less than 0.95 m deep does not bear anybody; a deeper one does, and sinks 7 cm.
+- Triangles that are drawn and those that are walked on have to agree to a few centimetres, or feet stand in the air. Slopes behind a hedge or a bank are where they part most.
+- Nothing thin across a landing: a wire or a bracket 30 cm over the ground behind a fence is what somebody comes down on.
+
+## 16. Edges of the ground with nothing under them
 
 **Seen:** thin bright lines along paving, grass and kerbs, clearest from low down: the sky, seen through the ground.
 
@@ -280,7 +300,7 @@ never lies in one plane with a kerb. A bank of more than 5 cm between turf and b
 - Cut the terrain only where what lies on it reaches past the cut by 10 cm on every side.
 - Test it in the build: from just outside every open edge, look in under it at three slopes. Nothing may be missed.
 
-## 16. Benches nobody can sit on
+## 17. Benches nobody can sit on
 
 **Seen:** people who sit only on some of the benches.
 
@@ -294,7 +314,7 @@ room for the knees.
 
 ## What to do first in V3
 
-1. The overlap test and the closed-room test, in the build. They catch sections 1, 2 and 6. With them the open-edge test of section 15.
+1. The overlap test and the closed-room test, in the build. They catch sections 1, 2 and 6. With them the open-edge test of section 16.
 2. Materials chosen before colours, and a real shoreline: sections 4 and 5.
 3. Pavements, bays, doors and names written into the export: sections 7 and 8.
 4. A named material on every collision triangle: section 9. Sound, tyres and footsteps all wait on it.

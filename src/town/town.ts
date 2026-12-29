@@ -12,6 +12,8 @@ import { boardsIn, Signs } from "./signs.js";
 import { type Place, placesOf, seatOf } from "./seats.js";
 import { shapesOf, Solids } from "./solids.js";
 import { isClearGlass, isDecal, specOf } from "./materials.js";
+import type { CarPart } from "./car.js";
+import { Touch } from "./touch.js";
 import { cellOf } from "./hems.js";
 import type { Built, ExtraBox, Manifest, Part, Request, TileSpec } from "./types.js";
 
@@ -34,7 +36,7 @@ export class Town {
   readonly tiles = new Map<string, Loaded>();
   private readonly pending = new Set<string>(); private readonly workers: Worker[]; private next = 0; private readonly waiting = new Map<number, { done: (b: Built[]) => void; fail: (e: Error) => void }>(); private busy = 0;
   private readonly materials = new Map<string, { rays: THREE.Material; maps: THREE.Material }>(); readonly drawn = new Set<THREE.Mesh>();
-  /** Where people can sit. */ readonly places: Place[] = []; private protos: Proto[] = []; private readonly extras = new Map<string, ExtraBox[]>();
+  /** Where people can sit. */ readonly places: Place[] = []; protos: Proto[] = []; private readonly extras = new Map<string, ExtraBox[]>();
   mode: Mode = "rays"; rayRadius = 420; drawnTriangles = 0;
   readonly built = { ms: 0, tiles: 0, cached: 0 };
   onChange: (min: number[], max: number[]) => void = () => {};
@@ -164,6 +166,7 @@ export class Town {
   /** How high what is under a point is, furniture and all, and what it is made of. */
   floor(x: number, z: number, from: number, reach: number): { y: number; mat: string } | null { const h = this.cast(this.o.set(x, from, z), DOWN, reach), on = this.solids.under(x, z, from, reach); return on && (!h || on.top > from - h.distance) ? { y: on.top, mat: on.mat } : h ? { y: from - h.distance, mat: h.mat } : null; }
   private readonly o = new THREE.Vector3();
+  get props(): Proto[] { return this.protos; } /** The same town for hands and feet: every surface as it is drawn. */ readonly touch = new Touch(this);
   pane(o: THREE.Vector3, d: THREE.Vector3, far: number): { distance: number; normal: THREE.Vector3 } | null { let best: { distance: number; normal: THREE.Vector3 } | null = null;
     for (const t of this.tiles.values()) { const g = t.collision?.panes; if (!g) continue; this.ray.set(o, d); if (!t.collision!.box.containsPoint(o) && !this.ray.intersectsBox(t.collision!.box)) continue; const h = g.raycastFirst(this.ray, THREE.DoubleSide); if (h && h.distance < far && (!best || h.distance < best.distance)) best = { distance: h.distance, normal: h.face!.normal.clone() }; } return best;
   }
@@ -218,4 +221,4 @@ const DOWN = new THREE.Vector3(0, -1, 0), OUT = new THREE.Vector3(), WAY = new T
 /** Somebody afoot, as a post as thick as they are. */
 export interface Body { at: THREE.Vector3; r: number; who: unknown; /** Not one going by: somebody who stands where they were left, for a camera to keep out of. */ stays?: true; /** On a bench: nobody who could make way. */ sits?: boolean; /** The left hand, for whoever has something in it. */ hand?: THREE.Vector3; /** Something hit them, going this way. */ struck?: (m: { way: THREE.Vector3; gave: number }) => "hit"; /** A loud noise from there. */ hear?: (from: THREE.Vector3, far: number) => void }
 /** Something that moves and is solid, as boxes in its own frame (its front is -z). */
-export interface Block { root: THREE.Object3D; heading: number; speed: number; boxes: [number[], number[]][]; /** Too thin to keep a camera away. */ readonly thin?: boolean; /** Who has hold of it: they don't bump into each other. */ readonly own?: unknown; /** What this stands for, when it is only asking. */ self?: Block }
+export interface Block { root: THREE.Object3D; heading: number; speed: number; boxes: [number[], number[]][]; /** Too thin to keep a camera away. */ readonly thin?: boolean; /** Who has hold of it: they don't bump into each other. */ readonly own?: unknown; /** Its skin as it is drawn, for hands and feet (touch.ts), and where the glass in it is. */ readonly shell?: { body: CarPart[]; glass: readonly number[] }; /** What this stands for, when it is only asking. */ self?: Block }

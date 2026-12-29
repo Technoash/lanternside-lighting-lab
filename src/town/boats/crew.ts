@@ -36,7 +36,7 @@ export class Crew {
   constructor(readonly craft: Craft, readonly body: Afloat, readonly seat: number) { this.place(); }
   /** True while person.ts should leave the walking alone. */ get full(): boolean { return this.phase === "in" || this.phase === "aboard" || this.phase === "out"; }
   /** The floor under the feet, in the world, where it is not what the town has there. */ floor: number | null = null;
-  tread(): number { return 0; } /** Seconds they have been on their way to it. */ get waiting(): number { return this.late; }
+  tread(_k = 0, _out?: V): number { return 0; } /** How far apart the knees are, if not as anybody sits. */ protected get splay(): number | null { return null; } /** Seconds they have been on their way to it. */ get waiting(): number { return this.late; }
   get aboard(): boolean { return this.phase === "aboard"; } private get s(): Craft["seats"][number] { return this.craft.seats[this.seat]!; } get paddles(): boolean { return this.craft.ride.thrust.kind === "paddle" && this.seat === 0; }
   /** Coming to get in: the nearest they have been, and how long they have got no nearer. */ private least = 9; private stuck = 0;
   protected place(): void { this.frame.compose(this.body.at, this.body.q, ONE); }
@@ -123,7 +123,7 @@ export class Crew {
     else { spine(lean); for (const k of [0, 1]) { const m = k ? -1 : 1, on = astride ? [m * 0.215, s.hip[1] - 0.045, s.hip[2] - 0.10] : [m * 0.15, s.hip[1] + 0.105, s.hip[2] + 0.33]; this.grasp(k, this.world(on as [number, number, number], V1), V2.set(-m * (astride ? 0.15 : 0.9), astride ? 0 : -0.1, astride ? 1 : 0.45).applyQuaternion(b.q), V3.set(m * (astride ? 0.8 : 0.1), 1, 0).applyQuaternion(b.q), o.hand[k]!); o.hand[k]!.pole.set(m * 0.7, -0.6, -0.5).applyQuaternion(b.q); } }
     let more = 0; spine(lean); for (let i = 0; i < 5; i++) { let short = 0; for (const k of [0, 1]) short = Math.max(short, this.shoulder(o, k, V7).distanceTo(o.hand[k]!.p) - (f.upper[k]! + f.fore[k]!) * 0.965); if (short < 1e-4) break; more = Math.min(0.55, more + short / 0.36); spine(lean + more); } this.reachy.to(more, dt, 9); spine(lean + this.reachy.x); this.bend = lean + this.reachy.x;
     const eyes = this.nod, down = this.paddles ? 0.06 : 0.02; o.back[4]!.setFromEuler(E.set(down + eyes.y + px * keep[4]!, yaw + this.glance.x * 0.85 - this.corner.x * 0.30 + eyes.x, rz * keep[4]! + into * 0.4, "YXZ"));
-    for (const k of [0, 1]) { const m = k ? -1 : 1, F = o.foot[k]!, at = this.world(s.feet[k]!, V1); this.flat(k, at, turned(o.back[0]!, f, o.hip, k, V6), b.q, s.face, astride ? 0.10 : her ? 0.03 : 0.14, F); const knees = her ? (astride ? 0.35 : 0.02) : astride ? 0.55 : 0.28; F.pole.set(m * knees, 1, astride ? 1.2 : 0.8).applyQuaternion(Q1.setFromAxisAngle(UP, yaw)); }
+    for (const k of [0, 1]) { const m = k ? -1 : 1, F = o.foot[k]!, at = this.world(s.feet[k]!, V1); this.flat(k, at, turned(o.back[0]!, f, o.hip, k, V6), b.q, s.face, astride ? 0.10 : her ? 0.03 : 0.14, F); const knees = this.splay ?? (her ? (astride ? 0.35 : 0.02) : astride ? 0.55 : 0.28); F.pole.set(m * knees, 1, astride ? 1.2 : 0.8).applyQuaternion(Q1.setFromAxisAngle(UP, yaw)); }
   }
   /** How far the back leans, for tests. */ bend = 0;
   /** A sole flat on a floor that tilts, or up on its toes if that is all that reaches. */

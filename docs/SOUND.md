@@ -99,6 +99,18 @@ Surf is driven by the waves in sight: `scene.ts` asks the sea how hard it is bre
 
 `Craft` in `live.js` is one instrument with five voices: propeller, rotor, drone, fighter, and the big fans of an airliner. Each is a push of air for every blade that passes, at the rate its real blades pass (90 a second for the propeller, 20 for the rotor, up to 400 for the drone), with roar, hiss and whine laid over by how hard it works. `Horn` is the stall reed, or the shaker of a bigger aircraft. The wind and the tyres are the car's instruments under cues of their own. All of it goes through the **Cars** channel. From its own cockpit an aircraft is 6 dB down with the top off; from outside its note bends as it comes and goes. **Nobody has listened to it either**, and the jets are far quieter than life.
 
+### Climbing
+
+Soles are heard as steps on whatever they are put on, a wall or a car as well as the ground, and a landing makes the landing sound by how fast it was. `Climber.onTouch` (`town/climb.ts`) tells of every touch, with where, how hard and what it was, so these only need sounds and a line in `person.ts`:
+
+- a palm slapping down on stone, wood and metal, and fingers taking an edge;
+- a sole scraping up a wall, longer than a step's scuff;
+- a body sliding over a bonnet, and the panel giving and springing back under a knee or a foot;
+- leaves and twigs, for hands, legs and all of somebody going over a hedge;
+- a fence rattling, wire and wood;
+- a shoulder and back on the ground in a roll;
+- breath: effort in a pull, and air let out on a hard landing.
+
 ### Choices worth knowing
 
 - **Rain on roofs, awnings and windows has its own channel, "Rain overhead".** Going indoors shuts out the weather channel, and these are what you should then hear.

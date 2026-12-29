@@ -6,7 +6,7 @@ import type { Instance, Placed } from "../engine/rays/rayScene.js";
 import { pack565 } from "../engine/rays/format.js";
 import { patchGbuffer, patchSurface } from "../engine/render/surface.js";
 import type { Viewer } from "../engine/viewer.js";
-import { chain, DIM, makeBike, PARTS, PHASES, seatAt, type BikeModel, type BikePart, type PartName } from "../town/bicycle.js";
+import { chain, clipParts, DIM, makeBike, PARTS, PHASES, seatAt, type BikeModel, type BikePart, type PartName } from "../town/bicycle.js";
 import type { Air, Ask, Terrain } from "../town/cycle.js";
 import { CLASS, specOf } from "../town/materials.js";
 import type { Person } from "../town/person.js";
@@ -23,14 +23,14 @@ const chains = new Map<number, BikePart[]>(), chainOf = (gear: number, phase: nu
 
 export class Bike implements Block {
   readonly root = new THREE.Group(); readonly ride = new Ride(); /** What of it is in the way: hardly wider than somebody's hips. */ readonly boxes: [number[], number[]][] = [[[-0.14, 0, -0.80], [0.14, 0.96, 0.98]]]; readonly thin = true; lit = 0; private readonly movers: Mover[] = []; private readonly links: THREE.Mesh[] = []; private readonly lens: { m: THREE.MeshStandardMaterial; front: boolean }[] = []; /** Times the bell has been rung, and the stand knocked: for sound. */ rings = 0; knocks = 0;
-  readonly terrain: Terrain;
+  readonly terrain: Terrain; private readonly clip: Mover;
   constructor(viewer: Viewer, model: BikeModel, private readonly placed: Record<PartName, Placed>, readonly paint: THREE.Color, private readonly town: Town) {
     const own = (part: PartName, list: BikePart[]): Mover => {
       const group = new THREE.Group(), prev = { value: new THREE.Matrix4() }; group.matrixAutoUpdate = false; this.root.add(group); const meshes = list.map((p) => {
         const s = specOf(p.mat), make = (): THREE.MeshStandardMaterial => { const m = new THREE.MeshStandardMaterial({ color: s.class === CLASS.painted ? paint : new THREE.Color().setRGB(...s.colour), roughness: s.roughness, metalness: s.metalness }); patchSurface(m, { ...s, class: 0 }, null, viewer.surface); if (p.mat === "bike.lamp") this.lens.push({ m, front: part === "steer" }); return m; }, pair = { rays: make(), maps: make() }; patchGbuffer(pair.rays, viewer.surface, prev);
         const mesh = new THREE.Mesh(p.geometry, pair.rays); mesh.userData.pair = pair; mesh.matrixAutoUpdate = false; mesh.receiveShadow = true; mesh.castShadow = false; group.add(mesh); return mesh; }); const m = { part, group, prev, meshes }; this.movers.push(m); return m;
     };
-    for (const part of PARTS) { own(part, model.parts[part]); if (part === "pedal") own(part, model.parts.pedal); } this.links.push(...own("frame", chainOf(3, 0)).meshes); this.root.matrixAutoUpdate = false;
+    for (const part of PARTS) { own(part, model.parts[part]); if (part === "pedal") own(part, model.parts.pedal); } this.links.push(...own("frame", chainOf(3, 0)).meshes); /** For a skirt. */ this.clip = own("frame", clipParts()); this.clip.group.visible = false; this.root.matrixAutoUpdate = false;
     const at = new THREE.Vector3(), knocked: Block = { root: { position: at, visible: true } as THREE.Object3D, heading: 0, speed: 0, boxes: this.boxes }; Object.defineProperty(knocked, "own", { get: () => this.own });
     this.terrain = { floor: (x, z, from, reach) => town.floor(x, z, from, reach), knock: (p, yaw) => { at.copy(p); knocked.heading = yaw; knocked.self = this; return town.knock(knocked); }, ahead: (o, d, reach) => town.block(o, d, reach, false, this.own) };
   }
@@ -42,13 +42,15 @@ export class Bike implements Block {
   pose(dt: number, dark: boolean): void {
     const r = this.ride, c = r.cycle, on = dark && r.phase !== "parked" && r.phase !== "coming"; this.lit = THREE.MathUtils.clamp(this.lit + (on ? dt : -dt) / 0.4, 0, 1); for (const { m, front } of this.lens) { if (front) m.emissive.setRGB(1, 0.92, 0.78); else m.emissive.setRGB(1, 0.03, 0.02); m.emissiveIntensity = this.lit * (front ? 9 : /* Brighter as it brakes. */ 2.6 + 3 * c.brake); }
     this.root.position.copy(c.at); let k = 0; for (const m of this.movers) { const g = m.group.matrix, spin = (x: number, y: number, z: number, a: number, base = r.frame): void => { g.copy(base).multiply(M.makeRotationX(a).setPosition(x, y, z)); };
-      if (m.part === "frame") g.copy(r.frame); else if (m.part === "steer") g.copy(r.bars); else if (m.part === "front") spin(0, DIM.wheel, DIM.front, c.roll[1], r.bars); else if (m.part === "rear") spin(0, DIM.wheel, DIM.rear, c.roll[0]); else if (m.part === "cogs") spin(0, DIM.wheel, DIM.rear, c.roll[0]); else if (m.part === "crank") spin(0, DIM.bottom, 0, c.crank); else if (m.part === "saddle") g.copy(r.frame).multiply(M.makeTranslation(seatAt(r.seat.x, S)));
+      if (m === this.clip) continue; if (m.part === "frame") g.copy(r.frame); else if (m.part === "steer") g.copy(r.bars); else if (m.part === "front") spin(0, DIM.wheel, DIM.front, c.roll[1], r.bars); else if (m.part === "rear") spin(0, DIM.wheel, DIM.rear, c.roll[0]); else if (m.part === "cogs") spin(0, DIM.wheel, DIM.rear, c.roll[0]); else if (m.part === "crank") spin(0, DIM.bottom, 0, c.crank); else if (m.part === "saddle") g.copy(r.frame).multiply(M.makeTranslation(seatAt(r.seat.x, S)));
       else if (m.part === "stand") g.copy(r.frame).multiply(M.compose(S.fromArray(DIM.stand.at as unknown as number[]), Q.copy(LEG[0]).slerp(LEG[1], r.stand.u), ONE)); else { const side = k++, a = c.crank + (side ? 0 : Math.PI); spin(side ? -DIM.pedal : DIM.pedal, DIM.bottom - DIM.crank * Math.sin(a), DIM.crank * Math.cos(a), r.pedal[side]!); } }
     const u = ((((c.crank / TAU) * DIM.ring) / 2) % 1 + 1) % 1, link = chainOf(c.gear, Math.floor(u * PHASES) % PHASES); this.links.forEach((m, i) => { m.geometry = link[i]!.geometry; });
   }
   /** Where everything was, then where it is: the motion buffer is the difference. */
-  commit(first: boolean): void { for (const m of this.movers) { m.prev.value.copy(m.group.matrixWorld); m.group.matrixWorld.copy(m.group.matrix); for (const x of m.meshes) x.matrixWorld.copy(m.group.matrix); if (first) m.prev.value.copy(m.group.matrixWorld); } }
-  instances(): Instance[] { const colour = pack565(this.paint.r, this.paint.g, this.paint.b); return this.movers.filter((m) => m.meshes[0] !== this.links[0]).map((m) => ({ structure: this.placed[m.part], matrix: m.group.matrixWorld, colour })); }
+  commit(first: boolean): void { for (const m of this.movers) { if (m === this.clip) continue; m.prev.value.copy(m.group.matrixWorld); m.group.matrixWorld.copy(m.group.matrix); for (const x of m.meshes) x.matrixWorld.copy(m.group.matrix); if (first) m.prev.value.copy(m.group.matrixWorld); } }
+  /** The clip on a rider's skirt goes where the cloth has got to, once that is known. */
+  clasp(): void { const { group: g, prev, meshes } = this.clip, p = this.ride.who, was = g.visible; g.visible = !!p?.clipped; if (!g.visible) return; prev.value.copy(was ? g.matrixWorld : p!.clip); g.matrixWorld.copy(p!.clip); for (const x of meshes) x.matrixWorld.copy(p!.clip); }
+  instances(): Instance[] { const colour = pack565(this.paint.r, this.paint.g, this.paint.b); return this.movers.filter((m) => m.meshes[0] !== this.links[0] && m !== this.clip).map((m) => ({ structure: this.placed[m.part], matrix: m.group.matrixWorld, colour })); }
   beams(): DynamicLight[] { if (this.lit < 0.02) return []; const b = this.ride.bars; return [{ position: new THREE.Vector3(0, 0.782, 0.545).applyMatrix4(b), direction: new THREE.Vector3(0, -0.13, 1).transformDirection(b), colour: new THREE.Color(1, 0.92, 0.78), power: 26 * this.lit, cone: 0.86 }]; }
 }
 /** From how far one is walked up to. */ const REACH = 4.6;

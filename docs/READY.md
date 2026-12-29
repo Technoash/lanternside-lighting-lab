@@ -33,7 +33,11 @@ That leaves about 14 ms of the 40 a frame has at 25 a second, on a wet night, fo
 | The camera behind whoever is played, and a controller | `app/follow.ts`, `app/pad.ts`, `app/padmenu.ts`, `app/rumble.ts` | `camera.mjs`, `pad.mjs` |
 | The film crew: shots, cuts, dissolves, focus | `app/director.ts` | `crew.mjs`, `director.mjs` |
 | Wading, swimming, diving, coming ashore, on the waves that are drawn | `town/swim.ts`, `strokes.ts`, `water.ts`, `app/afloat.ts` | `swim.mjs` |
+| Getting up, over and down anything by its real shape, to 3 m: bins, benches, hedges, fences, walls, cars parked or driving | `town/climb.ts` (when), `moves.ts` (what), `holds.ts` and `touch.ts` (the shape), `score.ts` (playing it) | `climb.ts`, and `climb.ts town` for the sample town's own things; `climb-look.ts` for pictures without a graphics card |
+| Arms that lift a jump: back as the hips sink, up ahead of the feet, out for balance, down as the knees give | `drive` and `balance` in `town/moves.ts`, `town/leap.ts` for the recorded jumps | `swing.ts`: each hand against its shoulder as the feet leave |
 | Solid furniture, trees and people | `town/solids.ts` | `solid.mjs` |
+
+How the arms swing in a jump goes by what has been measured of people. In a standing jump they add 0.086 m to the height, about a tenth or more of it, through a faster take-off (Lees, Vanrenterghem and De Clercq, *Understanding how an arm swing enhances performance in the vertical jump*, Journal of Biomechanics 37, 2004). Other measurements of such jumps have the shoulder quickest before the feet leave, near 600 degrees a second, and the arm is some 115 to 130 degrees up from the side as they do. Off one foot at a run it is the arm opposite the leading knee that is thrown the higher. How high a body rises was not changed for it: it was already that of somebody who swings the arms.
 
 Moving them: each file under `gpu/` is one pass with the numbers it needs in `Frame` (`light.wgsl.ts`), and the order they run in is `gpuFrame.ts`. The follow camera, the film crew and the controller know only `Town.block`, which says what is in the way along a line; give the game's own collision that one function and they work as they are.
 

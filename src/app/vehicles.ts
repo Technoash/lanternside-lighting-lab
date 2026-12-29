@@ -14,7 +14,9 @@ const lineAt = (l: number[][], s: number): { p: THREE.Vector3; h: number; end: b
 
 export class Car {
   readonly root = new THREE.Group(); protected readonly movers: Mover[] = []; private readonly wheels: THREE.Group[] = []; heading = 0; speed = 0; private steer = 0; private slip = 0; private roll = 0; readonly up = new THREE.Vector3(0, 1, 0); /** Its lamps are switched on; `lit` is how far up they have come. */ lights = false; lit = 0; /** When its driver thinks it is dark, in degrees of sun either side of the usual: a street never lights up all at once. */ readonly dusk = (Math.random() + Math.random() - 1) * 3.2; protected readonly skin: THREE.MeshStandardMaterial[] = []; /** How far the front wheels are turned. */ get steered(): number { return this.steer; } /** What the middle of the car stands on. */ on: Tyre = "asphalt"; /** Slowing down. */ braking = false;
+  readonly shell: { body: CarPart[]; glass: readonly number[] };
   constructor(private readonly viewer: Viewer, parts: ReturnType<typeof makeCar>, private readonly rays: { body: Placed; wheel: Placed; door?: Placed; steering?: Placed }, readonly paint: THREE.Color) {
+    this.shell = { body: parts.body, glass: parts.glass };
     const mover = (list: CarPart[], parent: THREE.Object3D): void => {
       const prev = { value: new THREE.Matrix4() }, meshes = list.map((p) => {
         const s = specOf(p.mat), make = (): THREE.MeshStandardMaterial => { const m = new THREE.MeshStandardMaterial({ color: s.class === CLASS.painted ? paint : new THREE.Color().setRGB(...s.colour), roughness: s.roughness, metalness: s.metalness }); patchSurface(m, { ...s, class: 0, car: parts.glass }, null, viewer.surface); return m; }, pair = { rays: make(), maps: make() };

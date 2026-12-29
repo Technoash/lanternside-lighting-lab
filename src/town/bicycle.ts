@@ -66,6 +66,8 @@ function frame(): BikePart[] {
     // The carrier: a flat hoop on two legs a side, with bars across.
     b.tube(MATT, BLACK, line([[0, 0.748, -0.205], [0.045, 0.748, -0.212], [0.062, 0.748, -0.245], [0.062, 0.748, -0.62], [0.045, 0.748, -0.66], [0, 0.748, -0.667]], 30), 0.005, 8); b.rod(MATT, BLACK, [0.062, 0.746, -0.36], [0.072, 0.368, -0.455], 0.004); b.rod(MATT, BLACK, [0.062, 0.746, -0.56], [0.072, 0.368, -0.463], 0.004); b.rod(MATT, BLACK, [0.028, 0.748, -0.21], [0.028, 0.748, -0.66], 0.0035); b.rod(METAL, STEEL, [0.050, 0.744, -0.22], [0.011, 0.665, -0.150], 0.0032);
     b.rod(METAL, STEEL, [0.027, 0.530, -0.788 + 0.012], [0.069, 0.350, -0.468], 0.0018, 6); b.rod(METAL, STEEL, [0.027, 0.716, -0.56], [0.069, 0.352, -0.466], 0.0018, 6);
+    // Cords from the hub to the mudguard, close together: they keep a coat or a skirt out of the spokes.
+    for (let i = 0; i < 17; i++) { const a = (22 + i * 9.6) * RAD, c = Math.cos(a), h = Math.sin(a); b.rod(MATT, BLACK, [0.047, DIM.wheel + 0.030 * h, DIM.rear + 0.030 * c], [0.0265, DIM.wheel + 0.352 * h, DIM.rear + 0.352 * c], 0.0008, 4, false); }
     // Brake arms on the seat stays, and the block each presses on the rim.
     b.tube(METAL, DARK, line([[0.043, 0.548, -0.268], [0.038, 0.585, -0.256], [0.027, 0.655, -0.238]], 8), 0.0055, 8, true, 0.7); b.box(MATT, RUBBER, [0.0185, 0.603, -0.243 + 0.006], [0.005, 0.006, 0.026]); if (s > 0) b.rod(METAL, STEEL, [0.027, 0.655, -0.238], [-0.027, 0.655, -0.238], 0.0012, 5);
   });
@@ -180,3 +182,6 @@ export function makeBike(): BikeModel {
   // The chain hardly changes its place from gear to gear: to the rays it is always in the middle one, and part of the frame.
   for (const n of PARTS) rays[n] = traced(n === "frame" ? [...parts.frame, ...chain(3, 0)] : parts[n]); return (made = { parts, rays });
 }
+
+/** What holds a skirt up for riding: a small sprung clip of plain metal, a finger wide, lying flat on the cloth. Out is +z, down -y. */
+export function clipParts(): BikePart[] { const b = new Bench(); b.box(METAL, STEEL, [0, 0, 0.0035], [0.0085, 0.021, 0.0012]); b.box(METAL, STEEL, [0, 0.0195, 0.0055], [0.0085, 0.0022, 0.0032]); b.rod(METAL, ALLOY, [-0.0095, 0.012, 0.006], [0.0095, 0.012, 0.006], 0.0024, 8); b.box(METAL, STEEL, [0, -0.019, 0.0045], [0.0105, 0.003, 0.0022]); return b.parts(); }

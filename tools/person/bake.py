@@ -254,7 +254,7 @@ for X,q_,aa in([(tX,tQ,ta),(shX,shQ,0*shX[:,0])]+([] if DRESS else [(jX,jQ,ja)])
     E,c=edges(q_); rim=np.zeros(len(X),bool); rim[E[c==1].ravel()]=True
     for _ in range(3): rim[E[rim[E].any(1)].ravel()]=True
     d,k=cKDTree(X).query(P); (under if X is shX else hide).__ior__((d<.32)&~rim[k]&(np.abs(aa[k]-A['arm'])<.45)&(((X[k]-P)*N).sum(1)>-.06))
-hide&=~(A['w'][:,3]+A['w'][:,4]>(.30 if CUT in('shirt','sleeves') else .6)); hide|=(P[:,1]<WAIST-.3)&(P[:,1]>(WAIST-SKIRT[0]+1.0 if SKIRT[1]<.2 else HIP-2.7))&(A['arm']<.3) if DRESS else False # legs well up a skirt are never seen, and must not show through it
+hide&=~(A['w'][:,3]+A['w'][:,4]>(.30 if CUT in('shirt','sleeves') else .6)); hide|=(P[:,1]<WAIST-.3)&(P[:,1]>(WAIST-SKIRT[0]+1.0 if SKIRT[1]<.2 else HIP-2.7))&(A['arm']<.3) if DRESS else False # legs well up a skirt are seldom seen, and must not show through it; for a vault, under.mjs puts them back with shorts over them
 skinQ=Q[~(hide|under)[Q].all(1)]; feetQ=Q[~hide[Q].all(1)&(hide|under)[Q].all(1)]
 if DRESS: # a skirt: round the hips, then falling away from them, with folds that open toward the hem
     from scipy.spatial import ConvexHull; from scipy.ndimage import gaussian_filter,maximum_filter1d

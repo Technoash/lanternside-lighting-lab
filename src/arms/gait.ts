@@ -37,7 +37,7 @@ export class Stride {
     // What is left of the way they go is in the thighs, about upright.
     const rest = this.toward * 0.4; if (Math.abs(rest) > 0.002) for (const b of [13, 16]) { const L = this.to.local as unknown as number[]; this.q.fromArray(L, 0); this.r.copy(this.q).invert().multiply(this.tilt.setFromAxisAngle(UP, rest)).multiply(this.q).multiply(this.q.fromArray(L, b * 4)).toArray(L, b * 4); }
     this.to.hip -= this.low; const sx = Math.sin(w.yaw), cx = Math.cos(w.yaw); this.to.vx = vel.x * cx - vel.z * sx; this.to.vz = vel.x * sx + vel.z * cx; this.to.spin = 0;
-    if (!this.on) { this.on = true; this.seam.start(shown, w.was, this.to, this.to, dt, 0.13); } copyPose(shown, w.was); copyPose(this.to, shown); this.seam.apply(shown, dt); copyPose(this.to, this.was); w.loose = false; w.grip = 0; return true;
+    if (!this.on) { this.on = true; this.seam.start(shown, w.was, this.to, this.to, dt, 0.13); } copyPose(shown, w.was); copyPose(this.to, shown); this.seam.apply(shown, dt); copyPose(this.to, this.was); w.loose = false; w.grip = 0; if (w.footing(dt, go) || w.act) this.on = false; goal.y = at.y; return true;
   }
   private pitch(p: Pose, b: number, a: number): void { const L = p.local as unknown as number[]; this.q.fromArray(L, b * 4).multiply(this.tilt.setFromAxisAngle(X, a)).toArray(L, b * 4); }
 }

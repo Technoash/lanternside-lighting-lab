@@ -3,7 +3,7 @@
 // into the sky, and shows as a bright line. As a tile is unpacked, each such edge
 // gets a hem: a face down to just below the ground beside it and, over a crack, a
 // tongue on under that ground. It joins the part it hangs from (a bank under turf: the bare ground at its foot), so the picture, the
-// rays and the feet all have it. docs/MAP_CHANGES.md, section 15.
+// rays and the feet all have it. docs/MAP_CHANGES.md, section 16.
 import { MeshBVH } from "three-mesh-bvh";
 import * as THREE from "three";
 import type { Quant } from "../engine/rays/format.js";

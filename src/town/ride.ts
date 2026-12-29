@@ -8,18 +8,18 @@
 import * as THREE from "three";
 import { DIM, seatAt } from "./bicycle.js";
 import { Cycle, type Air, type Ask, type Terrain } from "./cycle.js";
-import type { Person } from "./person.js";
+import type { Gather, Reach } from "./gather.js"; import type { Person } from "./person.js";
 import type { Held } from "./reach.js";
 type V = THREE.Vector3; type Q = THREE.Quaternion; const vec = (x = 0, y = 0, z = 0): V => new THREE.Vector3(x, y, z), quat = (): Q => new THREE.Quaternion();
 const clamp = THREE.MathUtils.clamp, smooth = THREE.MathUtils.smoothstep, lerp = THREE.MathUtils.lerp, TAU = Math.PI * 2, wrap = (a: number): number => a - TAU * Math.round(a / TAU);
-interface Limb { /** Wrist or ankle. */ p: V; q: Q; /** The way the elbow or knee bends out. */ pole: V }
-interface Pose { hip: V; /** Hips, waist, chest, neck, head: turned from rest. */ back: Q[]; clav: Q[]; foot: Limb[]; hand: Limb[] }
-const limb = (): Limb => ({ p: vec(), q: quat(), pole: vec() }), pose = (): Pose => ({ hip: vec(), back: [0, 1, 2, 3, 4].map(quat), clav: [0, 1].map(quat), foot: [0, 1].map(limb), hand: [0, 1].map(limb) });
+export interface Limb { /** Wrist or ankle. */ p: V; q: Q; /** The way the elbow or knee bends out. */ pole: V }
+export interface Pose { hip: V; /** Hips, waist, chest, neck, head: turned from rest. */ back: Q[]; clav: Q[]; foot: Limb[]; hand: Limb[] }
+export const limb = (): Limb => ({ p: vec(), q: quat(), pole: vec() }), pose = (): Pose => ({ hip: vec(), back: [0, 1, 2, 3, 4].map(quat), clav: [0, 1].map(quat), foot: [0, 1].map(limb), hand: [0, 1].map(limb) });
 /** Goes to where it is told smoothly, and leaves smoothly too: no jump in speed when the mind changes. */
 export class Ease { v = 0; constructor(public x: number, private readonly rate: number) {} to(t: number, dt: number, rate = this.rate): number { const n = Math.max(1, Math.ceil(dt * 90)), h = dt / n; for (let i = 0; i < n; i++) { this.v += (rate * rate * (t - this.x) - 2 * rate * this.v) * h; this.x += this.v * h; } return this.x; } set(x: number): void { this.x = x; this.v = 0; } get u(): number { return clamp(this.x, 0, 1); } }
-const THIGH = [13, 16] as const, ARM = [6, 10] as const, CLAV = [5, 9] as const; /** Where somebody stands to hold it: beside it, on its left. */ export const BESIDE = { x: 0.37, z: -0.03 } as const;
+const THIGH = [13, 16] as const, ARM = [6, 10] as const, CLAV = [5, 9] as const; /** Where somebody stands to hold it: beside it, on its left. */ export const BESIDE = { x: 0.37, z: -0.13 } as const;
 /** What a body's own sizes make of the bicycle: how high its saddle goes, how far its back leans to reach the bars. */
-class Fit {
+export class Fit {
   readonly at: V[]; readonly parent: number[]; readonly hipMid = vec(); readonly thigh: number[] = []; readonly shin: number[] = []; readonly upper: number[] = []; readonly fore: number[] = []; readonly ball: V[] = []; readonly palm: { along: V; thumb: V }[] = []; seat = 0.6; bend = 0.35; readonly her: boolean; /** Above the saddle, and behind its middle, the hip joints are here. */ readonly over = 0.082; readonly behind = 0.040;
   constructor(p: Person) {
     const h = p.body.head, S = h.skeleton; this.her = p.sex === "f"; this.at = S.map((b) => vec(...b.at)); this.parent = S.map((b) => b.parent); this.hipMid.copy(this.at[13]!).add(this.at[16]!).multiplyScalar(0.5);
@@ -30,7 +30,7 @@ class Fit {
     const g = vec(...DIM.grip), arm = this.upper[0]! + this.fore[0]!, hip = seatAt(this.seat, vec()); hip.y += this.over; hip.z -= this.behind; for (let t = 0.12; t < 0.62; t += 0.01) { this.bend = t; const s = this.at[6]!.clone().sub(this.hipMid).applyAxisAngle(X, t).add(hip); s.z += 0.02; if (s.distanceTo(vec(g.x - 0.02, g.y + 0.045, g.z - 0.065)) < arm * (this.her ? 0.935 : 0.93)) break; }
   }
 }
-export type Phase = "parked" | "coming" | "held" | "on" | "ride" | "off" | "leaving" | "tumble";
+export type Phase = "parked" | "coming" | "held" | "tuck" | "on" | "ride" | "off" | "leaving" | "tumble";
 /** One bicycle, and whoever has hold of it. */
 export class Ride {
   readonly cycle = new Cycle(); phase: Phase = "parked"; who: Person | null = null; private fit!: Fit; private readonly fits = new Map<string, Fit>(); /** 0 beside it, 1 astride. */ u = 0; private t = 0;
@@ -39,34 +39,35 @@ export class Ride {
   private readonly sit = new Ease(0, 6.5); private readonly rise = new Ease(0, 7); private readonly left = new Ease(0, 8.5); private readonly grip = new Ease(0, 7); private readonly glance = new Ease(0, 5.5); private readonly corner = new Ease(0, 5); private readonly push = new Ease(0, 4); private readonly bob = new Ease(0, 16); private readonly rock = new Ease(0, 12); private high = 0; private highV = 0;
   /** The left foot on the ground: where, and where it is on its way from. */ private readonly plant = vec(); private readonly from = vec(); private stepping = 1; private planted = false; /** For sound: a foot put down, the stand knocked down, somebody down on the saddle. */ onTouch: (what: "foot" | "stand" | "bell", at: V) => void = () => {}; private melt = 1; private readonly had: Q[] = []; private readonly hadHip = vec(); private readonly out: Pose = pose(); private readonly now: Pose = pose(); private readonly was: Pose = pose(); private leave = false; private shuffle = 0; /** Straight on, once they have hold of it. */ private soon = false; private ground!: Terrain; private route: V[] = []; private late = 0;
   /** True while person.ts should leave the walking alone. */ get full(): boolean { return this.phase === "ride"; }
-  get riding(): boolean { return this.phase === "ride" || this.phase === "on" || this.phase === "off"; }
+  get riding(): boolean { return this.phase === "ride" || this.phase === "tuck" || this.phase === "on" || this.phase === "off"; }
   place(at: V, yaw: number, ground: Terrain): void { this.release(); this.ground = ground; this.phase = "parked"; this.cycle.place(at, yaw, ground); this.steer.set(0.32); this.stand.set(1); this.prop.set(DIM.rest); this.u = 0; this.shape(0); }
-  /** Let go of, at once. */ private release(): void { if (this.who) { this.who.ride = null; this.who = null; } this.grip.set(0); }
+  /** Let go of, at once. */ private release(): void { if (this.who) { const st = this.who.walker.stance; st.ask(null); st.hush = false; this.who.ride = null; this.who = null; } this.grip.set(0); }
   private local(x: number, z: number): V { const c = this.cycle, s = Math.sin(c.yaw), k = Math.cos(c.yaw); return vec(c.at.x + k * x + s * z, c.at.y, c.at.z - s * x + k * z); }
   private inside(p: V): { x: number; z: number } { const c = this.cycle, dx = p.x - c.at.x, dz = p.z - c.at.z, s = Math.sin(c.yaw), k = Math.cos(c.yaw); return { x: dx * k - dz * s, z: dx * s + dz * k }; }
   /** Somebody comes to take it. */
   take(p: Person, on = false): void {
-    if (this.who) return; this.soon = on; this.who = p; let f = this.fits.get(p.sex); if (!f) this.fits.set(p.sex, (f = new Fit(p))); this.fit = f; this.cycle.who = p.sex === "f" ? 0 : 1; this.phase = "coming"; this.late = 0; this.leave = false; this.t = 0; // Round whichever end is nearer, if it stands between.
+    if (this.who) return; this.soon = on; this.who = p; /* Hands and feet are wanted here: no folding of arms or changing legs of their own accord. */ p.walker.stance.ask("hang"); p.walker.stance.hush = true; let f = this.fits.get(p.sex); if (!f) this.fits.set(p.sex, (f = new Fit(p))); this.fit = f; this.cycle.who = p.sex === "f" ? 0 : 1; this.phase = "coming"; this.late = 0; this.leave = false; this.t = 0; // Round whichever end is nearer, if it stands between.
     const { x, z } = this.inside(p.walker.at); this.route = []; if (x < 0.3 && Math.abs(z) < 1.25) this.route.push(this.local(-0.55, z > 0 ? 1.45 : -1.25)); if (x < 0.3) this.route.push(this.local(0.55, z > 0.1 ? 1.45 : -1.2)); this.route.push(this.local(BESIDE.x + 0.03, BESIDE.z)); p.ride = this;
   }
   /** The one key: on, off, and on its stand. */
-  key(): void { if (this.phase === "held") this.leaveIt(); else if (this.phase === "ride") this.leave = true; else if (this.phase === "coming") { this.phase = "parked"; this.release(); } }
-  mount(): void { if (this.phase === "held" && this.grip.x > 0.9 && this.phase === "held") { this.phase = "on"; this.u = 0; this.who!.walker.want.set(0, 0, 0); } }
+  key(): void { if (this.phase === "tuck") this.hurry = true; else if (this.phase === "held") this.leaveIt(); else if (this.phase === "ride") this.leave = true; else if (this.phase === "coming") { this.phase = "parked"; this.release(); } }
+  mount(): void { if (this.phase === "held" && this.grip.x > 0.9 && this.phase === "held") { const p = this.who!; p.walker.want.set(0, 0, 0); this.u = 0; /* In a skirt she takes it up first. */ const g = p.gather; if (g && !g.kept) { this.phase = "tuck"; this.hurry = false; g.lift(); } else this.phase = "on"; } else if (this.phase === "tuck") this.hurry = true; }
+  /** Asked to get on with it, in the middle of taking a skirt up or letting it down (gather.ts). */ private hurry = false;
   private leaveIt(): void { this.phase = "leaving"; this.t = 0; }
   /** Straight onto it, already riding: for tests and for coming back from somewhere else. */
-  astride(p: Person, speed = 0): void { this.take(p); this.phase = "ride"; this.u = 1; this.stand.set(0); this.seat.set(this.fit.seat); this.grip.set(1); this.cycle.speed = speed; this.cycle.stopped = speed < 0.3; const go = speed > 0.5 ? 1 : 0; this.sit.set(go); this.left.set(go); this.prop.set(go ? 0 : DIM.rest); this.planted = false; this.steer.set(0); this.shape(0); }
+  astride(p: Person, speed = 0): void { this.take(p); p.gather?.atOnce(); this.lap = 1; this.phase = "ride"; this.u = 1; this.stand.set(0); this.seat.set(this.fit.seat); this.grip.set(1); this.cycle.speed = speed; this.cycle.stopped = speed < 0.3; const go = speed > 0.5 ? 1 : 0; this.sit.set(go); this.left.set(go); this.prop.set(go ? 0 : DIM.rest); this.planted = false; this.steer.set(0); this.shape(0); }
   /** One frame of the bicycle. `look` is where the player looks, against where it heads; `walk` where they want to walk. */
   step(dt: number, ask: Ask, air: Air, ground: Terrain, look = 0, walk?: V): void {
     this.ground = ground; const c = this.cycle, p = this.who; this.t += dt; if (!p || dt <= 0) { if (this.phase === "parked") { this.stand.to(1, dt); this.prop.to(DIM.rest, dt); this.steer.to(0.32, dt); } if (dt > 0) this.shape(dt); return; } const w = p.walker; this.seat.to(this.fit.seat, dt);
-    if (this.phase === "coming") this.come(dt, w); else if (this.phase === "held" || this.phase === "leaving") this.wheel(dt, walk); else if (this.phase === "on" || this.phase === "off") {
-      const on = this.phase === "on"; this.stand.to(0, dt); this.u = clamp(this.u + (on ? dt : -dt) / (this.fit.her ? 1.35 : 1.65), 0, 1); c.step(dt, REST, air, ground); w.want.set(0, 0, 0); this.sit.to(0, dt); this.left.to(0, dt); this.rise.to(0, dt); this.prop.to(this.lay(this.u), dt); this.steer.to(0.05, dt); if (on && this.u >= 1) this.phase = "ride"; if (!on && this.u <= 0) { this.phase = "held"; this.leave = false; }
+    if (this.phase === "coming") this.come(dt, w); else if (this.phase === "tuck") { /* The bicycle on its stand, and she half turned from it, with both hands for the skirt. */ if (walk && walk.lengthSq() > 0.02) this.hurry = true; const g = p.gather; c.step(dt, REST, air, ground); w.want.set(0, 0, 0); this.steer.to(0.32, dt, 5); this.stand.to(1, dt); this.prop.to(DIM.rest, dt); g?.step(dt, this.hurry ? 3.2 : 1); const [t, long] = g?.time ?? [0, 1], busy = Boolean(g?.busy); w.turn(c.yaw + (busy && t < long - 1.1 ? 0.38 : 0)); if (!busy && Math.abs(wrap(w.yaw - c.yaw)) < 0.08) this.phase = g?.kept ? "on" : "held"; } else if (this.phase === "held" || this.phase === "leaving") { this.wheel(dt, walk); } else if (this.phase === "on" || this.phase === "off") {
+      const on = this.phase === "on"; this.stand.to(0, dt); this.u = clamp(this.u + (on ? dt : -dt) / (this.fit.her ? 1.35 : 1.65), 0, 1); c.step(dt, REST, air, ground); w.want.set(0, 0, 0); this.sit.to(0, dt); this.left.to(0, dt); this.rise.to(0, dt); this.prop.to(this.lay(this.u), dt); this.steer.to(0.05, dt); if (on && this.u >= 1) this.phase = "ride"; if (!on && this.u <= 0) { this.leave = false; /* What she took up she lets down again. */ if (p.gather?.kept) { p.gather.lower(); this.hurry = false; this.phase = "tuck"; } else this.phase = "held"; }
     } else if (this.phase === "ride") this.go(dt, ask, air, ground, look); this.shape(dt);
     if (this.phase === "ride") { w.at.copy(this.now.hip).setY(c.at.y); w.goal.copy(w.at); w.yaw = c.yaw; w.vel.set(Math.sin(c.yaw) * c.speed, 0, Math.cos(c.yaw) * c.speed); w.turn(c.yaw); }
   }
   /** How far it is laid toward somebody getting on: over a little further while a leg goes across. */ private lay(u: number): number { return lerp(0.06, 0.12, smooth(u, 0, 0.3)) + (this.fit.her ? 0.05 : 0.12) * Math.sin(Math.PI * smooth(u, 0.05, 0.85)); }
   private come(dt: number, w: Person["walker"]): void {
     this.late += dt; const to = this.route[0]!, dx = to.x - w.at.x, dz = to.z - w.at.z, d = Math.hypot(dx, dz), last = this.route.length === 1; if (this.late > 7) { this.phase = "parked"; this.release(); return; }
-    if (d < (last ? 0.13 : 0.3) || (last && d < 0.3 && this.late > 5)) { if (!last) { this.route.shift(); return; } w.want.set(0, 0, 0); w.turn(this.cycle.yaw); if (Math.abs(wrap(w.yaw - this.cycle.yaw)) < 0.12) { this.phase = "held"; this.t = 0; } } else { const v = last ? clamp(d * 2.4, 0.45, 1.3) : 1.4; w.want.set((dx / d) * v, 0, (dz / d) * v); }
+    if (d < (last ? 0.13 : 0.3) || (last && d < 0.3 && this.late > 5)) { if (!last) { this.route.shift(); return; } w.want.set(0, 0, 0); /* Asked to face further round than a body can lag behind, it would be snapped round. */ w.turn(w.yaw + clamp(wrap(this.cycle.yaw - w.yaw), -0.65, 0.65)); if (Math.abs(wrap(w.yaw - this.cycle.yaw)) < 0.12) { this.phase = "held"; this.t = 0; } } else { const v = last ? clamp(d * 2.4, 0.45, 1.3) : 1.4; w.want.set((dx / d) * v, 0, (dz / d) * v); }
   }
   /** Walked along by hand: it goes with whoever holds it, and turns no quicker than it can. */
   private wheel(dt: number, walk?: V): void {
@@ -81,7 +82,8 @@ export class Ride {
     const y = c.at.y, rough = c.speed > 1 ? Math.sin(c.at.x * 9.1 + c.at.z * 7.7) * Math.sin(c.at.x * 23 - c.at.z * 19) * 0.004 * smooth(v, 1, 5) : 0; if (Math.abs(y - this.high) > 0.5) { this.high = y; this.highV = 0; } const n = Math.max(1, Math.ceil(dt * 200)), h = dt / n; for (let i = 0; i < n; i++) { this.highV += ((y + rough - this.high) * 420 - this.highV * 27) * h; this.high += this.highV * h; } this.bob.to(clamp(this.high - y, -0.10, 0.04), dt, 60); this.rock.to(this.rise.x * -0.075 * Math.sin(c.crank) * c.effort, dt, 26);
     // With a wall close on the left there is nowhere to step down to: they shuffle it over first.
     if (c.stopped && this.leave) { const need = BESIDE.x + 0.34 - this.room(1); if (need > 0.02 && this.shuffle < 1.5) { this.shuffle += dt; const by = Math.min(need, 0.4 * dt); c.walked(-Math.cos(c.yaw) * by, Math.sin(c.yaw) * by, dt, ground); c.speed = 0; return; } } else this.shuffle = 0;
-    if (c.stopped && this.leave && this.sit.x < 0.06 && this.left.x < 0.03) { this.phase = "off"; this.u = 1; const w = this.who!.walker, at = this.local(BESIDE.x + 0.02, BESIDE.z); w.place(at, c.yaw); }
+    { /* The skirt: laid on her thigh and let go of once she sits, and taken hold of again whenever she comes down off the saddle: astride there is no lap for it to lie in, and it would hang through the frame. */ const g = this.who!.gather; if (g?.clipped) { const was = this.lap, down = landing || v < 0.55; /* slower than that nobody is on the saddle, or stays there */ this.lap = clamp(was + (down ? -dt / 0.6 : dt / 0.9), 0, 1); if (was < 0.46 && this.lap >= 0.46) g.lay(true); if (was > 0.46 && this.lap <= 0.46) g.lay(false); } else this.lap = 1; }
+    if (c.stopped && this.leave && this.sit.x < 0.06 && this.left.x < 0.03 && (this.lap <= 0 || !this.who!.gather?.clipped)) { this.phase = "off"; this.u = 1; const w = this.who!.walker, at = this.local(BESIDE.x + 0.02, BESIDE.z); w.place(at, c.yaw); }
     if (c.hit > (c.raw ? 3 : 4.5) || c.over) this.tumble();
   }
   /** Knocked off: on their feet beside it, and a few quick steps to stay there. The bicycle ends on its stand, because nobody wants to pick it up. */
@@ -118,6 +120,7 @@ export class Ride {
     if (!on) { if (this.left.x > 0.995) this.planted = false; /* Once it is lifted it comes along with the bicycle. */ const along = smooth(this.left.x, 0.02, 0.35) * this.cycle.speed * dt; if (this.planted) for (const p of [this.plant, this.from]) p.add(V1.set(Math.sin(this.cycle.yaw) * along, 0, Math.cos(this.cycle.yaw) * along)); if (!this.planted) { this.plant.copy(spot); this.from.copy(spot); this.stepping = 1; } } else if (!this.planted) { this.planted = true; this.plant.copy(spot); this.stepping = 1; this.onTouch("foot", spot); } else if (this.stepping >= 1 && Math.hypot(this.plant.x - spot.x, this.plant.z - spot.z) > 0.2) { this.from.copy(this.plant); const v = this.cycle.speed; this.plant.copy(spot).add(V1.set(Math.sin(this.cycle.yaw), 0, Math.cos(this.cycle.yaw)).multiplyScalar(clamp(v * 0.5, -0.2, 0.2))); this.stepping = 0; }
     if (this.stepping < 1) { this.stepping = Math.min(1, this.stepping + dt / 0.3); if (this.stepping >= 1) this.onTouch("foot", this.plant); } const s = smooth(this.stepping, 0, 1); return V5.copy(this.from).lerp(this.plant, this.stepping >= 1 ? 1 : s).setY(lerp(this.from.y, this.plant.y, s) + 0.06 * Math.sin(Math.PI * clamp(this.stepping, 0, 1)));
   }
+  /** For a skirt (person.ts). */ seatOf(): { frame: THREE.Matrix4; up: number; back: number; beside: boolean } | null { if (this.phase === "parked" || this.phase === "coming" || this.phase === "tumble") return null; const across = this.phase === "on" || this.phase === "off"; if (across && this.u > 0.16 && this.u < 0.72) return null; const s = seatAt(this.seat.x, V1); return { frame: this.frame, up: s.y, back: -s.z, beside: across ? this.u < 0.5 : this.phase !== "ride" }; }
   tread(k: number, out: V): number { this.pedalAt(k, out).applyMatrix4(this.frame); out.y += 0.03; return smooth(this.u, 0.9, 1) * (k ? 1 : smooth(this.left.u, 0.5, 1)); }
   /** Everything from standing astride it to sprinting, by how far each of those is so. */
   private ridden(dt: number, o: Pose): void {
@@ -138,6 +141,8 @@ export class Ride {
     for (const k of [0, 1]) { const s = k ? -1 : 1; o.hand[k]!.pole.set(s * (her ? 0.34 : 0.62), -1, -0.25).applyQuaternion(this.fq); }
     // Feet. The right one never leaves its pedal.
     turned(o.back[0]!, f, o.hip, 1, V6); this.pedal[1] = this.onPedal(1, V6, o.foot[1]!); o.foot[1]!.pole.set(her ? 0.02 : -0.13, 0, 1).applyQuaternion(this.fq); turned(o.back[0]!, f, o.hip, 0, V6); const l = this.left.u, L = o.foot[0]!, G = LIMB; this.onGround(0, foot, V6, c.yaw, G); G.pole.set(her ? 0.03 : 0.15, 0, 1).applyAxisAngle(UP, c.yaw); this.pedal[0] = this.onPedal(0, V6, L) * smooth(l, 0.6, 1) ; L.pole.set(her ? -0.02 : 0.13, 0, 1).applyQuaternion(this.fq); if (l < 0.9995) { const s = smooth(l, 0, 1), arc = Math.sin(Math.PI * s); L.p.lerp(G.p, 1 - s); L.p.y += 0.05 * arc; L.p.addScaledVector(V7.set(Math.cos(c.yaw), 0, -Math.sin(c.yaw)), 0.055 * arc); L.q.slerp(G.q, 1 - s).multiply(Q1.setFromAxisAngle(X, 0.30 * arc)); L.pole.lerp(G.pole, 1 - s).normalize(); }
+    // A bump throws the hips up, and standing on the pedals is high already: never higher than the lower leg reaches with some bend left in it.
+    { let over = 0; for (const k of [0, 1]) { const w = k ? 1 : l * sit; if (w < 0.01) continue; turned(o.back[0]!, f, o.hip, k, V6); const p = o.foot[k]!.p, d = Math.hypot(p.x - V6.x, p.z - V6.z), most = (f.thigh[k]! + f.shin[k]!) * 0.982; over = Math.max(over, w * (V6.y - p.y - Math.sqrt(Math.max(0, most * most - d * d)))); } o.hip.y -= over; }
   }
   private shoulder(o: Pose, k: number, out: V): V { const f = this.fit, a = f.at, c = CLAV[k]!; out.copy(a[0]!).sub(f.hipMid).applyQuaternion(o.back[0]!).add(o.hip); for (const [b, p, q] of [[1, 0, o.back[0]!], [2, 1, o.back[1]!], [c, 2, o.back[2]!], [ARM[k]!, c, o.clav[k]!]] as const) out.add(V6.copy(a[b]!).sub(a[p]!).applyQuaternion(q)); return out; }
   /** A look about, from the eyes. */ private readonly nod = new THREE.Vector2();
@@ -155,27 +160,50 @@ export class Ride {
   pose(dt: number, J: V[], Qs: Q[], gaze: { x: number; y: number }): void {
     const f = this.fit; if (!f || !this.who) return; this.Qs = Qs; this.nod.x += (clamp(gaze.x, -0.9, 0.9) * 0.3 * (this.phase === "ride" && this.cycle.speed > 1 ? 0.35 : 1) - this.nod.x) * (1 - Math.exp(-3.4 * dt)); this.nod.y += (-gaze.y * 0.3 - this.nod.y) * (1 - Math.exp(-3.4 * dt));
     if (this.phase === "tumble") { this.melting(dt, J, Qs); return; } if (this.phase === "coming" || this.phase === "parked") return; const w = this.was, o = this.out; read(f, J, Qs, w);
-    for (const k of [0, 1] as const) if (this.phase === "ride" || (k ? (this.phase === "on" || this.phase === "off") && this.u > 0.78 : this.grip.x > 0.6)) this.bar(k);
-    if (this.phase === "ride") { this.ridden(dt, o); solve(f, o, J, Qs, 1, 1); copy(o, this.now); return; }
+    const g0 = this.who.gather; /* A hand that has her skirt is not on the bars. */ const skirt = (k: 0 | 1): boolean => (this.phase === "tuck" ? (g0?.reach[k].on ?? 0) > 0 : k === 1 && Boolean(g0?.inHand || (this.phase === "ride" && g0?.clipped && this.lap < 0.95)));
+    for (const k of [0, 1] as const) if (!skirt(k) && (this.phase === "ride" || (k ? (this.phase === "on" || this.phase === "off") && this.u > 0.78 : this.grip.x > 0.6))) this.bar(k);
+    if (this.phase === "ride") { this.ridden(dt, o); if (g0?.clipped && this.lap < 1) this.lapped(g0, o); solve(f, o, J, Qs, 1, 1); copy(o, this.now); return; }
     // Beside it, the walk goes on and only the arms are ours.
     const g = this.grip.u, reach = smooth(g, 0, 1); for (const k of [0, 1]) { const H = LIMB; if (k) this.onSaddle(H); else this.hold(0, H); H.pole.set(k ? -0.5 : 0.5, -1, -0.7).applyAxisAngle(UP, this.cycle.yaw).normalize(); const I = w.hand[k]!; I.p.lerp(H.p, reach); I.p.y += 0.05 * Math.sin(Math.PI * reach); I.q.slerp(H.q, reach); I.pole.lerp(H.pole, reach).normalize(); }
+    if (this.phase === "tuck") { const g = this.who.gather; if (g) this.gathering(g, w); solve(f, w, J, Qs, 1, 1); copy(w, this.now); return; }
     if (this.phase === "held" || this.phase === "leaving") { solve(f, w, J, Qs, 0, reach); copy(w, this.now); return; }
-    this.ridden(dt, this.now); this.across(w, this.now, this.u, o); solve(f, o, J, Qs, smooth(this.u, 0, 0.14), 1); copy(o, this.now);
+    this.ridden(dt, this.now); this.across(w, this.now, this.u, o); if (g0?.inHand) { this.lap = 0; this.lapped(g0, o); } solve(f, o, J, Qs, smooth(this.u, 0, 0.14), 1); copy(o, this.now);
+  }
+  /** Her hands are where her skirt is (hands.ts leaves them there). */ get lays(): boolean { return this.phase === "tuck" || Boolean(this.who?.gather?.inHand); }
+  fingered(out: THREE.Matrix4[]): void { const p = this.who, g = p?.gather; if (p && g && (this.phase === "tuck" || g.inHand || g.clipped)) g.shape(out, p.hands); }
+  /** Bent down to her skirt and up again with it: one foot steps a little forward, the other stays, and the rest of her goes as gather.ts says. */
+  private gathering(g: Gather, o: Pose): void {
+    const yaw = w0(this.who!), a = g.act, fwd = V1.set(Math.sin(yaw), 0, Math.cos(yaw)), left = V2.set(Math.cos(yaw), 0, -Math.sin(yaw)); if (!g.busy && g.inHand) g.aside(g.reach[1]); for (const k of [0, 1] as const) if (g.reach[k].on > 0) this.laid(g.reach[k], k, o.hip, yaw, o.hand[k]!, g.reach[k].on);
+    const foot = o.foot[1]!; foot.p.addScaledVector(fwd, 0.11 * a.step).y += 0.045 * Math.sin(Math.PI * a.step); o.hip.addScaledVector(fwd, 0.03 * a.step - a.back).addScaledVector(left, a.side).y -= a.low;
+    let bent = 0; for (const [b, by] of [a.hips, a.waist, a.chest, a.neck, a.head].entries()) { bent += by; const up = smooth(b, 0, 2); Q1.setFromAxisAngle(left, bent).multiply(Q2.setFromAxisAngle(fwd, -a.tip * up)).multiply(Q2.setFromAxisAngle(UP, a.turn * up)); o.back[b]!.premultiply(Q1); if (b === 2) for (const q of o.clav) q.premultiply(Q1); }
+  }
+  /** A hand where gather.ts wants it, said from between her feet: under her hips as they stand, whichever way she faces. */
+  private laid(r: Reach, k: 0 | 1, hip: V, yaw: number, I: Limb, on: number): void {
+    const s = k ? -1 : 1, m = this.fit.hipMid, along = V3.copy(r.along).applyAxisAngle(UP, yaw), palm = V4.copy(r.palm).applyAxisAngle(UP, yaw); hand(this.fit, k, along, palm, LIMB.q); LIMB.p.copy(r.at); LIMB.p.x -= m.x; LIMB.p.y -= m.y; LIMB.p.z -= m.z; LIMB.p.applyAxisAngle(UP, yaw).add(hip).addScaledVector(along, -PALM.along).addScaledVector(palm, -PALM.deep);
+    /* Brought across to her other side, the forearm goes round the front of her. */ const over = smooth(-s * r.at.x, -0.12, 0.05); LIMB.pole.set(s * lerp(0.75, 1, over), lerp(0.15, -0.25, over), lerp(-0.8, 0.55, over)).applyAxisAngle(UP, yaw).normalize(); I.p.lerp(LIMB.p, on); /* On its way from there it goes round her, not through. */ I.p.add(V3.set(0, 0, 0.22 * over * Math.sin(Math.PI * on)).applyAxisAngle(UP, yaw)); I.q.slerp(LIMB.q, on); I.pole.lerp(LIMB.pole, on).normalize();
+  }
+  /** Her right hand and the skirt, once she is up: 0 held aside as she steps across, then down on her thigh, let go of, and 1 on the bar. And back the same way to get off. */ private lap = 1;
+  private lapped(g: Gather, o: Pose): void {
+    const u = this.lap, r = g.aside(g.reach[1]), H = o.hand[1]!; if (u >= 1) { r.on = 0; return; } const bar = LAP; bar.p.copy(H.p); bar.q.copy(H.q); bar.pole.copy(H.pole); this.laid(r, 1, o.hip, this.cycle.yaw, H, 1);
+    const thigh = this.who!.bones[16]!, /* A knee that comes up brings hand and bunch up with it, or it comes out through the cloth between them and her waist. */ up = 1 - smooth(thigh.elements[5]!, 0.70, 0.96), to = smooth(u, 0.48, 1);
+    for (const [q, m, on] of [[g.raised, thigh, up], [g.lap, g.seat, smooth(u, 0, 0.42)]] as const) if (on > 0) { const along = V3.copy(q.along).transformDirection(m), palm = V4.copy(q.palm).transformDirection(m); hand(this.fit, 1, along, palm, LIMB.q); LIMB.p.copy(q.at).applyMatrix4(m).addScaledVector(along, -PALM.along).addScaledVector(palm, -PALM.deep); H.p.lerp(LIMB.p, on); H.q.slerp(LIMB.q, on); }
+    H.p.lerp(bar.p, to).y += 0.06 * Math.sin(Math.PI * to); H.q.slerp(bar.q, to); H.pole.lerp(bar.pole, to).normalize(); r.on = 1 - to; r.shut = 1 - smooth(u, 0.44, 0.56);
   }
   private melting(dt: number, J: V[], Qs: Q[]): void { this.melt = Math.min(1, this.melt + dt / 0.55); const s = 1 - smooth(this.melt, 0, 1); if (this.had.length) { const mid = V1.copy(J[13]!).add(J[16]!).multiplyScalar(0.5), by = V2.copy(this.hadHip).sub(mid).multiplyScalar(s); J[0]!.add(by); for (let b = 0; b < 19; b++) Qs[b]!.slerp(this.had[b]!, s); for (let b = 1; b < 19; b++) { const p = this.fit.parent[b]!; J[b]!.copy(this.fit.at[b]!).sub(this.fit.at[p]!).applyQuaternion(Qs[p]!).add(J[p]!); } } if (this.melt >= 1) { this.phase = "parked"; this.release(); } }
 }
+const w0 = (p: Person): number => p.walker.yaw;
 const REST: Ask = { go: 0, back: 0, turn: 0, hard: true, stand: false }; /** From a wrist to the middle of what the palm closes on, along the hand and out of it. */ export const PALM = { along: 0.072, deep: 0.030 } as const; /** A grip as a hand has it: the first finger lies easy, near the lever. */ const BAR = { r: 0.0155, deep: 0.030, most: [1, 0.5, 1, 1, 1] };
 /** The front of it turned by the bars, round the steering axis. */
 export function steering(a: number, out: THREE.Matrix4): THREE.Matrix4 { const h = DIM.head, u = V1.set(...DIM.up); return out.makeTranslation(h[0], h[1], h[2]).multiply(M2.makeRotationAxis(u, a)).multiply(M2.makeTranslation(-h[0], -h[1], -h[2])); }
 /** Turns a hand from rest so that it points `along` with its palm facing `palm`. */
-function hand(f: Fit, k: number, along: V, palm: V, out: Q): void { const r = f.palm[k]!, s = k ? -1 : 1; out.setFromRotationMatrix(M.makeBasis(along, B1.crossVectors(palm, along).multiplyScalar(s), B2.crossVectors(along, B1))).multiply(Q2.setFromRotationMatrix(M.makeBasis(r.along, r.thumb, B2.crossVectors(r.along, r.thumb))).invert()); }
-const turned = (q: Q, f: Fit, hip: V, k: number, out: V): V => out.copy(f.at[THIGH[k]!]!).sub(f.hipMid).applyQuaternion(q).add(hip);
+export function hand(f: Fit, k: number, along: V, palm: V, out: Q): void { const r = f.palm[k]!, s = k ? -1 : 1; out.setFromRotationMatrix(M.makeBasis(along, B1.crossVectors(palm, along).multiplyScalar(s), B2.crossVectors(along, B1))).multiply(Q2.setFromRotationMatrix(M.makeBasis(r.along, r.thumb, B2.crossVectors(r.along, r.thumb))).invert()); }
+export const turned = (q: Q, f: Fit, hip: V, k: number, out: V): V => out.copy(f.at[THIGH[k]!]!).sub(f.hipMid).applyQuaternion(q).add(hip);
 function along(p: V[], t: number, out: V): V { const n = p.length - 1, x = clamp(t, 0, 1) * n, i = Math.min(n - 1, Math.floor(x)), u = x - i, a = p[Math.max(0, i - 1)]!, b = p[i]!, c = p[i + 1]!, d = p[Math.min(n, i + 2)]!; for (const k of ["x", "y", "z"] as const) out[k] = 0.5 * (2 * b[k] + (c[k] - a[k]) * u + (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * u * u + (3 * b[k] - a[k] - 3 * c[k] + d[k]) * u * u * u); return out; }
-function copy(a: Pose, b: Pose): void { b.hip.copy(a.hip); a.back.forEach((q, i) => b.back[i]!.copy(q)); a.clav.forEach((q, i) => b.clav[i]!.copy(q)); for (const n of ["foot", "hand"] as const) a[n].forEach((l, i) => { const m = b[n][i]!; m.p.copy(l.p); m.q.copy(l.q); m.pole.copy(l.pole); }); }
+export function copy(a: Pose, b: Pose): void { b.hip.copy(a.hip); a.back.forEach((q, i) => b.back[i]!.copy(q)); a.clav.forEach((q, i) => b.clav[i]!.copy(q)); for (const n of ["foot", "hand"] as const) a[n].forEach((l, i) => { const m = b[n][i]!; m.p.copy(l.p); m.q.copy(l.q); m.pole.copy(l.pole); }); }
 /** A pose out of joints. */
-function read(f: Fit, J: V[], Qs: Q[], o: Pose): void { o.hip.copy(J[13]!).add(J[16]!).multiplyScalar(0.5); for (let b = 0; b < 5; b++) o.back[b]!.copy(Qs[b]!); for (const k of [0, 1]) { o.clav[k]!.copy(Qs[CLAV[k]!]!); const t = THIGH[k]!, a = ARM[k]!, F = o.foot[k]!, H = o.hand[k]!; F.p.copy(J[t + 2]!); F.q.copy(Qs[t + 2]!); F.pole.set(0, 0, 1).applyQuaternion(Qs[t]!); H.p.copy(J[a + 2]!); H.q.copy(Qs[a + 2]!); H.pole.copy(J[a + 1]!).sub(J[a]!).normalize(); B1.copy(J[a + 2]!).sub(J[a]!).normalize(); H.pole.addScaledVector(B1, -H.pole.dot(B1)); if (H.pole.lengthSq() < 1e-4) H.pole.set(0, 0, -1).applyQuaternion(Qs[a]!); H.pole.normalize(); } }
+export function read(f: Fit, J: V[], Qs: Q[], o: Pose): void { o.hip.copy(J[13]!).add(J[16]!).multiplyScalar(0.5); for (let b = 0; b < 5; b++) o.back[b]!.copy(Qs[b]!); for (const k of [0, 1]) { o.clav[k]!.copy(Qs[CLAV[k]!]!); const t = THIGH[k]!, a = ARM[k]!, F = o.foot[k]!, H = o.hand[k]!; F.p.copy(J[t + 2]!); F.q.copy(Qs[t + 2]!); F.pole.set(0, 0, 1).applyQuaternion(Qs[t]!); H.p.copy(J[a + 2]!); H.q.copy(Qs[a + 2]!); H.pole.copy(J[a + 1]!).sub(J[a]!).normalize(); B1.copy(J[a + 2]!).sub(J[a]!).normalize(); H.pole.addScaledVector(B1, -H.pole.dot(B1)); if (H.pole.lengthSq() < 1e-4) H.pole.set(0, 0, -1).applyQuaternion(Qs[a]!); H.pole.normalize(); } }
 /** Joints out of a pose. `body` mixes the hips, back and legs in over what was there, `arms` the arms: what is mixed is only how each bone is twisted, for both end in the same place. */
-function solve(f: Fit, o: Pose, J: V[], Qs: Q[], body: number, arms: number): void {
+export function solve(f: Fit, o: Pose, J: V[], Qs: Q[], body: number, arms: number): void {
   if (body > 0) { const mix = (b: number, q: Q): void => { if (body >= 1) Qs[b]!.copy(q); else Qs[b]!.slerp(q, body); }; for (let b = 0; b < 5; b++) mix(b, o.back[b]!); for (const k of [0, 1]) mix(CLAV[k]!, o.clav[k]!); B1.copy(f.at[0]!).sub(f.hipMid).applyQuaternion(Qs[0]!).add(o.hip); if (body >= 1) J[0]!.copy(B1); else J[0]!.lerp(B1, body); for (const b of [1, 2, 3, 4, 5, 6, 9, 10, 13, 16]) { const p = f.parent[b]!; J[b]!.copy(f.at[b]!).sub(f.at[p]!).applyQuaternion(Qs[p]!).add(J[p]!); }
     for (const k of [0, 1]) { const t = THIGH[k]!, F = o.foot[k]!; bend(f, J, Qs, t, F, f.thigh[k]!, f.shin[k]!, body, 1); } }
   if (arms > 0) for (const k of [0, 1]) { const a = ARM[k]!, H = o.hand[k]!; bend(f, J, Qs, a, H, f.upper[k]!, f.fore[k]!, Math.max(arms, body), -1);
@@ -189,5 +217,5 @@ function bend(f: Fit, J: V[], Qs: Q[], a: number, l: Limb, up: number, low: numb
   turn(a, K, A); turn(a + 1, E_, K); J[a + 1]!.copy(f.at[a + 1]!).sub(f.at[a]!).applyQuaternion(Qs[a]!).add(A); J[a + 2]!.copy(f.at[a + 2]!).sub(f.at[a + 1]!).applyQuaternion(Qs[a + 1]!).add(J[a + 1]!); if (w >= 1) Qs[a + 2]!.copy(l.q); else Qs[a + 2]!.slerp(l.q, w);
 }
 const restHinge = (f: Fit, a: number): V => B11.copy(f.at[a + 1]!).sub(f.at[a]!).cross(B12.copy(f.at[a + 2]!).sub(f.at[a + 1]!)).normalize();
-const X = vec(1), UP = vec(0, 1), ONE = vec(1, 1, 1), E = new THREE.Euler(), M = new THREE.Matrix4(), M2 = new THREE.Matrix4(), LIMB = limb(), [Q1, Q2, Q3] = [quat(), quat(), quat()] as [Q, Q, Q], [V1, V2, V3, V4, V5, V6, V7] = Array.from({ length: 7 }, () => vec()) as [V, V, V, V, V, V, V], [B1, B2, B3, B4, B5, B6, B7, B8, B9, B10, B11, B12] = Array.from({ length: 12 }, () => vec()) as [V, V, V, V, V, V, V, V, V, V, V, V];
-/** What anybody needs who sits on something else that is ridden (police/riding.ts). */ export { copy, Fit as Build, hand, limb, pose, read, solve, turned, along as way }; export type { Limb, Pose };
+const X = vec(1), UP = vec(0, 1), ONE = vec(1, 1, 1), E = new THREE.Euler(), M = new THREE.Matrix4(), M2 = new THREE.Matrix4(), LIMB = limb(), LAP = limb(), [Q1, Q2, Q3] = [quat(), quat(), quat()] as [Q, Q, Q], [V1, V2, V3, V4, V5, V6, V7] = Array.from({ length: 7 }, () => vec()) as [V, V, V, V, V, V, V], [B1, B2, B3, B4, B5, B6, B7, B8, B9, B10, B11, B12] = Array.from({ length: 12 }, () => vec()) as [V, V, V, V, V, V, V, V, V, V, V, V];
+/** What anybody needs who sits on something else that is ridden (police/riding.ts). */ export { Fit as Build, along as way };
