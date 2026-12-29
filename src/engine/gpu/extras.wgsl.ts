@@ -2,6 +2,7 @@
 // air that shows the light in it, and the glow round what is bright. All of it is lit
 // by the same rays, lamps and probes as the town (light.wgsl.ts); nothing here has a
 // light or a shadow of its own.
+import { FOLK_ROWS } from "./folk.wgsl.js";
 import { GUST, WATER } from "./people.wgsl.js";
 import { RAYS_WGSL, SURFACE_WGSL } from "./light.wgsl.js";
 /** Points along a guide hair, and steps along a drawn one. */
@@ -19,10 +20,12 @@ ${WATER}
   let n = arrayLength(&now) / ${2 * POINTS}u; let far = n * ${POINTS}u; if (id.x >= n) { return; } let g = id.x * ${POINTS}u; let who = u32(rest[g].w); let H = F.head[who]; let again = F.flags.y > 0.5 || F.clock.z > 0.5; let stiff = id.x >= u32(F.hair.w); let dt = F.clock.x; let own = f32((id.x * 2654435761u) >> 16u) / 65536.0;
   // Brows and lashes go where the face goes.
   var shift = vec3f(0.0); if (stiff) { let m = far + (id.x - u32(F.hair.w)) * 16u; for (var j = 0u; j < 16u; j++) { shift += rest[m + j].xyz * F.face[who * 6u + j / 4u][j & 3u]; } }
+  // A lash turns with its lid about the ball: down as the lid comes down.
+  var lift = vec3f(0.0); var lean = 0.0; if (stiff && rest[g + 1u].w > 40.0) { let a = F.eyes[who * 2u].xyz; let b = F.eyes[who * 2u + 1u].xyz; let c = select(a, b, distance(rest[g].xyz, b) < distance(rest[g].xyz, a)); let u = normalize(rest[g].xyz - c); let w = normalize(rest[g].xyz + shift - c); lift = cross(u, w); lean = 1.0 / (1.0 + dot(u, w)); }
   var prior = (H * vec4f(rest[g].xyz + shift, 1.0)).xyz; now[g] = vec4f(prior, 1.0); was[g] = now[g]; var before = rest[g].xyz;
   for (var i = 0u; i < ${POINTS}u; i++) { let o = away[g + i]; now[far + g + i] = vec4f((H * vec4f(o.xyz, 0.0)).xyz, o.w); }
   for (var i = 1u; i < ${POINTS}u; i++) {
-    let k = g + i; let own0 = rest[k].xyz; let r = (H * vec4f(own0 + shift, 1.0)).xyz; if (again || stiff || rest[k].w > 20.0 /* tied or pinned: a bun goes where the head goes */) { now[k] = vec4f(r, 1.0); was[k] = now[k]; prior = r; before = own0; continue; } let s = f32(i) / ${POINTS - 1}.0; let x = now[k].xyz; var v = (x - was[k].xyz) / F.clock.y; let fast = length(v); if (fast > 8.0) { v *= 8.0 / fast; }
+    let k = g + i; var own0 = rest[k].xyz; if (lean > 0.0) { let d = own0 - rest[g].xyz; let t = cross(lift, d); own0 = rest[g].xyz + d + t + cross(lift, t) * lean; } let r = (H * vec4f(own0 + shift, 1.0)).xyz; if (again || stiff || rest[k].w > 20.0 /* tied or pinned: a bun goes where the head goes */) { now[k] = vec4f(r, 1.0); was[k] = now[k]; prior = r; before = own0; continue; } let s = f32(i) / ${POINTS - 1}.0; let x = now[k].xyz; var v = (x - was[k].xyz) / F.clock.y; let fast = length(v); if (fast > 8.0) { v *= 8.0 / fast; }
     let o = now[far + k]; let lee = 0.35 + 0.65 * saturate(0.5 + 0.7 * dot(o.xyz, normalize(-F.wind.xyz + vec3f(1e-4)))); let firm = rest[k].w;
     // Drag toward the wind's own speed; the outer hairs, and those facing it, feel it most. The head's own speed is wind too.
     let air = F.wind.xyz * gust(x, F.air.w + own * 0.8) * lee; /* Under water it drifts with that instead, and floats up a little. */ let wet = water(x, who); let pull = mix((air - v) * (2.2 + 1.2 * own), (wet.xyz - v) * 7.0 + vec3f(0.0, 0.8, 0.0), wet.w); let hold = mix(1.0, 0.4, wet.w) * min(mix(420.0, 26.0 * firm, pow(s, 0.45)), 0.55 / (dt * dt)); let a = pull + (r - x) * hold - v * 1.4 * sqrt(max(firm, 1.0));
@@ -80,14 +83,14 @@ fn scattered(L: vec3f, V: vec3f, T: vec3f, C: vec3f) -> vec3f { let n = normaliz
 fn packed(c0: vec3f) -> u32 { let c = clamp(c0, vec3f(0.0), vec3f(6.0e4)); let top = max(c.r, max(c.g, c.b)); let e = clamp(i32(floor(log2(max(top, 1e-9)))) + 1, -15, 16); let q = vec3u(min(round(c * exp2(f32(9 - e))), vec3f(511.0))); return q.r | (q.g << 9u) | (q.b << 18u) | (u32(e + 15) << 27u); }
 @compute @workgroup_size(32) fn main(@builtin(global_invocation_id) id: vec3u) {
   let n = id.x; let last = arrayLength(&hairs); if (n >= last) { return; } let h = hairs[n]; let brow = (h.ids.x & 0xffffu) >= u32(F.hair.w); if (!brow && fract(h.pad) > F.wind.w * 0.9 + 0.01 /* pad: whose it is, and how far down their list */) { return; }
-  damp = F.rain[2u + min(u32(h.pad), 1u)]; let end = select(0.80 + 0.20 * rand(n + 9u), 1.0, brow); let own = rand(n + 101u); let dye = pow(F.face[u32(h.pad) * 6u + 5u].rgb, vec3f(1.0 + 0.15 * damp)) * (1.0 - 0.38 * damp); var P: array<vec3f, ${STEPS + 1}>; for (var i = 0u; i <= ${STEPS}u; i++) { P[i] = point(h, n, f32(i) / ${STEPS}.0 * end, brow); }
+  damp = F.rain[2u + min(u32(h.pad), 1u)]; let end = select(0.80 + 0.20 * rand(n + 9u), 1.0, brow); let own = rand(n + 101u); let made = F.folk[u32(h.pad) * ${FOLK_ROWS}u + 2u]; /* Grey comes a hair at a time. */ let dye = pow(select(F.face[u32(h.pad) * 6u + 5u].rgb, vec3f(0.25, 0.245, 0.235) * (0.7 + 0.6 * rand(n + 311u)), rand(n + 307u) < made.w), vec3f(1.0 + 0.15 * damp)) * (1.0 - 0.38 * damp); var P: array<vec3f, ${STEPS + 1}>; for (var i = 0u; i <= ${STEPS}u; i++) { P[i] = point(h, n, f32(i) / ${STEPS}.0 * end, brow); }
   // Cropped hair points every way: its glints would be sparks, not a sheen.
   let shine = select(1.0, 0.30, h.pad >= 1.0) * mix(0.35, 1.0, smoothstep(0.25, 0.9, F.wind.w)) * (1.0 + 0.3 * damp); let key = F.keyColour.rgb * 3.1416;
   for (var i = 0u; i <= ${STEPS}u; i++) {
     let s0 = f32(i) / ${STEPS}.0; let at = min(u32(s0 * end * ${POINTS - 1}.0), ${POINTS - 1}u); let k = ((h.ids.x & 0xffffu) * ${POINTS}u + at) * 3u; let k2 = ((h.ids.x >> 16u) * ${POINTS}u + at) * 3u; let sky = (lit[k] + lit[k2]) * 0.5; let way = lit[k + 2u].xyz + lit[k2 + 2u].xyz;
-    let T = normalize(P[min(i + 1u, ${STEPS}u)] - P[max(i, 1u) - 1u] + vec3f(1e-7)); let V = normalize(F.eye.xyz - P[i]); let calm = 1.0 - smoothstep(0.25, 0.9, F.wind.w); /* A few wide ribbons stand for many hairs far off: each is their average, not one of them. */ var C = dye * mix(0.72 + 0.56 * own, 1.0, calm * 0.85) * mix(mix(0.72, 1.25, s0 * s0), 0.95, calm); if (brow) { C = min(dye * 0.42, vec3f(0.045)); }
+    let T = normalize(P[min(i + 1u, ${STEPS}u)] - P[max(i, 1u) - 1u] + vec3f(1e-7)); let V = normalize(F.eye.xyz - P[i]); let calm = 1.0 - smoothstep(0.25, 0.9, F.wind.w); /* A few wide ribbons stand for many hairs far off: each is their average, not one of them. */ var C = dye * mix(0.72 + 0.56 * own, 1.0, calm * 0.85) * mix(mix(0.72, 1.25, s0 * s0), 0.95, calm); if (brow) { /* The hair's own colour, darker and less orange; a lash darker still. */ let even = vec3f(dot(dye, vec3f(0.3, 0.6, 0.1))); let k = select(1.0, made.x, F.folk[u32(h.pad) * ${FOLK_ROWS}u].w > 0.5); C = select(min(mix(dye, even, 0.45) * 0.36, vec3f(0.07)) * k, min(mix(dye, even, 0.85) * 0.05, vec3f(0.007)), h.root.w > 1.5); }
     var c = sky.rgb * pow(C, vec3f(0.6)) * 1.45 + key * sky.w * (strand(F.keyDir.xyz, V, T, C) * shine + scattered(F.keyDir.xyz, V, T, C)); let w = length(way); if (w > 1e-6) { let L = way / w; c += (lit[k + 1u].rgb + lit[k2 + 1u].rgb) * 0.5 * 3.1416 * (strand(L, V, T, C) * shine + scattered(L, V, T, C)); }
-    strands[n * ${STEPS + 1}u + i] = vec4u(bitcast<vec3u>(P[i]), packed(c * select(1.0, 0.35, brow)));
+    strands[n * ${STEPS + 1}u + i] = vec4u(bitcast<vec3u>(P[i]), packed(c * select(1.0, select(0.26, 0.10, h.root.w > 1.5), brow)));
   }
 }`;
 export const HAIR_DRAW = SURFACE_WGSL + PLACE + /* wgsl */ `
@@ -96,7 +99,7 @@ fn rand(i: u32) -> f32 { var x = i * 747796405u + 2891336453u; x = ((x >> ((x >>
 fn spot(n: u32, i: u32) -> vec3f { return bitcast<vec3f>(strands[n * ${STEPS + 1}u + i].xyz); }
 @vertex fn vs(@builtin(instance_index) n: u32, @builtin(vertex_index) v0: u32) -> Out {
   var v: Out; let i = v0 / 2u * select(1u, 2u, F.wind.w < ${COARSE}); /* small on the screen, every other bend is less than a pixel */ let me = strands[n * ${STEPS + 1}u + i]; let p = bitcast<vec3f>(me.xyz); let T = normalize(spot(n, min(i + 1u, ${STEPS}u)) - spot(n, max(i, 1u) - 1u) + vec3f(1e-7)); let s0 = f32(i) / ${STEPS}.0;
-  let view = F.eye.xyz - p; let dist = length(view); let side = normalize(cross(T, view)); let wide = select(0.00021 / F.wind.w, 0.00020, n >= ${"${count}"}u) * (1.0 - 0.75 * s0 * s0); let px = dist * 2.0 / (F.stillVP[1].y * F.size.w) * 1.15;
+  let view = F.eye.xyz - p; let dist = length(view); let side = normalize(cross(T, view)); let wide = select(0.00021 / F.wind.w * (1.0 - 0.75 * s0 * s0), hairs[n].w * (1.0 - pow(s0, 1.7)) + 0.000004, n >= ${"${count}"}u); /* a brow or a lash: as thick as it is, down to nothing */ let px = dist * 2.0 / (F.stillVP[1].y * F.size.w) * 1.15;
   var drawn = max(wide, px * 0.9); v.cover = wide / drawn;
   // Too thin here to cover even one of a pixel's four samples (see fs): no width, so nothing is painted only to be thrown away.
   if (n < ${"${count}"}u && v.cover * 4.0 + rand(n + 203u) < 0.97) { drawn = 0.0; } v.clip = cropped(p + side * drawn * (f32(v0 & 1u) - 0.5)); v.light = vec3f(vec3u(me.w, me.w >> 9u, me.w >> 18u) & vec3u(511u)) * exp2(f32(i32(me.w >> 27u) - 24)); v.own = vec3f(rand(n + 101u), rand(n + 203u), select(0.0, 1.0, n >= ${"${count}"}u)); return v;
@@ -117,9 +120,10 @@ fn isSkin(p: vec2i) -> bool { return abs(decodeSurface(textureLoad(gColour, p, 0
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
   if (any(id.xy >= vec2u(F.size.xy))) { return; } let at = vec2i(id.xy); let d = textureLoad(tDirect, at, 0); if (!isSkin(at)) { textureStore(oDirect, at, d); return; }
   let b = textureLoad(tBounce, at, 0); let z = b.a; let px = 0.0060 * F.stillVP[1].y * 0.5 * F.size.y / z * 1.1; var sum = vec3f(0.0); var total = vec3f(0.0); let turn = fract(52.9829 * fract(dot(vec2f(at), vec2f(0.0671, 0.00584)))) * 6.283;
+  let reach = vec3f(0.115, 0.060, 0.035); /* Any further, and the edge of every shadow on a face is a red line. */
   for (var i = 0; i < 20; i++) {
     let r = sqrt((f32(i) + 0.5) / 20.0); let a = f32(i) * 2.39996 + turn; let q = clamp(at + vec2i(round(vec2f(cos(a), sin(a)) * r * px)), vec2i(0), vec2i(F.size.xy) - 1); if (!isSkin(q)) { continue; } let e = textureLoad(tBounce, q, 0);
-    let w = exp(-r * r / vec3f(0.42, 0.085, 0.035)) * exp(-abs(e.a - z) / 0.012); sum += (textureLoad(tDirect, q, 0).rgb + e.rgb) * w; total += w;
+    let w = exp(-r * r / reach) * exp(-abs(e.a - z) / 0.012); sum += (textureLoad(tDirect, q, 0).rgb + e.rgb) * w; total += w;
   }
   let own = d.rgb + b.rgb; let k = vec3f(0.10); textureStore(oDirect, at, vec4f(max((sum + own * k) / (total + k) - b.rgb, -b.rgb), d.a));
 }`;

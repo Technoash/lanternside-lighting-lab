@@ -4,10 +4,10 @@ import { Kernel, type Gpu } from "./device.js";
 import * as W from "./people.wgsl.js";
 type Part = (name: string, f: (p: GPUComputePassEncoder) => void) => void;
 /** Everybody's bodies end to end, as the card wants them (town/person.ts makes this). */
-export interface Bodies { rest: Float32Array; bind: Uint32Array; aux: Uint32Array; net: Float32Array; cloth: Uint32Array; index: Uint32Array }
+export interface Bodies { rest: Float32Array; bind: Uint32Array; aux: Uint32Array; net: Float32Array; cloth: Uint32Array; index: Uint32Array; /** Where every point was before somebody was made of the body it is on (town/folk): what is drawn on skin is drawn by that. */ own?: Float32Array }
 const HOLDS = 16, HANGS = 22, /** The last of them, of their own kind. */ ENDS = 12;
 export class People {
-  readonly ready: Promise<unknown>; private readonly d: GPUDevice; private readonly k: Record<string, Kernel>; private b: Record<"rest" | "bind" | "aux" | "net" | "goal" | "now" | "was" | "spare" | "cloth" | "index" | "posed" | "before", GPUBuffer> | null = null; private readonly bones: GPUBuffer; private verts = 0; private points = 0; private cloths = 0; indices = 0; private fresh = true;
+  readonly ready: Promise<unknown>; private readonly d: GPUDevice; private readonly k: Record<string, Kernel>; private b: Record<"rest" | "bind" | "aux" | "net" | "goal" | "now" | "was" | "spare" | "cloth" | "index" | "posed" | "before", GPUBuffer> & { own?: GPUBuffer } | null = null; private readonly bones: GPUBuffer; private verts = 0; private points = 0; private cloths = 0; indices = 0; private fresh = true;
   constructor(gpu: Gpu, private readonly F: GPUBuffer) {
     const d = (this.d = gpu.device), make = (n: string, l: string[], c: string): Kernel => new Kernel(d, n, l, c); this.bones = d.createBuffer({ size: W.BONE_ROWS * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     this.k = {
@@ -18,7 +18,7 @@ export class People {
   set(p: Bodies): void {
     const d = this.d, S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, V = GPUBufferUsage.VERTEX, up = (a: ArrayBufferView, usage: number): GPUBuffer => { const b = d.createBuffer({ size: Math.max(16, (a.byteLength + 15) & ~15), usage }); d.queue.writeBuffer(b, 0, a as Uint8Array<ArrayBuffer>); return b; }, room = (n: number, usage: number): GPUBuffer => d.createBuffer({ size: n, usage });
     const old = this.b; if (old) void d.queue.onSubmittedWorkDone().then(() => { for (const b of Object.values(old)) b.destroy(); }); this.hung = null; this.verts = p.rest.length / 4; this.points = p.net.length / 4 / W.NET_ROWS; this.cloths = p.cloth.length; this.indices = p.index.length; const n = this.points * 16;
-    this.b = { rest: up(p.rest, S | V), bind: up(p.bind, S), aux: up(p.aux, S), net: up(p.net, S), cloth: up(p.cloth, S), index: up(p.index, GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST), goal: room(n * 2, S), now: room(n, S | GPUBufferUsage.COPY_SRC), was: room(n, S), spare: room(n, S), posed: room(p.rest.byteLength, S | V | GPUBufferUsage.COPY_SRC), before: room(p.rest.byteLength, S | V | GPUBufferUsage.COPY_SRC) }; this.fresh = true;
+    this.b = { ...(p.own && { own: up(p.own, V | GPUBufferUsage.COPY_DST) }), rest: up(p.rest, S | V), bind: up(p.bind, S), aux: up(p.aux, S), net: up(p.net, S), cloth: up(p.cloth, S), index: up(p.index, GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST), goal: room(n * 2, S), now: room(n, S | GPUBufferUsage.COPY_SRC), was: room(n, S), spare: room(n, S), posed: room(p.rest.byteLength, S | V | GPUBufferUsage.COPY_SRC), before: room(p.rest.byteLength, S | V | GPUBufferUsage.COPY_SRC) }; this.fresh = true;
   }
   /** Where the cloth's points were a frame or two ago, brought back from the card: enough for the rays' copy of a skirt to swing as the real one does. */
   hung: Float32Array | null = null; private readonly slips: { b: GPUBuffer; busy: boolean }[] = [];
@@ -29,7 +29,7 @@ export class People {
   /** Called once the frame is on its way. */ sent: (() => void) | null = null;
   /** New here, or moved by hand: nothing to carry over from last frame. */
   get isNew(): boolean { return this.fresh; }
-  get buffers(): { now: GPUBuffer; before: GPUBuffer; rest: GPUBuffer; index: GPUBuffer } | null { return this.b && { now: this.b.posed, before: this.b.before, rest: this.b.rest, index: this.b.index }; }
+  get buffers(): { now: GPUBuffer; before: GPUBuffer; rest: GPUBuffer; index: GPUBuffer } | null { return this.b && { now: this.b.posed, before: this.b.before, rest: this.b.own ?? this.b.rest, index: this.b.index }; }
   /** A frame's movement. `bones` are the matrices that carry a body at rest into the world, then three for each leg. */
   step(part: Part, e: GPUCommandEncoder, bones: Float32Array, jump: boolean): void {
     const b = this.b; if (!b) return; this.d.queue.writeBuffer(this.bones, 0, bones as Float32Array<ArrayBuffer>); const { F } = this, k = this.k, groups = Math.ceil(this.points / 64); [b.posed, b.before] = [b.before, b.posed];

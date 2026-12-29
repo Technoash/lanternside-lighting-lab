@@ -116,7 +116,7 @@ export class WorldPass {
       scene.traverseVisible((o) => {
         const mesh = o as THREE.Mesh; if (!mesh.isMesh) return; const copies = (mesh as THREE.InstancedMesh).isInstancedMesh ? (mesh as THREE.InstancedMesh).count : 1; if (!copies || (mesh.frustumCulled && !this.frustum.intersectsObject(mesh))) return;
         const m = mesh.material as THREE.MeshStandardMaterial, prev = surfaceOf(m).prev, posed = mesh.userData.posed !== undefined; if (posed && !this.people) return; const shape = posed ? this.posed(mesh) : this.shape(mesh.geometry), i = this.slot(m); seen.add(m); let first: number;
-        if ((mesh as THREE.InstancedMesh).isInstancedMesh) first = this.instanced(mesh as THREE.InstancedMesh, i); else { first = this.put(mesh.matrixWorld, i); if (prev) this.put(prev.value, i); }
+        if ((mesh as THREE.InstancedMesh).isInstancedMesh) first = this.instanced(mesh as THREE.InstancedMesh, i); else { first = this.put(mesh.matrixWorld, i, posed ? (mesh.userData.who as number) : 0); if (prev) this.put(prev.value, i); }
         const pipeline = this.pipeline(shape, m, prev !== null); this.centre.copy(mesh.geometry.boundingSphere?.center ?? this.centre.set(0, 0, 0)).applyMatrix4(mesh.matrixWorld);
         this.draws.push({ mesh, shape, pipeline, first, copies, late: mesh.renderOrder > 0, order: this.order.get(pipeline)! * 1e6 + Math.min(9e5, this.centre.distanceTo(camera.position)) });
         // A hedge close by: its leaves stand out from its shape, layer on layer.

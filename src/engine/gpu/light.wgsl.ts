@@ -5,6 +5,7 @@
 import { CELL, CELL_Y, GRID, GRID_MIN, MAX_DYNAMIC } from "../lighting/lights.js";
 import { DOME_WGSL, HIDDEN_WGSL, NIGHT_WGSL, SHADE_WGSL as CLOUDS_WGSL, VEIL_WGSL } from "./sky.wgsl.js";
 import { DIM, SPACING } from "../lighting/probes.js";
+import { FOLK_ROWS } from "./folk.wgsl.js";
 
 /** Everything a frame's passes share. Only vec4s, so its layout is plain; gpuFrame.ts fills it in this order. */
 export const FRAME_WGSL = /* wgsl */ `
@@ -49,8 +50,9 @@ struct Frame {
   flash: array<vec4f, 4>, // two lights that last a frame or two (gpu/fx.wgsl.ts): where, and how far they reach; how bright, and how soft close to
   optic: array<vec4f, 3>, // a scope's lens (gpu/optic.ts): its middle in the picture, half its width in heights of it; where it looks, now and a frame ago; how much it magnifies, now and then, 0, and whether this is the view through it
   dynPos: array<vec4f, ${MAX_DYNAMIC}>, dynDir: array<vec4f, ${MAX_DYNAMIC}>, dynColour: array<vec4f, ${MAX_DYNAMIC}>,
+  folk: array<vec4f, ${2 * FOLK_ROWS}>, // what the skin, eyes and brows of each of the two are changed to, if they are somebody else (town/folk/skin.ts, rows)
 };`;
-export const FRAME_FLOATS = 64 + 77 * 4 + 3 * 4 + 7 * 4 + 5 * 4 + 4 * 4 + 3 * 4 + MAX_DYNAMIC * 12;
+export const FRAME_FLOATS = 64 + 77 * 4 + 3 * 4 + 7 * 4 + 5 * 4 + 4 * 4 + 3 * 4 + MAX_DYNAMIC * 12 + 2 * FOLK_ROWS * 4;
 
 export const IN_LENS_WGSL = /* wgsl */ `// Inside a scope's lens the picture is larger about where the scope looks. \`onLens\` takes a place in the steady picture, the others one in the drawn picture, which is shaken by part of a pixel.
 fn onLens(uv: vec2f) -> bool { let d = (uv - F.optic[0].xy) * vec2f(F.size.z / F.size.w, 1.0); return F.optic[0].z > 0.0 && dot(d, d) < F.optic[0].z * F.optic[0].z; }
