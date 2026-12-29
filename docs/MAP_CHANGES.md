@@ -17,6 +17,7 @@ drawn. A town exported again without these rules needs the same repairs again.
 | `src/town/leaves.ts`, as a tile is unpacked | Section 11 |
 | `scripts/seabed.mjs`, from the packed tiles, and the sea's shaders | Section 12 |
 | `src/town/country.ts` and `src/town/wayside.ts`, as the far land is loaded | Section 13 |
+| `src/town/hems.ts`, as a tile is unpacked | Section 15 |
 
 Counts are for two towns: the sample in this repository, and the V2 town.
 
@@ -254,9 +255,46 @@ from where a place is, and near an aircraft hedges, trees and houses stand up on
 - Everything that can be hit must be solid to the whole of its height: roofs, water tanks, the far hills. Today the far hills are only drawn, and flying lays its own mesh over them to hit.
 - Ground is seen from 500 m up and at 200 m a second. Streets must stay loaded, or have a stand-in that matches in colour, for 3 km around and not only near the eye.
 
+## 15. Edges of the ground with nothing under them
+
+**Seen:** thin bright lines along paving, grass and kerbs, clearest from low down: the sky, seen through the ground.
+
+**Why:** where one piece of ground stops a centimetre or two above the next, the map often has no face between the two, and the terrain
+beneath was cut out (section 3). A low look goes in under the edge, meets nothing, and comes out at the sky. Light gets in the same way.
+In other places two pieces that should meet stop a few millimetres short of each other.
+
+**Changed:** nothing in the map. As a tile is unpacked, each edge of level ground that no other piece shares is looked at. Where the ground beside it is lower,
+no face closes the step, and a look in under it meets nothing, a face is hung from the edge to 2 cm below the lower ground. Over a crack it carries on
+as a tongue beneath the far side. Along the sides of a tile, where the neighbour is not known, there is always a short one. It hangs back 4 mm at its foot, so that it
+never lies in one plane with a kerb. A bank of more than 5 cm between turf and bare ground is made of the bare ground.
+`scripts/hems.ts` counts the looks that meet nothing, before and after.
+
+| Sample town | Before | After |
+| --- | --- | --- |
+| Looks in under a step that meet nothing, of 951,525 | 35,296 | 299 |
+| Looks straight down into a crack that meet nothing | 4,676 | 283 |
+| Triangles in all tiles | 2,342,836 | 2,391,644 (2% more) |
+
+**Rule for the kits and the terrain**
+- Ground is one closed surface. Two pieces at one height share their corners; two at different heights have a face between them, however small the step.
+- Cut the terrain only where what lies on it reaches past the cut by 10 cm on every side.
+- Test it in the build: from just outside every open edge, look in under it at three slopes. Nothing may be missed.
+
+## 16. Benches nobody can sit on
+
+**Seen:** people who sit only on some of the benches.
+
+**Why:** a seat should be 40 to 49 cm over the ground where the feet go. Some benches are sunk into the paving, which leaves the seat too low.
+Others stand at the edge of a drop, so that the ground before them is far below it. In the sample 51 of 193 fail, for these reasons or for want of
+room for the knees.
+
+**Changed:** nothing. `Crowd.room` passes over a bench like that.
+
+**Rule for the furniture:** set a bench down on the surface that is drawn, not on the terrain, and leave 70 cm of ground at that height in front of the seat, with nothing on it.
+
 ## What to do first in V3
 
-1. The overlap test and the closed-room test, in the build. They catch sections 1, 2 and 6.
+1. The overlap test and the closed-room test, in the build. They catch sections 1, 2 and 6. With them the open-edge test of section 15.
 2. Materials chosen before colours, and a real shoreline: sections 4 and 5.
 3. Pavements, bays, doors and names written into the export: sections 7 and 8.
 4. A named material on every collision triangle: section 9. Sound, tyres and footsteps all wait on it.

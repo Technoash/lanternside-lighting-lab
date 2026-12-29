@@ -12,6 +12,7 @@ import { boardsIn, Signs } from "./signs.js";
 import { type Place, placesOf, seatOf } from "./seats.js";
 import { shapesOf, Solids } from "./solids.js";
 import { isClearGlass, isDecal, specOf } from "./materials.js";
+import { cellOf } from "./hems.js";
 import type { Built, ExtraBox, Manifest, Part, Request, TileSpec } from "./types.js";
 
 export type Mode = "rays" | "maps";
@@ -105,7 +106,7 @@ export class Town {
   private async load(spec: TileSpec): Promise<void> {
     this.pending.add(spec.name); const extra = this.extras.get(spec.name);
     try {
-      const [b] = await this.ask({ url: this.url(spec.file), key: spec.hash, packs: [{ spec, rays: true, leafy: "near" }], collide: true, ends: [this.grid.x0, this.grid.z0, this.grid.x0 + this.grid.nx * this.grid.size, this.grid.z0 + this.grid.nz * this.grid.size], ...(extra && { extra }) });
+      const [b] = await this.ask({ url: this.url(spec.file), key: spec.hash, packs: [{ spec, rays: true, leafy: "near" }], collide: true, cell: cellOf(spec, this.grid), ends: [this.grid.x0, this.grid.z0, this.grid.x0 + this.grid.nx * this.grid.size, this.grid.z0 + this.grid.nz * this.grid.size], ...(extra && { extra }) });
       const group = new THREE.Group(); group.matrixAutoUpdate = false; const interiors: THREE.Mesh[] = []; let triangles = 0;
       for (const p of b!.parts) { triangles += p.index.length / 3; if (isClearGlass(p.mat)) { const m = this.mesh(p, b!.quant, { rays: this.glassMaterial, maps: this.glassMaterial }); this.drawn.delete(m); this.glass.add(m); m.userData.tile = spec.name; continue; } const m = this.mesh(p, b!.quant, isDecal(p.layer) ? this.decal() : this.material(p.mat)); if (isDecal(p.layer)) { m.castShadow = false; m.renderOrder = 1; } if (p.layer === "interior") interiors.push(m); group.add(m); }
       const old = this.tiles.get(spec.name); if (old) this.drop(spec.name);

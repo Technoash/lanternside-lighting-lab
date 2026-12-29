@@ -3,12 +3,13 @@
 // only ever rebuilt when its geometry has really changed.
 import { MeshoptDecoder } from "meshoptimizer";
 import { buildStructure, pack565, type Quant, type Structure } from "../engine/rays/format.js";
+import { hemmed, hems, type Hem } from "./hems.js";
 import { leafOut, regrow, squared, thinned } from "./leaves.js";
 import { CLASS, isClearGlass, isDecal, specOf } from "./materials.js";
 import type { Built, ExtraBox, PackSpec, Part, Request } from "./types.js";
 
 const STRIDE = 16;
-const FORMAT = 10;
+const FORMAT = 15;
 let db: Promise<IDBDatabase | null> | undefined;
 const open = (): Promise<IDBDatabase | null> => (db ??= new Promise((done) => {
   try { const r = indexedDB.open("merrowport-rays", 1); r.onupgradeneeded = () => r.result.createObjectStore("s"); r.onsuccess = () => done(r.result); r.onerror = () => done(null); r.onblocked = () => done(null); } catch { done(null); }
@@ -86,9 +87,9 @@ function unpacked(p: Part): NonNullable<Part["shown"]> {
   let leafUv: Float32Array | null = null; if (specOf(p.mat).class === CLASS.leaf) { leafUv = new Float32Array(n * 2); for (let v = 0; v < n; v++) { leafUv[v * 2] = i16[v * 8 + 6]! / 1024; leafUv[v * 2 + 1] = i16[v * 8 + 7]! / 1024; } }
   return { normal, tint, leafUv, min, max };
 }
-type Kept = { structure: Structure; roots: ArrayBuffer[]; order: Uint32Array };
+type Kept = { structure: Structure; roots: ArrayBuffer[]; order: Uint32Array; hems: Hem[] };
 self.onmessage = async (e: MessageEvent<Request>) => {
-  const { id, url, key, packs, extra, collide, ends } = e.data;
+  const { id, url, key, packs, extra, collide, ends, cell } = e.data;
   try {
     await MeshoptDecoder.ready;
     const res = await fetch(url); if (!res.ok) throw new Error(`${url}: ${res.status}`);
@@ -98,6 +99,8 @@ self.onmessage = async (e: MessageEvent<Request>) => {
     const keep: (Kept | null)[] = [], out: Built[] = [];
     packs.forEach(({ spec, rays, leafy }, k) => {
       const parts = decode(bytes, spec); if (ends) drowned(parts, spec, ends);
+      // Before anything else is made of it, and only for the town itself: a prop has no ground.
+      const sewn = collide && rays ? (kept?.[k]?.hems ?? hems(parts, spec, cell)) : []; hemmed(parts, sewn);
       const own = extra?.length ? addBoxes(parts, spec, extra) : { min: spec.min, size: spec.size }, quant = leafy ? leafOut(parts, own, leafy === "far") : own;
       const src = rays ? traceable(parts, !!leafy) : null, t0 = performance.now();
       let structure: Structure | null = null, collision: Built["collision"] = null, cached = false;
@@ -110,7 +113,7 @@ self.onmessage = async (e: MessageEvent<Request>) => {
           const inner = b.bvh as unknown as { _roots: ArrayBuffer[]; _indirectBuffer: ArrayLike<number> };
           roots = inner._roots; order = Uint32Array.from(inner._indirectBuffer);
         }
-        keep.push({ structure, roots, order });
+        keep.push({ structure, roots, order, hems: sewn });
         if (collide) { const p = new Float32Array(src.positions.length); for (let i = 0; i < p.length; i++) p[i] = quant.min[i % 3]! + (src.positions[i]! / 65535) * quant.size[i % 3]!; collision = { roots, order, positions: p, index: src.index, made: src.made }; }
       } else keep.push(null);
       out.push({ quant, parts, structure, collision, cached, ms: performance.now() - t0 });
