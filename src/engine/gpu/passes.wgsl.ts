@@ -9,7 +9,7 @@ import { seaLook } from "./sea.wgsl.js";
 import { RAYS_WGSL, SKY_VIEW_WGSL, SKY_WGSL, SURFACE_WGSL } from "./light.wgsl.js";
 
 const PIXEL = seaLook("skySamp") + /* wgsl */ `
-struct Pixel { P: vec3f, N: vec3f, O: vec3f, view: vec3f, coat: Coat, u: vec2f, pick: f32, sky: bool, skin: bool, worn: bool, leaf: bool, water: bool, sea: bool, metal: bool, gap: f32 };
+struct Pixel { P: vec3f, N: vec3f, O: vec3f, view: vec3f, coat: Coat, u: vec2f, pick: f32, sky: bool, skin: bool, worn: bool, thin: bool, leaf: bool, water: bool, sea: bool, metal: bool, gap: f32 };
 // Skin's roughness is a number nothing else in the town has: that is how a pass knows it.
 const SKIN = 0.531;
 // Sun through what is thin (an ear, the edge of a nose), and only from behind: where skin merely turns from the sun the ray is out again at once, and that is no thin place. How thick it is along the way to the light is a ray's answer too.
@@ -17,6 +17,8 @@ fn through(p: Pixel) -> vec3f {
   let c = dot(p.N, F.keyDir.xyz); if (!p.skin || c > -0.12 || F.keyDir.y < 0.0) { return vec3f(0.0); } let h = trace(p.P - p.N * 0.0012, F.keyDir.xyz, 0.03); if (!h.found) { return vec3f(0.0); }
   return F.keyColour.rgb * 0.40 * smoothstep(0.12, 0.55, -c) * exp(-h.t / vec3f(0.0048, 0.0016, 0.0009)) * transmitted(p.P + F.keyDir.xyz * (h.t + 0.004), F.keyDir.xyz, 3000.0);
 }
+/** Thin cotton with the sun behind it: some comes through the far side of the garment and this one, a little yellower. The ray starts past the wearer, whose stiff copy is no guide to where cloth hangs. */
+fn sheer(p: Pixel) -> vec3f { if (!p.thin || F.keyDir.y < 0.0) { return vec3f(0.0); } let c = dot(p.N, F.keyDir.xyz); if (c > -0.04) { return vec3f(0.0); } return F.keyColour.rgb * vec3f(0.080, 0.074, 0.064) * smoothstep(0.04, 0.6, -c) * transmitted(p.P + F.keyDir.xyz * 0.5, F.keyDir.xyz, 3000.0); }
 /**
  * How far round its circle each pixel's rays have gone by this frame. These two steps cover it evenly whether a pixel is
  * asked every frame, every second or every fourth. Check a new pair at all three: one that is even every frame can creep
@@ -37,7 +39,7 @@ fn pixelAt(at: vec2i) -> Pixel {
   p.coat = decodeSurface(textureLoad(gColour, at, 0).a);
   // Skin is drawn and traced as one shape, so a ray may start close to it: a nose shades a cheek.
   p.skin = abs(p.coat.rough - SKIN) < 0.003; // Cloth on somebody has moved away from the stiff copy the rays know: start well clear of it.
-  let worn = abs(p.coat.rough - 0.98) < 0.003; p.worn = worn; p.leaf = abs(p.coat.rough - ${LEAF_ROUGH}) < 0.003; p.water = abs(p.coat.rough - ${WATER_ROUGH}) < 0.003; // The rays know a body as stiff pieces, which stand proud of the skin where a joint bends: start clear of them. A face is one piece, and exact.
+  p.thin = abs(p.coat.rough - 0.98856) < 0.003; let worn = p.thin || abs(p.coat.rough - 0.98) < 0.003; p.worn = worn; p.leaf = abs(p.coat.rough - ${LEAF_ROUGH}) < 0.003; p.water = abs(p.coat.rough - ${WATER_ROUGH}) < 0.003; // The rays know a body as stiff pieces, which stand proud of the skin where a joint bends: start clear of them. A face is one piece, and exact.
   if (worn) { leave = skirtOf(p.P, p.N); }
   let close = select(0.024, 0.003, min(distance(p.P, (F.head[0] * vec4f(F.eyes[0].xyz, 1.0)).xyz), distance(p.P, (F.head[1] * vec4f(F.eyes[2].xyz, 1.0)).xyz)) < 0.17);
   p.O = p.P + p.N * (select(select(0.02, 0.045, worn), close, p.skin) + dist * 0.0011) - view * (select(0.004, 0.001, p.skin) + dist * 0.0006);
@@ -117,7 +119,7 @@ fn under(p: Pixel, v: vec2f) -> vec3f {
 fn keySeen(O: vec3f, v: vec2f) -> f32 { return dot(transmitted(O, coneDir(F.keyDir.xyz, v, F.horizon.w), 400.0), vec3f(0.33)); }
 fn direct(p: Pixel, i: i32) -> vec3f { let v = turned(p.u, i); if (p.water) { return under(p, v); }
   // A leaf lets light through: lit from behind it glows, yellower than from in front.
-  if (p.leaf) { let c = dot(p.N, F.keyDir.xyz); /* What sun gets into a crown is passed on from leaf to leaf: some rays start past the next few. */ let k = keyLight(p.O + F.keyDir.xyz * (0.12 + 0.6 * v.y * v.y), F.keyDir.xyz, fract(v.yx * vec2f(7.0, 1.0)), 3000.0); let l = lampLight(p.O, p.N, vec3f(fract(p.pick + f32(i) * 0.61803399), fract(v + 0.37))); return k * (max(c, 0.0) * 0.82 + max(-c, 0.0) * vec3f(0.62, 0.66, 0.20) + 0.06) + l; } let k = keyLight(p.O + F.keyDir.xyz * select(0.0, 0.06, p.worn), select(p.N, normalize(p.N + F.keyDir.xyz * 0.24), p.worn) /* light wanders through threads: cloth has no hard edge where it turns away */, v, 3000.0); /* Past the stiff copy of what it hangs from. */ let l = lampLight(p.O, p.N, vec3f(fract(p.pick + f32(i) * 0.61803399), fract(v + 0.37))); return k + l + through(p); }
+  if (p.leaf) { let c = dot(p.N, F.keyDir.xyz); /* What sun gets into a crown is passed on from leaf to leaf: some rays start past the next few. */ let k = keyLight(p.O + F.keyDir.xyz * (0.12 + 0.6 * v.y * v.y), F.keyDir.xyz, fract(v.yx * vec2f(7.0, 1.0)), 3000.0); let l = lampLight(p.O, p.N, vec3f(fract(p.pick + f32(i) * 0.61803399), fract(v + 0.37))); return k * (max(c, 0.0) * 0.82 + max(-c, 0.0) * vec3f(0.62, 0.66, 0.20) + 0.06) + l; } let k = keyLight(p.O + F.keyDir.xyz * select(0.0, 0.06, p.worn), select(p.N, normalize(p.N + F.keyDir.xyz * 0.24), p.worn) /* light wanders through threads: cloth has no hard edge where it turns away */, v, 3000.0); /* Past the stiff copy of what it hangs from. */ let l = lampLight(p.O, p.N, vec3f(fract(p.pick + f32(i) * 0.61803399), fract(v + 0.37))); return k + l + through(p) + sheer(p); }
 /** Light from all round. For water, which has none, how deep it is instead: compose() lets the shallows lose their shine. */
 fn bounced(p: Pixel, i: i32) -> vec4f { if (p.sea) { /* For the sea, what falls on its foam. */ let up = normalize(p.N + vec3f(0.0, 0.9, 0.0)); let a = turned(p.u, i); let k = keyLight(p.O, up, a, 400.0) + lampOnFoam(p, vec3f(fract(p.pick + f32(i) * 0.61803399 + 0.5), fract(a + 0.71))); return vec4f(k + probeLight(p.O + vec3f(0.0, 0.3, 0.0), vec3f(0.0, 1.0, 0.0), 0.667), 1.0); }
   if (p.water) { let d = trace(p.P + vec3f(0.0, 0.01, 0.0), vec3f(0.0, -1.0, 0.0), 0.6); return vec4f(vec3f(select(1.0, saturate((d.t - 0.01) / 0.5), d.found)), 1.0); }

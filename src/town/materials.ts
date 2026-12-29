@@ -38,11 +38,12 @@ for (const m of ["furniture.leaves", "furniture.foliage", "hedge", "furniture.fr
 const PLAIN = s([1, 1, 1], 0.85);
 const woven = new Map<string, SurfaceSpec>();
 /** "person.uniform:shirt:f:arm" is an officer's, with seams of its own (police/gear.wgsl.ts). */
+/** Cloth that light comes through: a roughness of its own says so, the next one up that the picture can hold (gpu/passes.wgsl.ts, sheer). */ const THIN = { roughness: 0.98856 }; /** Satin: a face of long smooth threads, so the sun lies on its folds in broad soft bands. */ const SATIN = { roughness: 0.46 };
 /** "person.cloth:denim:f" is cloth to the rays, and a weave of its own close up (gpu/fabric.wgsl.ts). */
 export function specOf(material: string): SurfaceSpec {
   if (material.startsWith("person.uniform:")) { let w = woven.get(material); if (!w) { const [, cloth, sex, arm] = material.split(":"); woven.set(material, (w = { ...TABLE[cloth === "hide" ? "person.leather" : "person.cloth"]!, both: true, more: clothCode(cloth!, arm === "arm", sex!) })); } return w; }
-  if (material.startsWith("person.cut:")) { let w = woven.get(material); if (!w) woven.set(material, (w = { ...TABLE[material.startsWith("person.cut:leather") ? "person.leather" : "person.cloth"]!, both: true, ...cutSpec(material) })); return w; }
-  if (material.startsWith("person.cloth:")) { let w = woven.get(material); if (!w) { const [, weave, sex] = material.split(":"); woven.set(material, (w = { ...TABLE["person.cloth"]!, more: weaveCode(weave!, sex!) })); } return w; }
+  if (material.startsWith("person.cut:")) { let w = woven.get(material); if (!w) woven.set(material, (w = { ...TABLE[material.startsWith("person.cut:leather") ? "person.leather" : "person.cloth"]!, both: true, ...(/^person\.cut:(chambray|poplin|linen|gauze):/.test(material) && THIN), ...(material.startsWith("person.cut:sateen") && SATIN), ...cutSpec(material) })); return w; }
+  if (material.startsWith("person.cloth:")) { let w = woven.get(material); if (!w) { const [, weave, sex] = material.split(":"); woven.set(material, (w = { ...TABLE["person.cloth"]!, ...(weave === "linen" && THIN), more: weaveCode(weave!, sex!) })); } return w; }
   return TABLE[material] ?? (/timber|wood/.test(material) ? TABLE["furniture.timber"]! : /plaster/.test(material) ? TABLE.plaster! : /gravel|soil/.test(material) ? TABLE.gravel! : /corrugated|cladding/.test(material) ? s([0.55, 0.56, 0.58], 0.6) : PLAIN);
 }
 /** See-through glass: drawn blended over the lit frame, and never in the rays. */
