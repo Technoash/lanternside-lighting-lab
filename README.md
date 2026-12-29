@@ -83,7 +83,7 @@ The hour runs, clouds take the sun away and give it back, and rain wets the stre
 - `src/air/` how aircraft fly, with nothing drawn: `node scripts/flight.mjs` holds each of the six against its class in twelve seconds
 - `src/craft/` how they look, all from code, and the runway they start on
 - `src/town/` the town, the people, their faces, how they move and how they talk
-- `src/app/boats.ts` and `src/town/` the boats, moored at the landing stage (*Places*): `PORT=5180 node scripts/boatcheck.mjs` drives all three
+- `src/app/boats.ts` and `src/town/boats/` the boats, moored at the landing stage (*Places*): `PORT=5180 node scripts/boatcheck.mjs` drives all three
 - `src/town/bicycle.ts`, `cycle.ts` and `ride.ts` the bicycle, how it balances and what its rider does; `src/app/bike.ts` puts them in the town
 - `tools/person/` how bodies, clothes, hair and recordings are packed
 - `src/audio/` the sound: made in code, placed in the town, mixed at `/desk.html` ([docs/SOUND.md](docs/SOUND.md))
