@@ -5,7 +5,7 @@ import { clamp, dice, ease, mix } from "./math.js";
 export type P3 = readonly [number, number, number];
 export interface Bone { name: string; up: number; at: P3 }
 /** What a bit of skin is, for the card: what it is coloured like and whether it is wet, shines or grows fur. */
-export const PART = { fur: 0, eye: 1, nose: 2, skin: 3, claw: 4, tongue: 5, bill: 6, scale: 7, feather: 8 } as const;
+export const PART = { fur: 0, eye: 1, nose: 2, skin: 3, claw: 4, tongue: 5, bill: 6, scale: 7, feather: 8, /* What a working dog wears (police/harness.ts): woven, hard, lettered, shining back, sewn. */ web: 9, hard: 10, patch: 11, shine: 12, thread: 13 } as const;
 /** A lump: an egg (`r` its three half-widths, `tilt` about x) or, with `b`, a cone with round ends from `at` (r[0]) to `b` (r[1]), `r[2]` as wide as deep. */
 export interface Lump { bone: number; /** The bone its far end belongs to. */ to?: number; group: number; at: P3; b?: P3; r: P3; tilt?: number; /** Turn about y, for eggs. */ yaw?: number; /** How softly it runs into the rest. */ k: number; cut?: boolean; part?: number; /** Which way fur lies on it, and how long it is. */ flow?: P3; fur?: number }
 export interface Loose { pos: number[]; nor: number[]; skin: number[]; weight: number[]; flow: number[]; fur: number[]; part: number[]; index: number[] }
@@ -13,7 +13,7 @@ export const loose = (): Loose => ({ pos: [], nor: [], skin: [], weight: [], flo
 export interface Paint { (x: number, y: number, z: number, nx: number, ny: number, nz: number, part: number, bone: number): P3 }
 export interface Model {
   bones: Bone[]; lumps: Lump[]; more: Loose; /** Size of a square of the skin, and the places where it must be finer: [axis, from, to, size]. */ cell: number; fine: [number, number, number, number][];
-  coats: { name: string; paint: Paint }[]; /** Groups that are skinned apart from the rest, since they part from it: a jaw. */ apart: number[]; /** Tufts: how many, how wide against their length, and how they are to be shaped. */ tufts: { count: number; wide: number; most: number }; lods: number[];
+  coats: { name: string; paint: Paint }[]; /** Groups that are skinned apart from the rest, since they part from it: a jaw. */ apart: number[]; /** Tufts: how many, how wide against their length, and how they are to be shaped. */ tufts: { count: number; wide: number; most: number }; lods: number[]; /** Where something lies on it: how much of its fur is left there, and how far in the skin is pressed. */ worn?: (x: number, y: number, z: number) => readonly [number, number];
 }
 export interface Shape {
   bones: Bone[]; count: number; /** pos 3f, normal 4i8, flow 4i8 (w: fur, against `longest`), bones 4u8, shares 4u8: 28 bytes. */ skin: ArrayBuffer; /** One for each coat: colour as its square root, and which part. */ coats: Uint8Array[]; index: Uint32Array; lods: [number, number][]; longest: number; radius: number;
@@ -59,7 +59,7 @@ function clothe(near: Ready[], x: number, y: number, z: number, nx: number, ny: 
   const own = new Map<number, number>(), soft = cell * 2.2; let least = 1e9, group = 0, fx = 0, fy = 0, fz = 0, fur = 0, all = 0, part: number = PART.fur, best = 1e9; const ds = near.map((l) => { const d = away(l, x, y, z); if (!l.cut && d < least) { least = d; group = l.group; } return d; });
   near.forEach((l, i) => { const d = ds[i]!; if (l.cut) { if (l.part !== undefined && d < cell * 0.35) { part = l.part; best = -1e9; } return; } if (l.group && group && l.group !== group) return; const w = Math.exp(-(d - least) / soft); if (w < 0.004) return; if (d < best) { best = d; part = l.part ?? PART.fur; } let t = 0; if (l.b) { const b = l.ba; t = clamp(((x - l.at[0]) * b[0]! + (y - l.at[1]) * b[1]! + (z - l.at[2]) * b[2]!) / l.l2, 0, 1); }
     if (l.to !== undefined) { const u = ease((t - 0.25) / 0.75); own.set(l.bone, (own.get(l.bone) ?? 0) + w * (1 - u)); own.set(l.to, (own.get(l.to) ?? 0) + w * u); } else own.set(l.bone, (own.get(l.bone) ?? 0) + w); const f = l.flow ?? (l.b ? (l.ba as unknown as P3) : [0, -0.3, -1]), fl = Math.hypot(...f) || 1; fx += (f[0] / fl) * w; fy += (f[1] / fl) * w; fz += (f[2] / fl) * w; fur += (l.fur ?? 0) * w; all += w; });
-  const four = [...own].sort((a, b) => b[1] - a[1]).slice(0, 4), sum = four.reduce((s, q) => s + q[1], 0); for (let k = 0; k < 4; k++) { out.skin.push(four[k]?.[0] ?? 0); out.weight.push((four[k]?.[1] ?? 0) / sum); }
+  /* Room for four bones. What the fifth has is taken off each of them, so that one takes another's place at nothing: on the breastbone, where all four shoulder bones pull alike, two of them would else win by a hair and drag it to one side. */ const most = [...own].sort((a, b) => b[1] - a[1]), fifth = most[4]?.[1] ?? 0, four = most.slice(0, 4).map(([b, w]) => [b, w - fifth] as const), sum = four.reduce((s, q) => s + q[1], 0); for (let k = 0; k < 4; k++) { out.skin.push(four[k]?.[0] ?? 0); out.weight.push((four[k]?.[1] ?? 0) / sum); }
   const k = fx * nx + fy * ny + fz * nz; fx -= nx * k; fy -= ny * k; fz -= nz * k; const l = Math.hypot(fx, fy, fz) || 1; out.flow.push(fx / l, fy / l, fz / l); out.fur.push(part === PART.fur || part === PART.feather ? fur / (all || 1) : 0); out.part.push(part);
 }
 /** A ball, for an eye. `axis` is where it looks: the card finds the pupil from it. */
@@ -75,10 +75,16 @@ export function flap(o: Loose, rows: number, across: number, thick: number, plac
   }
   for (const s of [0, 1]) for (let j = 0; j < rows; j++) for (let i = 0; i < across; i++) { const a = v0 + s * W * (rows + 1) + j * W + i, b = a + W; if (s) o.index.push(a, a + 1, b, b, a + 1, b + 1); else o.index.push(a, b, a + 1, b, b + 1, a + 1); }
 }
+/** The skin before there is one, for whatever is to be laid on it: how far a place is from it, which way out is, and which bones carry it there. */
+export function under(lumps: readonly Lump[], cell: number): { away(x: number, y: number, z: number): number; out(x: number, y: number, z: number): [number, number, number]; hold(x: number, y: number, z: number, o: Loose): void } {
+  const ls = lumps.map(ready), got: number[] = [], near = (x: number, y: number, z: number): Ready[] => ls.filter((l) => Math.hypot(x - l.mid[0]!, y - l.mid[1]!, z - l.mid[2]!) < l.far + cell * 10), f = (n: Ready[], x: number, y: number, z: number): number => { JOIN.k = cell * 6; return field(n, x, y, z, got); }, e = 0.002;
+  const out = (x: number, y: number, z: number): [number, number, number] => { const n = near(x, y, z), a = f(n, x + e, y, z) - f(n, x - e, y, z), b = f(n, x, y + e, z) - f(n, x, y - e, z), c = f(n, x, y, z + e) - f(n, x, y, z - e), l = Math.hypot(a, b, c) || 1; return [a / l, b / l, c / l]; };
+  return { away: (x, y, z) => f(near(x, y, z), x, y, z), out, hold: (x, y, z, o) => clothe(near(x, y, z), x, y, z, ...out(x, y, z), cell, o) };
+}
 const join = (a: Loose, b: Loose): void => { const v0 = a.pos.length / 3; for (const k of ["pos", "nor", "skin", "weight", "flow", "fur", "part"] as const) for (const x of b[k]) a[k].push(x); for (const i of b.index) a.index.push(i + v0); };
 
 export async function build(m: Model): Promise<Shape> {
-  await MeshoptSimplifier.ready; const ls = m.lumps.map(ready), o = loose(); JOIN.k = m.cell * 6; net(ls.filter((l) => !m.apart.includes(l.group)), m.cell, m.fine, o); for (const g of m.apart) { const one = loose(); net(ls.filter((l) => l.group === g).map((l) => ({ ...l, group: 0 })), m.cell * 0.5, [], one); join(o, one); } join(o, m.more);
+  await MeshoptSimplifier.ready; const ls = m.lumps.map(ready), o = loose(); JOIN.k = m.cell * 6; net(ls.filter((l) => !m.apart.includes(l.group)), m.cell, m.fine, o); for (const g of m.apart) { const one = loose(); net(ls.filter((l) => l.group === g).map((l) => ({ ...l, group: 0 })), m.cell * 0.5, [], one); join(o, one); } if (m.worn) for (let i = 0; i < o.fur.length; i++) { const [f, by] = m.worn(o.pos[i * 3]!, o.pos[i * 3 + 1]!, o.pos[i * 3 + 2]!); o.fur[i]! *= f; for (let k = 0; k < 3; k++) o.pos[i * 3 + k]! -= o.nor[i * 3 + k]! * by; } join(o, m.more);
   const n = o.pos.length / 3, pos = Float32Array.from(o.pos), longest = Math.max(1e-4, ...m.lumps.map((l) => l.fur ?? 0), ...m.more.fur), whose = (i: number): number => { let b = 0; for (let k = 1; k < 4; k++) if (o.weight[i * 4 + k]! > o.weight[i * 4 + b]!) b = k; return o.skin[i * 4 + b]!; };
   const root = (x: number): number => Math.round(Math.sqrt(clamp(x, 0, 1)) * 255), coats = m.coats.map(({ paint }) => { const c = new Uint8Array(n * 4); for (let i = 0; i < n; i++) { const p = paint(pos[i * 3]!, pos[i * 3 + 1]!, pos[i * 3 + 2]!, o.nor[i * 3]!, o.nor[i * 3 + 1]!, o.nor[i * 3 + 2]!, o.part[i]!, whose(i)); c[i * 4] = root(p[0]); c[i * 4 + 1] = root(p[1]); c[i * 4 + 2] = root(p[2]); c[i * 4 + 3] = o.part[i]!; } return c; });
   // Fewer triangles for further off, keeping the colours' edges and the shape's where they are. What kind of skin it is must not smear: its seams stay.

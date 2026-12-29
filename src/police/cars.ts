@@ -3,7 +3,7 @@
 import * as THREE from "three";
 import { add, Joint, type Part, traced, type V } from "../craft/build.js";
 import { buildStructure, pack565, type Quant, type Structure } from "../engine/rays/format.js";
-import { along, BELT, type CarKind, type Cockpit, EDGE, makeCar, NEARER, RINGS, section, SHAPES, unhinge } from "../town/car.js";
+import { along, BELT, type CarKind, type Cockpit, EDGE, makeCar, NEARER, RINGS, section, SHAPES, unhinge, unlid } from "../town/car.js";
 import { CLASS } from "../town/materials.js";
 import { headAt } from "./force.js";
 import { LENS, LINING } from "./police.wgsl.js";
@@ -14,7 +14,8 @@ export const STUFF: Record<string, Stuff> = {
   dash: { colour: [0.030, 0.031, 0.034], rough: 0.82 }, soft: { colour: [0.052, 0.055, 0.060], rough: 0.9 }, seat: { colour: [0.036, 0.042, 0.050], rough: 0.92 }, bench: { colour: [0.085, 0.09, 0.095], rough: 0.45 }, floor: { colour: [0.030, 0.030, 0.031], rough: 0.95 }, black: { colour: [0.010, 0.010, 0.011], rough: 0.4 }, dark: { colour: [0.022, 0.022, 0.024], rough: 0.62 }, steel: { colour: [0.24, 0.24, 0.25], rough: 0.38 }, belt: { colour: [0.10, 0.10, 0.10], rough: 0.85 }, key: { colour: [0.30, 0.31, 0.31], rough: 0.6 }, coral: { colour: [0.55, 0.09, 0.05], rough: 0.5 },
 };
 export type Fit = "marked" | "unmarked";
-export interface PoliceModel { kind: CarKind; fit: Fit; car: ReturnType<typeof makeCar>; cabin: Part[]; /** The inside of the driver's door. */ card: Part[]; wheel: { parts: Part[]; at: V; lean: number }; screen: { at: V; half: [number, number]; lean: number; turn: number }; lens: Part[]; /** Where the two beams leave from. */ lamp: V; cockpit: Cockpit; rays: { cabin: Traced; /** None: light goes through a lining. */ card: Traced | null; wheel: Traced; /** Dark, and then with the blue beam pointing each of eight ways. */ lens: Traced[] } }
+export interface PoliceModel { kind: CarKind; fit: Fit; car: ReturnType<typeof makeCar>; cabin: Part[]; /** The inside of the driver's door. */ card: Part[]; /** And of the back that lifts, if there is one. */ lid: Part[]; wheel: { parts: Part[]; at: V; lean: number }; screen: { at: V; half: [number, number]; lean: number; turn: number }; lens: Part[]; /** Where the two beams leave from. */ lamp: V; cockpit: Cockpit; rays: { cabin: Traced; /** None: light goes through a lining. */ card: Traced | null; wheel: Traced; /** Dark, and then with the blue beam pointing each of eight ways. */ lens: Traced[] } }
+/** Behind the cage of the tall one: a floor a dog stands on, from behind the bench to the sill. Its height, half its width where nothing is in the way, and where it begins and ends. */ export const HOLD = { y: 0.685, half: 0.50, from: 1.13, to: 2.16 } as const;
 export interface Traced { structure: Structure; quant: Quant }
 const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
 /** Half the room there is between the sides at a height, `off` in from the skin. */
@@ -39,7 +40,17 @@ function bar(j: Joint, kind: CarKind, y: number, z: number, wide: number): void 
   j.loft(xs.map((x, i) => prof(k[i]!).map(([a, b]): V => [x * wide, y + 0.043 + b, z + a])), (i) => (i === 5 ? "dark" : "lens"), { caps: [true, true], cap: "lens" });
   for (const [h, t, s] of [[0.012, 0.012, 1.005], [0.078, 0.007, 0.97]] as const) j.loft(xs.map((x, i) => prof(k[i]! * s).map(([a, b]): V => [x * wide * s, y + h + (b / 0.030) * t, z + a])), "dark", { caps: [true, true] }); for (const s of [-1, 1]) { const x = s * wide * 0.72, foot = Math.min(over(kind, Math.abs(x) + 0.045, z - 0.05), over(kind, Math.abs(x) + 0.045, z + 0.05)) - 0.003; j.box("dark", [x, (y + 0.004 + foot) / 2, z], [0.045, (y + 0.004 - foot) / 2, 0.05]); }
 }
-function cabin(kind: CarKind, fit: Fit): Omit<PoliceModel, "car" | "rays" | "kind" | "fit" | "card"> {
+/** Where the dog rides: a hard floor with a ribbed mat, boxes over the wheels, trim up to the windows, a wall to the bench's back with mesh above it, and a bowl. */
+function hold(j: Joint, low: number, mid: number, roof: number): void {
+  const kind = "tall", w = (y: number, z: number, off = 0.045): number => room(kind, y, z, off), Y = HOLD.y, z0 = HOLD.from - 0.02, z1 = 2.185, at = 1.105, cols = Array.from({ length: 12 }, (_, i) => lerp(z0, z1, i / 11));
+  within(kind, 0.05, 0, BELT, z0, 2.17, (q) => { const t: V = [1, 1, 0.9]; j.quad("lining", q[0], q[1], q[2], q[3], [t, t, t, t]); j.quad("lining", flip(q[3]), flip(q[2]), flip(q[1]), flip(q[0]), [t, t, t, t]); });
+  for (let i = 0; i + 1 < cols.length; i++) { const a = cols[i]!, b = cols[i + 1]!, x = (z: number): number => w(Y, z, 0.03); j.quad("floor", [-x(a), Y - 0.006, a], [-x(b), Y - 0.006, b], [x(b), Y - 0.006, b], [x(a), Y - 0.006, a]); } for (let i = 0; i < 33; i++) j.box("black", [-0.48 + i * 0.03, Y - 0.003, (z0 + z1) / 2 - 0.02], [0.006, 0.003, (z1 - z0) / 2 - 0.05]);
+  for (const s of [-1, 1]) { const X = (w(Y, 1.4) + 0.52) / 2, h = (w(Y, 1.4) - 0.52) / 2; j.box("bench", [s * X, Y + 0.028, 1.425], [h, 0.034, 0.315]); /* A ring to clip a lead to, and a net for its things. */ j.turn("steel", [s * 0.70, Y + 0.075, 1.86], [1, 0, 0], Array.from({ length: 9 }, (_, i): [number, number] => { const a = (-i / 8) * Math.PI * 2; return [Math.sin(a) * 0.0035, 0.016 + Math.cos(a) * 0.0035]; }), 18); }
+  j.turn("steel", [-0.34, Y, 1.27], [0, 1, 0], [[0.001, 0.098], [0.004, 0.100], [0.050, 0.082], [0.053, 0.084], [0.053, 0.079], [0.010, 0.074], [0.009, 0]], 32);
+  j.box("dark", [0, (low + mid) / 2 + 0.03, at], [Math.min(w(mid - 0.1, at), w(low + 0.05, at)), (mid - low) / 2 - 0.03, 0.010]); const rows = Array.from({ length: 8 }, (_, i) => lerp(mid, roof, i / 7)); for (const s of [-1, 1]) for (let i = 0; i + 1 < rows.length; i++) j.tube("dark", [s * w(rows[i]!, at), rows[i]!, at], [s * w(rows[i + 1]!, at), rows[i + 1]!, at], 0.011, 7); for (const y of [mid, roof]) j.tube("dark", [-w(y, at), y, at], [w(y, at), y, at], 0.011, 7);
+  for (let y = mid + 0.045; y < roof - 0.02; y += 0.045) j.tube("mesh", [-w(y, at), y, at], [w(y, at), y, at], 0.0022, 4); for (let x = -w(mid, at) + 0.045; x < w(mid, at); x += 0.045) { let t = mid; while (t + 0.01 < roof && w(t + 0.01, at) > Math.abs(x)) t += 0.01; if (t > mid + 0.02) j.tube("mesh", [x, mid, at], [x, t, at], 0.0022, 4); }
+}
+function cabin(kind: CarKind, fit: Fit): Omit<PoliceModel, "car" | "rays" | "kind" | "fit" | "card" | "lid"> {
   const S = SHAPES[kind], j = new Joint("cabin"), lit = new Joint("lens"), low = along(S.floor, 0), belt = (z: number): number => along(S.belt, z), top = (z: number): number => along(S.top, z), sy = low + (kind === "tall" ? 0.31 : 0.245);
   // The skin from inside, its windows where the outside has them.
   within(kind, 0.014, BELT, EDGE, -1.02, S.glass[3] + 0.03, (q, _, u, h) => { const t: [V, V, V, V] = [[u[0], h[0], 0.2], [u[0], h[1], 0.2], [u[1], h[1], 0.2], [u[1], h[0], 0.2]]; j.quad("lining", q[0], q[1], q[2], q[3], t); j.quad("lining", flip(q[3]), flip(q[2]), flip(q[1]), flip(q[0]), [t[3], t[2], t[1], t[0]]); });
@@ -48,7 +59,7 @@ function cabin(kind: CarKind, fit: Fit): Omit<PoliceModel, "car" | "rays" | "kin
   j.box("floor", [0, low + 0.04, 0.06], [0.77, 0.012, 1.04]); j.box("dark", [0, low + 0.14, -0.05], [0.10, 0.11, 0.62]); for (const x of [-0.37, 0.37]) seat(j, x, sy, x > 0 ? -NEARER : 0);
   // Behind the cage: one hard moulded bench, that can be hosed down.
   j.box("bench", [0, sy - 0.03, 0.80], [0.60, 0.055, 0.22], 0.09); j.box("bench", [0, sy + 0.25, 1.040], [0.60, 0.27, 0.045], 0.20); for (const x of [-0.30, 0.30]) { j.pebble("bench", [x, sy + 0.02, 0.79], [0.20, 0.035, 0.19], 12, 0.7); for (const s of [-1, 1]) j.box("belt", [x + s * 0.12, sy + 0.30, 0.992], [0.022, 0.26, 0.004], 0.20); }
-  { const y = belt(1.2) - 0.035, w = room(kind, y, 1.35, 0.03); j.box("soft", [0, y, 1.42], [w, 0.012, 0.36]); j.box("dark", [0, (y + low) / 2, 1.10], [Math.min(room(kind, y - 0.1, 1.1), room(kind, low + 0.02, 1.1)) - 0.04, (y - low) / 2, 0.012]); }
+  if (kind === "tall") hold(j, low, belt(1.1) - 0.02, top(1.105) - 0.045); else { const y = belt(1.2) - 0.035, w = room(kind, y, 1.35, 0.03); j.box("soft", [0, y, 1.42], [w, 0.012, 0.36]); j.box("dark", [0, (y + low) / 2, 1.10], [Math.min(room(kind, y - 0.1, 1.1), room(kind, low + 0.02, 1.1)) - 0.04, (y - low) / 2, 0.012]); }
   // The dashboard: one shape from side to side, a hood over the dials.
   { const b = belt(-0.8), w = room(kind, b - 0.04, -0.8, 0.02), front = top(-0.97) - 0.045, line: [number, number][] = [[-1.0, front], [-0.84, Math.min(front + 0.05, b + 0.035)], [-0.68, b + 0.030], [-0.60, b - 0.005], [-0.585, b - 0.05], [-0.635, b - 0.17], [-0.70, b - 0.27], [-0.80, b - 0.40], [-1.0, b - 0.42]]; j.loft([-1, -0.96, 0.96, 1].map((x, i) => line.map(([z, y]): V => [x * Math.min(w, room(kind, y, z, 0.02)), y - (i % 3 ? 0 : 0.012), z])), "dash", { caps: [true, true] });
     j.pebble("dash", [0.37, b + 0.045, -0.66], [0.17, 0.05, 0.10], 16, 0.7); j.box("black", [0.37, b + 0.030, -0.566], [0.14, 0.036, 0.006], 0.25); j.box("dark", [0, b - 0.16, -0.60], [0.125, 0.12, 0.035], 0.22); for (let i = 0; i < 4; i++) j.box("key", [-0.075 + i * 0.05, b - 0.215, -0.566], [0.017, 0.010, 0.006], 0.22);
@@ -76,5 +87,6 @@ export function lensRays(parts: { geometry: THREE.BufferGeometry }[], beam: numb
 }
 export function makePolice(kind: CarKind, fit: Fit): PoliceModel {
   const c = cabin(kind, fit), /* The driver's side of the lining opens with the door. */ split = unhinge(c.cabin), tone = (mat: string): V | null => { const s = STUFF[mat]!; return s.ray === null ? null : s.colour; };
-  return { kind, fit, car: makeCar(kind, true, true), ...c, cabin: split.stays, card: split.door, rays: { cabin: traced(split.stays, tone)!, card: traced(split.door, tone), wheel: traced(c.wheel.parts, tone)!, lens: [null, 0, 1, 2, 3, 4, 5, 6, 7].map((k) => lensRays(c.lens, k === null ? null : (k / 8) * Math.PI * 2)) } };
+  const car = makeCar(kind, true, true), back = car.lid ? unlid(split.stays) : { stays: split.stays, door: [] };
+  return { kind, fit, car, ...c, cabin: back.stays, card: split.door, lid: back.door, rays: { cabin: traced(back.stays, tone)!, card: traced(split.door, tone), wheel: traced(c.wheel.parts, tone)!, lens: [null, 0, 1, 2, 3, 4, 5, 6, 7].map((k) => lensRays(c.lens, k === null ? null : (k / 8) * Math.PI * 2)) } };
 }

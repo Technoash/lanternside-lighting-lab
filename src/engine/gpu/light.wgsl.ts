@@ -334,12 +334,14 @@ fn lampAt(i: u32, P: vec3f, N: vec3f) -> Lamp {
   let w = clamp(1.0 - q * q, 0.0, 1.0); let down = max(0.0, -dot(l, n.xyz)); let shape = select(0.35 + 0.65 * down, 0.06 + 0.94 * down, n.w > 0.5);
   return Lamp(c.rgb * shape * facing(N, l) * w * w / (r2 + 0.25), p.xyz);
 }
+/** How soft a beam's edge is: a searchlight is narrower than the edge of any other lamp, and has its own. */
+fn beamEdge(cone: f32) -> f32 { return select(0.12, (1.0 - cone) * 0.6, cone > 0.98); }
 fn beamAt(i: i32, P: vec3f, N: vec3f) -> Lamp {
   let p = F.dynPos[i]; let a = F.dynDir[i]; let d = p.xyz - P; let r2 = dot(d, d); let c = -dot(d, a.xyz);
   // Most of a street is beyond a beam or beside it: known without a root or anything after it.
   if (r2 >= p.w * p.w || (a.w > 0.0 && (c <= 0.0 || c * c <= a.w * a.w * r2))) { return Lamp(vec3f(0.0), vec3f(0.0)); }
   let l = d / sqrt(r2); let q = r2 / (p.w * p.w); let w = clamp(1.0 - q * q, 0.0, 1.0);
-  return Lamp(F.dynColour[i].rgb * smoothstep(a.w, a.w + 0.12, -dot(l, a.xyz)) * facing(N, l) * w * w / (r2 + 1.0), p.xyz);
+  return Lamp(F.dynColour[i].rgb * smoothstep(a.w, a.w + beamEdge(a.w), -dot(l, a.xyz)) * facing(N, l) * w * w / (r2 + 1.0), p.xyz);
 }
 // Choose one of the lights that reach P, in proportion to what each would give. The answer already carries 1/probability.
 fn pickLamp(P: vec3f, N: vec3f, u: f32) -> Pick {

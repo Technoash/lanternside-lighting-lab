@@ -27,7 +27,7 @@ to 4.5 m, then thinned by 1.5 mm to 9 m, by 6 mm to 18 m, and to about 4,000 tri
 
 Checks with no browser: `scripts/police.sh`. What it costs to draw: `scripts/police-cost.mjs`. How much room everything takes in the rays'
 tables: `scripts/room.ts`, which puts the whole public town, every vehicle, boat and weapon, the crowd and the police in at once. The three
-cars, the motorbike and eight officers take 254 of 3,784 rows of triangles and 57 of 889 rows of tree.
+cars, the motorbike and eight officers take 255 of 3,784 rows of triangles and 57 of 889 rows of tree.
 
 The motorbike's head and tail lamps are lit whenever its engine runs or its blue lamps are going, and at night the head lamp lights the road. The
 rays meet it in a plainer shape of 31,000 triangles; screws, lettering and tread are not in it.
@@ -39,3 +39,44 @@ worked out and not made up. The indicators blink by themselves when it turns bel
 The dial between its handlebars is live: `motorDash` in `police.wgsl.ts` draws speed, gear and a bar of revs from three numbers put in
 the place of its glow (`motors.ts`). Its number plate is lettering of our own from `letters.ts`. The screen and the covers over the lamps are the
 same glass as the cars' and need glass that can be seen through; the mirrors (`mirror`) are plain polished metal and need reflections that are traced.
+
+## The dog
+
+One of the town's animals with measurements, coat and ears of its own; nothing goes after anybody. 
+
+| File | What |
+| --- | --- |
+| `src/police/dog.ts` | `PATROL` (measurements), muscles and face over the common ones, dark sable coat, ears. Registered as the kind `patrol` in `town/animals/kinds.ts`; it never turns up by itself |
+| `src/police/harness.ts` | Harness, collar, badge, buckles, handle and rings, laid on the skin by sums; fur lies flat under them. Words and colours come from `force.ts` |
+| `src/police/leash.ts` | The lead, 1.15 m, kind `leash`, over the links of `town/animals/tack.ts`. `GRIP` says how it is held |
+| `src/police/dogs.ts` | `WorkingDog`: `heel(who)`, `sit`, `lie`, `stand`, `wait`, `clip(on)`, `bark(times)`, `jump(to, then)`, `free`, `step(dt, wind)` |
+
+On the card, close by with its lead, 2 ms at 1152 x 648 (spread -2 to 6). Triangles by distance: 74,300, 15,000, 4,600, 1,090 with 60,000 tufts (the town's dogs: 15,000 and 42,000); 4.5 MB; about 5 s to make, off the main thread. Lead: 4,648 to 1,472. Rays: 209 triangles in the animals' fixed block, so no more rows; the lead is not known to rays, like the town's leads.
+
+`scripts/dog.ts` holds it to its sums (in `scripts/police.sh`), `scripts/animals.ts patrol` its feet and joints. Pictures without a card: `scripts/dog-draw.ts`, `scripts/dog-film.ts`.
+
+Its head is `src/town/animals/shepherd.ts`, which the town's shepherd wears too (`pets.ts`): lumps, ears, eyes and mask in place of the common ones. `FORM` there holds the breed's published proportions (head 40% of the height, skull and muzzle half each, skull as wide as long, chest 45 to 48%, trunk 10 to 17% longer than high) and, marked as ours, how deep and wide the muzzle is; `scripts/dogform.ts` measures both heads against them without making a skin.
+
+On the card (`animals.wgsl.ts`) parts 9 to 13 of `shape.ts` are webbing, metal and mouldings, the lettered panel, tape and thread; `Pet.banded` is how much a long hair goes from pale through light to dark. `app/animals.ts` `work(dog)` draws the lead of a `WorkingDog`.
+
+`src/police/kennel.ts` gives the dog to whoever is played on foot (panel, under the police; `proto.kennel`): to heel, sit, down, stay, off the lead, into the carrier, bark. Who drives off, swims or takes something up lets go of the lead.
+
+The carrier's back opens: `LID`, `RAISED`, `unlid` and `CarModel.lid` in `town/car.ts`, only for a tall car made bare and opening, along the lines already painted on it; `Car.lifted` is how far up it is. Behind the cage (`HOLD` in `cars.ts`) are a floor, mat, boxes over the wheels, a mesh wall and a bowl. An animal stands there through `Places.decks`. `scripts/lid.ts` checks it.
+
+`scripts/dog-look.mjs` plays all of it in a browser (heel, walk, into the carrier, out and in again) and saves pictures.
+
+## The helicopter
+
+One more aircraft for `src/air` and `src/craft` to fly and draw (kind `police`); it looks for nobody.
+
+| File | What |
+| --- | --- |
+| `src/police/flight.ts` | Weights, rotor, power and where it touches, for the flight model as it is (`air/heli.ts`). A middle of its class: 2,650 kg, two turbines of 430 kW, four blades 10.7 m across |
+| `src/police/heli.ts` | Its shape: cabin with three crew, desk and camera table, turbines, rotor head, ringed tail fan, skids, wire cutters, loudspeaker, aerials, the camera ball and the searchlight on their own joints |
+| `src/police/heli.wgsl.ts` | Its colours, word, name, badge and doors, called for kind 6 in `gpu/craft.wgsl.ts`. Its registration is in `WORDS` (`letters.ts`) |
+| `src/police/airunit.ts` | `AirUnit`: turns lamp and camera to `target` at 70 degrees a second, keeps them there as it leans, and lights the lamps by the force's one clock (steady for whoever asked for that) |
+
+Needs: the builder of the aircraft (`craft/build.ts`, `craft/models.ts`), one moving light that reaches 420 m (`DynamicLight.reach`), letters and badge of `letters.ts`.
+`scripts/flight.mjs police`, `scripts/freedom.mjs police` and `scripts/skin.mjs police` hold it to its class with no browser; `scripts/heli-look.mjs` takes its pictures.
+70,400 triangles at every distance, like the other aircraft. On the card, close by, 1 ms by day at 1152 x 648; by night with the searchlight on, between nothing and 5 ms (the runs disagree).
+A beam narrower than about 11 degrees either side has an edge in proportion to it (`beamEdge` in `gpu/light.wgsl.ts`); with the common edge its middle would be all but dark. The lamp hangs at the left, so toward the right it stays low enough to shine under the belly.

@@ -13,7 +13,7 @@ import { Joint, traced, type V } from "./build.js";
 export const FIELD = { y: 4, z: 1150, half: 900, wide: 45 };
 const STRIP = { x: 960, z0: 1095, z1: 1232 }, APRON = { x: 210, z1: 1395 }, TAXI = [1196, 1216] as const, LINKS = [-860, -150, 150, 860];
 /** Where each stands when nobody flies it: x, z, and the way it faces. */
-export const STANDS = { heli: [-95, 1262, 0], light: [-62, 1262, 0], jet: [-28, 1266, 0], airliner: [28, 1276, 0], freighter: [98, 1284, 0] } as const;
+export const STANDS = { heli: [-95, 1262, 0], light: [-62, 1262, 0], jet: [-28, 1266, 0], airliner: [28, 1276, 0], freighter: [98, 1284, 0], police: [-130, 1262, 0] } as const;
 const BLOCKS: { x: number; z: number; w: number; d: number; h: number; what: "hangar" | "tower" | "hall" }[] = [{ x: -130, z: 1355, w: 62, d: 46, h: 17, what: "hangar" }, { x: -55, z: 1355, w: 62, d: 46, h: 17, what: "hangar" }, { x: 55, z: 1366, w: 92, d: 22, h: 8, what: "hall" }, { x: 128, z: 1352, w: 8, d: 8, h: 27, what: "tower" }];
 const paved = (x: number, z: number): string | null => { const ax = Math.abs(x); if (z >= STRIP.z0 && z <= STRIP.z1 && ax <= STRIP.x) { if (Math.abs(z - FIELD.z) <= FIELD.wide / 2 + 6 && ax <= FIELD.half + 45) return "asphalt"; if (z >= TAXI[0] && z <= TAXI[1] && ax <= 872) return "asphalt"; if (z > FIELD.z && z < TAXI[0] + 1 && LINKS.some((l) => Math.abs(x - l) < 12)) return "asphalt"; if (z > TAXI[1] - 1 && ax <= APRON.x) return "concrete"; return "grass"; } return z > STRIP.z1 - 0.01 && z <= APRON.z1 && ax <= APRON.x ? "concrete" : null; };
 export class Field {

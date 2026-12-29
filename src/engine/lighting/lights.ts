@@ -18,7 +18,7 @@ const KIND: Record<GlowKind, { power: number; reach: number; colour: [number, nu
 const KINDS: GlowKind[] = ["street", "porch", "sign", "interior", "signal", "always"];
 interface Light { p: THREE.Vector3; n: THREE.Vector3; kind: GlowKind; random: number; k: number }
 export const MAX_DYNAMIC = 12;
-export interface DynamicLight { position: THREE.Vector3; direction: THREE.Vector3; colour: THREE.Color; power: number; cone: number }
+export interface DynamicLight { position: THREE.Vector3; direction: THREE.Vector3; colour: THREE.Color; power: number; cone: number; /** Metres it is worth working out for: 60 unless it says so. */ reach?: number }
 
 export class LightField {
   readonly lights: Light[] = [];
@@ -76,7 +76,7 @@ export class LightField {
   }
   setDynamic(list: DynamicLight[]): void {
     const u = this.uniforms; u.dynCount!.value = Math.min(MAX_DYNAMIC, list.length);
-    list.slice(0, MAX_DYNAMIC).forEach((l, i) => { (u.dynPos!.value as THREE.Vector4[])[i]!.set(l.position.x, l.position.y, l.position.z, 60); (u.dynDir!.value as THREE.Vector4[])[i]!.set(l.direction.x, l.direction.y, l.direction.z, l.cone); (u.dynColour!.value as THREE.Vector4[])[i]!.set(l.colour.r * l.power, l.colour.g * l.power, l.colour.b * l.power, 0); });
+    list.slice(0, MAX_DYNAMIC).forEach((l, i) => { (u.dynPos!.value as THREE.Vector4[])[i]!.set(l.position.x, l.position.y, l.position.z, l.reach ?? 60); (u.dynDir!.value as THREE.Vector4[])[i]!.set(l.direction.x, l.direction.y, l.direction.z, l.cone); (u.dynColour!.value as THREE.Vector4[])[i]!.set(l.colour.r * l.power, l.colour.g * l.power, l.colour.b * l.power, 0); });
   }
 }
 /** What a lit pane or lamp gives off: read by the drawn surface and by a ray that lands on one, from the same table. */
@@ -114,7 +114,7 @@ vec3 lampAt(uint i, vec3 P, vec3 N, out vec3 L) {
 vec3 beamAt(int i, vec3 P, vec3 N, out vec3 L) {
   vec4 p = dynPos[i], a = dynDir[i]; L = p.xyz; vec3 d = p.xyz - P; float r2 = dot(d, d); vec3 l = d / sqrt(r2);
   float w = clamp(1.0 - pow(r2 / (p.w * p.w), 2.0), 0.0, 1.0);
-  return dynColour[i].rgb * smoothstep(a.w, a.w + 0.12, -dot(l, a.xyz)) * max(0.0, dot(N, l)) * w * w / (r2 + 1.0);
+  return dynColour[i].rgb * smoothstep(a.w, a.w + (a.w > 0.98 ? (1.0 - a.w) * 0.6 : 0.12), -dot(l, a.xyz)) * max(0.0, dot(N, l)) * w * w / (r2 + 1.0);
 }
 // Choose one of the lights that reach P, in proportion to what each would give. 'pick' already carries 1/probability.
 bool pickLamp(vec3 P, vec3 N, float xi, out vec3 pick, out vec3 L) {

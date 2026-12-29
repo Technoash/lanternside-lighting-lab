@@ -1,13 +1,13 @@
 // What is too fine to model on an aircraft, drawn on its skin from where on it a point is: paint, lettering, panel lines,
 // cabin windows with the cabin behind them, and the screens in the cockpit. craft/models.ts makes the shapes; the two agree
 // on where things are. Nobody's livery: the names are this town's own.
-import { long, word, type Written } from "./glyphs.js";
+import { long, word, type Written } from "./glyphs.js"; import { HELI_WGSL } from "../../police/heli.wgsl.js";
 import { cellOf, GRID } from "../lighting/lights.js";
 /** Material.more.z, in the order craft/build.ts gives them. */
 export const CRAFT_HULL = 23, CRAFT_WING = 24, CRAFT_SCREEN = 25, CRAFT_PANE = 26, CRAFT_FAN = 27;
 /** A name on both sides of something: forward of which it starts and where its foot is, how tall, and how far it leans. It reads from left to right on either side. */
 const named = (n: Written, z: number, y: number, h: number, lean = 0): string => { const l = long(n) * h, f = (v: number): string => v.toFixed(4); return `written(leant(vec2f(select(l.z - (${f(z)}), (${f(z + l)}) - l.z, l.x > 0.0), l.y - (${f(y)})), ${f(lean)}) / ${f(h)}, ${word(n)}, leant(vec2f(select(ownX.z, -ownX.z, l.x > 0.0), ownX.y), ${f(lean)}) / ${f(h)}, leant(vec2f(select(ownY.z, -ownY.z, l.x > 0.0), ownY.y), ${f(lean)}) / ${f(h)})`; };
-export const CRAFT_WGSL = /* wgsl */ `
+export const CRAFT_WGSL = HELI_WGSL + /* wgsl */ `
 fn leant(q: vec2f, k: f32) -> vec2f { return vec2f(q.x - q.y * k, q.y); }
 fn cover(d: f32, px: f32) -> f32 { return smoothstep(px * 0.5, -px * 0.5, d); }
 /** A thin dark joint every so often. */
@@ -47,10 +47,11 @@ fn craftSkin(more: i32, l: vec3f, t: vec3f, N: vec3f, D: vec3f, paint: vec3f, gl
     let w = l.z * 0.62 + 1.7 * smooth2(l.xz * vec2f(0.55, 0.45) + 3.0) + l.x * 0.35; let top = vec3f(0.145, 0.165, 0.190); let pale = vec3f(0.260, 0.285, 0.310); let under = vec3f(0.33, 0.355, 0.38); s.c = mix(top, pale, smoothstep(0.42, 0.58, abs(fract(w * 0.21) - 0.5) * 2.0)); s.c = mix(under, s.c, smoothstep(-0.25, 0.15, N.y + select(0.0, 0.35, more == ${CRAFT_HULL} && l.y > -0.1))); s.rough = 0.34;
     if (upright && l.y > 1.2 && l.z > 2.0) { s.c = mix(top, pale, cover(2.35 - l.y, px)); s.c = mix(s.c, vec3f(0.07), ${named("16", 4.6, 1.60, 0.58)}); s.c = mix(s.c, vec3f(0.62, 0.30, 0.05), cover(abs(l.y - 3.25) - 0.09, px)); }
     if (more == ${CRAFT_HULL}) { if (l.z < -7.55) { s.c = vec3f(0.085, 0.09, 0.095); s.rough = 0.42; } if (x < 0.30 && l.z < -5.2 && l.y > 0.0) { s.c = mix(s.c, vec3f(0.05), cover(abs(l.x) - 0.10 - 0.03 * (-5.2 - l.z), px) * step(-7.5, l.z)); } if (x > 0.7 && l.z < -2.2 && l.z > -2.95 && l.y < 0.55) { let v = l.z + 2.62 - (0.5 - l.y) * 0.35 * step(l.z, -2.3); s.c = mix(s.c, vec3f(0.50, 0.05, 0.03), cover(abs(v) - 0.045, px)); } }
+  } else if (kind == 6) { s.c = heliPaint(l, N, more == ${CRAFT_HULL}, px); s.c *= 1.0 - 0.65 * heliGaps(l, px);
   } else { s.c = paint; s.rough = 0.42; if (l.y > 0.012 && abs(l.x) < 0.006 && l.z < 0.0) { s.c = vec3f(0.7, 0.25, 0.03); } return s; }
   // Plates, and what the weather leaves on them.
-  let every = array<f32, 5>(0.72, 0.9, 1.05, 2.05, 2.6)[min(kind, 4)]; var gap = 0.0; if (more == ${CRAFT_HULL}) { gap = max(joints(l.z + 0.37, every, px), joints(l.y * select(1.0, 1.4, kind < 3) + 0.21, every * 0.62, px)); } else if (t.x > 0.0) { gap = max(max(smoothstep(0.0035, 0.0015, abs(t.x - 0.15)), smoothstep(0.0035, 0.0015, abs(t.x - 0.58))) * smoothstep(0.03, 0.006, px), joints(select(l.x, l.y, upright), every, px));
-    if (kind != 2 && kind != 1 && t.x < 0.055 && !(upright && l.z > 0.0 && kind == 0)) { s.c = vec3f(0.60, 0.61, 0.62); s.rough = 0.17; gap = 0.0; } if (kind >= 3 && t.z > 0.5 && !upright && abs(t.x - 0.19) < 0.002 && px < 0.02) { s.c = vec3f(0.05); } }
+  let every = select(array<f32, 5>(0.72, 0.9, 1.05, 2.05, 2.6)[min(kind, 4)], 0.95, kind == 6); var gap = 0.0; if (more == ${CRAFT_HULL}) { gap = max(joints(l.z + 0.37, every, px), joints(l.y * select(1.0, 1.4, kind < 3 || kind == 6) + 0.21, every * 0.62, px)); } else if (t.x > 0.0) { gap = max(max(smoothstep(0.0035, 0.0015, abs(t.x - 0.15)), smoothstep(0.0035, 0.0015, abs(t.x - 0.58))) * smoothstep(0.03, 0.006, px), joints(select(l.x, l.y, upright), every, px));
+    if (kind != 2 && kind != 1 && kind != 6 && t.x < 0.055 && !(upright && l.z > 0.0 && kind == 0)) { s.c = vec3f(0.60, 0.61, 0.62); s.rough = 0.17; gap = 0.0; } if (kind >= 3 && kind != 6 && t.z > 0.5 && !upright && abs(t.x - 0.19) < 0.002 && px < 0.02) { s.c = vec3f(0.05); } }
   /* What turns is a shade apart from what it hangs on, as panels painted on another day are: it is how it is seen to move. */ if (more == ${CRAFT_WING} && t.x > 0.0 && abs(t.z - 0.5) < 0.4) { s.c *= 0.80; }
   s.c *= 1.0 - 0.42 * gap; s.rough += 0.15 * gap; let dirt = select(0.35, 1.0, l.y < 0.0) * grime; s.c *= 1.0 - dirt * select(1.0, 1.8, kind == 2); s.rough += dirt * 0.35; return s;
 }

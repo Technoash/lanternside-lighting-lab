@@ -38,7 +38,7 @@ fn cloud(p: vec2f) -> f32 { return s2(p) * 0.52 + s2(p * 2.1 + 7.3) * 0.28 + s2(
   let P = at.xyz + side * q.x + up * q.y; let w = F.stillVP * vec4f(P, 1.0); o.clip = vec4f(w.x, -w.y, w.w * 0.5, w.w); o.z = w.w;
   if (kind == 0 || kind == 4) { o.amb = probeLight(at.xyz, vec3f(0.0, 1.0, 0.0), 0.0); o.sun = F.keyColour.rgb * how.w * cloudOver(at.xyz); let r = normalize(cross(d, vec3f(0.0, 1.0, 0.0))); let u = cross(r, d); let c = cos(go.w); let n = sin(go.w); let X = r * c + u * n; let Y = u * c - r * n; o.toSun = vec3f(dot(F.keyDir.xyz, X), dot(F.keyDir.xyz, Y), -dot(F.keyDir.xyz, d)); o.near = vec3f(0.0);
     for (var k = 0; k < 2; k++) { let p = F.flash[k * 2]; let e = F.flash[k * 2 + 1]; let l = p.xyz - at.xyz; let r2 = dot(l, l); if (e.r > 0.0) { o.near += e.rgb / (r2 + 0.3); let z = normalize(l); o.toNear = vec3f(dot(z, X), dot(z, Y), -dot(z, d)); } }
-    for (var k = 0; k < i32(F.more.y); k++) { let p = F.dynPos[k]; let a = F.dynDir[k]; let l = p.xyz - at.xyz; let r2 = dot(l, l); let z = l / sqrt(r2); o.amb += F.dynColour[k].rgb * smoothstep(a.w, a.w + 0.12, -dot(z, a.xyz)) * 0.3 / (r2 + 1.0); } }
+    for (var k = 0; k < i32(F.more.y); k++) { let p = F.dynPos[k]; let a = F.dynDir[k]; let l = p.xyz - at.xyz; let r2 = dot(l, l); let z = l / sqrt(r2); o.amb += F.dynColour[k].rgb * smoothstep(a.w, a.w + select(0.12, (1.0 - a.w) * 0.6, a.w > 0.98), -dot(z, a.xyz)) * 0.3 / (r2 + 1.0); } }
   return o;
 }
 /** What is in the scope besides the world: its marks, and the dark where the light it gives does not reach the eye. eye: how far off its line the eye is, and how much too far behind, metres. */

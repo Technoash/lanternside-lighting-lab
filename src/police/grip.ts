@@ -16,6 +16,8 @@ export function round(p: Person, f: Build, k: number, on: V, axis: V, side: V, t
 }
 /** Only the thumb's three joints, as `clench` does all. */
 const T1 = new THREE.Matrix4(), T2 = new THREE.Quaternion(), T3 = new THREE.Quaternion(); function thumb(h: ReturnType<typeof handsOf>[0], p: Fist, out: THREE.Matrix4[]): void { for (let j = 0; j < 3; j++) { const a = h.joint[j]!, m = out[j]!; T2.setFromAxisAngle(h.hinge[j]!, p.bend[j]!); if (!j) T2.premultiply(T3.setFromAxisAngle(h.along, p.spread[0]!)); m.makeRotationFromQuaternion(T2); B.copy(a).applyQuaternion(T2); m.setPosition(a.x - B.x, a.y - B.y, a.z - B.z); if (j) m.premultiply(T1.copy(out[j - 1]!)); } }
+/** Where the middle of what a hand is shut on is, the body at rest: the same place that `shut` closes the fingers about. */
+export function inPalm(p: Person, k: number, thick: number, out: V): V { const h = handsOf(p.body)[k as 0 | 1]; return out.copy(h.centre).addScaledVector(h.along, ahead(thick)).addScaledVector(h.palm, thick - GIVES); }
 const kept = new WeakMap<object, Map<string, Fist>>();
 /** The fingers for that. `most`: how far each may close, the thumb first. */
 export function shut(p: Person, k: number, thick: number, most: readonly number[] = [1, 1, 1, 1, 1], /** Where the middle of it is from the wrist, along the hand and out of the palm, if the hand is not laid on it by `round`. */ held?: { along: number; deep: number }): Fist {

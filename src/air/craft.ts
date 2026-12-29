@@ -5,7 +5,8 @@ import { DEG, type V } from "./body.js";
 import type { Engine } from "./power.js";
 import type { Corner, Leg } from "./wheels.js";
 import { fin, type Piece, wings } from "./wing.js";
-export type CraftKind = "light" | "heli" | "drone" | "jet" | "airliner" | "freighter";
+import { airUnitSpec } from "../police/flight.js";
+export type CraftKind = "light" | "heli" | "drone" | "jet" | "airliner" | "freighter" | "police";
 /** How the help flies it: degrees, degrees a second, g, metres a second. */
 export interface Manners { roll: number; bank: number; pitch: number; up: number; down: number; /** Never steeper to the air than this; and what it keeps to when nobody pulls. */ most: number; easy: number; /** Never faster, through the air as the wing feels it; and against sound. */ fast: number; mach: number; /** Leaves the ground at, and comes in at. */ rotate: number; approach: number; /** How steeply the nose may rise on the wheels before the tail strikes. */ tail: number; /** Seconds for a control to go from middle to full. */ slew: number; /** The most g it is built to be pulled at, and pushed. Published: 14 CFR 23.337 for a utility light plane (4.4, and 0.4 of it the other way), 25.337 for transports (2.5 and -1), and the usual 9 and -3 of its class of fighter. */ loads: [number, number]; /** How much harder than most the wires hold it to what is asked. */ grip?: number; /** Where it starts to catch itself above the ground on the way in. */ flare: number }
 export interface Figure { low: number; high: number }
@@ -83,5 +84,5 @@ const drone = (): Quad => ({
   legs: ([["a", -0.09, -0.07], ["b", 0.09, -0.07], ["c", -0.09, 0.07], ["d", 0.09, 0.07]] as const).map(([name, x, z]) => ({ name, at: [x, -0.055, z] as V, give: 0.012, rest: 0.004, share: 0.25, radius: 0.01, skid: true })),
   corners: [{ name: "front", at: [0, 0, -0.18] }, { name: "back", at: [0, 0, 0.18] }, { name: "left", at: [-0.18, 0, 0] }, { name: "right", at: [0.18, 0, 0] }, { name: "top", at: [0, 0.05, 0] }],
 });
-export const CRAFT = { light, heli, drone, jet, airliner, freighter } satisfies Record<CraftKind, () => Spec>;
+export const CRAFT = { light, heli, drone, jet, airliner, freighter, police: airUnitSpec } satisfies Record<CraftKind, () => Spec>;
 export const KINDS = Object.keys(CRAFT) as CraftKind[];

@@ -2,11 +2,12 @@
 // buffers by number, so that one pipeline draws every kind. What a bit of skin is comes from town/animals/shape.ts (PART).
 import { SURFACE_WGSL } from "./light.wgsl.js";
 import { GUST_WGSL } from "./grass.wgsl.js";
+import { LETTERS_WGSL } from "../../police/letters.js"; import { PANEL } from "../../police/harness.js"; import { ink } from "../../police/force.js";
 /** Four-vectors for each animal in `beasts`, and bones each has room for. */ export const BEAST = 10, BONES = 36, SLOTS = 256;
 const COMMON = /* wgsl */ `
 struct Beast {
   seat: vec4u,  // its first bone's row, its coat's first corner, its first feather, 1: a bird
-  body: vec4f,  // wet, gloss, sheen, the longest fur
+  body: vec4f,  // wet, gloss, sheen (on a dog: how banded its hairs are), the longest fur
   iris: vec4f,  // colour, how wide the pupil is
   eye: vec4f,   // where it looks, across and up; how far shut; how narrow the pupil is
   wing: vec4f,  // how shut each wing is, how spread the tail, how far the feathers bend
@@ -36,13 +37,22 @@ fn cornerWas(B: Beast, q: Corner) -> vec3f { let t = loosely(q) * f32(B.seat.w =
 fn placed(P: vec3f, O: vec3f) -> Out { var v: Out; let c = F.drawVP * vec4f(P, 1.0); v.clip = vec4f(c.x, -c.y, F.lens.x, c.w); v.at = P; v.now = F.stillVP * vec4f(P, 1.0); v.was = F.prevVP * vec4f(O, 1.0); return v; }
 `;
 const head = (noise: string): string => SURFACE_WGSL + noise + GUST_WGSL + COMMON;
-/** The skin itself, eyes and nose and claws and all. */
-export const bodyWgsl = (noise: string): string => head(noise) + /* wgsl */ `
+/** The skin itself, eyes and nose and claws and all, and what a working dog wears on it. */
+export const bodyWgsl = (noise: string): string => head(noise) + LETTERS_WGSL + /* wgsl */ `
+const LONG = ${PANEL.long.toFixed(5)}; const HIGH = ${PANEL.high.toFixed(5)}; const WHITE = ${ink("white")};
+/** Leans a normal by a height that changes by g along the thing at rest, whatever way it is turned now. ax to ry: how the place now, and at rest, changes from one dot to the next. */
+fn leant(n: vec3f, g: vec3f, ax: vec3f, ay: vec3f, rx: vec3f, ry: vec3f) -> vec3f { let u = cross(ay, n); let w = cross(n, ax); let d = dot(ax, u); let m = abs(d) * n - sign(d) * (dot(g, rx) * u + dot(g, ry) * w); let l = length(m); return select(n, m / max(l, 1e-20), l > 1e-20); }
+/** Webbing, millimetres along and across: cords 1.1 mm wide side by side, each crossed by ribs that stand half a step off its neighbour's. How light it is, and how it leans along and across. */
+fn woven(a: f32, c: f32, px: f32) -> vec3f {
+  let cord = c / 1.1; let odd = (floor(cord) - 2.0 * floor(floor(cord) * 0.5)) * 3.14159; let x = (fract(cord) - 0.5) * 2.0; let t = a * 3.4 + odd; let clear = 1.0 - smoothstep(0.35, 1.1, px);
+  return vec3f(mix(0.83, (0.58 + 0.50 * (0.5 + 0.5 * sin(t))) * (1.0 - x * x * 0.55) + 0.15, clear), cos(t) * 0.42 * clear, -x * 0.40 * clear);
+}
 @vertex fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> Out {
   let B = beasts[ii]; let q = corner(vi); let m = heldNow(B.seat.x, q.b, q.w); var v = placed(cornerNow(B, q), cornerWas(B, q));
   let coat = unpack4x8unorm(coats[B.seat.y + vi]); v.n = onto(m, vec4f(q.n, 0.0)); v.colour = coat.rgb * coat.rgb; v.rest = q.p; v.uv = vec4f(q.n, q.fur); v.along = q.flow; v.id = vec4u(ii, u32(coat.a * 255.0 + 0.5), 0u, 0u); return v;
 }
 @fragment fn fs(v: Out) -> Surface {
+  let ax = dpdx(v.at); let ay = dpdy(v.at); let rx = dpdx(v.rest); let ry = dpdy(v.rest); /* Millimetres of it to a dot. */ let px = max(length(rx), length(ry)) * 1000.0;
   let B = beasts[v.id.x]; let part = v.id.y; var n = normalize(v.n); let see = normalize(F.eye.xyz - v.at); var c = v.colour; let wet = B.body.x; let r = v.rest; let rn = normalize(v.uv.xyz);
   if (part == 1u) {
     // An eye: a ball with a coloured ring in it and a hole in that, and lids that come over it.
@@ -58,10 +68,29 @@ export const bodyWgsl = (noise: string): string => head(noise) + /* wgsl */ `
   if (part == 5u) { return done(c * (0.85 + 0.3 * smooth2(fine.xz)), 0.22, n, v); }
   if (part == 6u) { return done(c * (0.88 + 0.24 * smooth2(vec2f(fine.z * 0.25, fine.y * 2.0))), 0.36, n, v); }
   if (part == 7u) { let row = fract(fine.y * 0.55 + 0.25 * sin(fine.x * 2.0)); return done(c * (0.72 + 0.4 * smoothstep(0.0, 0.35, row)), 0.52, n, v); }
+  if (part == 9u) { let l = normalize(v.along + vec3f(0.0, 1e-5, 0.0)); let over = normalize(cross(rn, l) + 1e-5); let q = woven(dot(r, l) * 1000.0, dot(r, over) * 1000.0, px); return done(c * q.x * mix(1.0, 0.75, wet), mix(0.80, 0.55, wet), leant(n, l * q.y + over * q.z, ax, ay, rx, ry), v); }
+  if (part == 10u) {
+    // Bright is metal: nickel, brushed the way it was turned. Dark is moulded, with a fine grain.
+    let metal = smoothstep(0.12, 0.25, c.g); let clear = 1.0 - smoothstep(0.15, 0.6, px); let brush = smooth2(vec2f(fine.x * 6.0 + fine.y * 5.0, fine.z * 0.6)) - 0.5; let grain = smooth2(fine.xy * 2.6 + fine.z) - 0.5; let rub = smooth2(fine.xz * 0.11 + 3.0); n = normalize(n + normalize(cross(n, see) + 1e-4) * mix(grain * 0.16, brush * 0.10, metal) * clear);
+    return done(c * mix(1.0 + 0.25 * grain * clear, 0.82 + 0.30 * rub, metal), mix(0.44, 0.19 + 0.10 * rub, metal), n, v);
+  }
+  if (part == 11u) {
+    // The lettered panel. Which side it is on, how high up it and how far along a place is comes in the way that fur would lie. Metres from its foot, below its middle.
+    let q = vec2f(-select(-1.0, 1.0, v.along.x >= 0.0) * v.along.z / 0.99 * LONG * 0.5, (v.along.y + 1.0) * 0.5 * HIGH); let dot_ = px * 0.001;
+    let word = inkOf(0, vec2f(q.x, q.y - ${PANEL.wordUp}) / ${PANEL.word}) * ${PANEL.word}; let name = inkOf(1, vec2f(q.x, q.y - ${PANEL.nameUp}) / ${PANEL.name}) * ${PANEL.name}; let print = inked(min(word, name), dot_);
+    // Close cloth under the print, and a row of stitches all round, 3 mm in.
+    let mm = q * 1000.0; let clear = 1.0 - smoothstep(0.2, 0.6, px); let cloth = 0.96 + 0.16 * sin(mm.x * 9.0) * sin(mm.y * 9.0) * clear; let rim = boxy(q - vec2f(0.0, HIGH * 0.5), vec2f(LONG, HIGH) * 0.5, 0.006); let run = smoothstep(0.30, 0.55, abs(fract((mm.x + mm.y) / 2.8) - 0.5) * 2.0); let sewn = inked(abs(rim + 0.003) - 0.0004, dot_) * mix(0.6, run, clear);
+    return done(mix(mix(c * cloth, WHITE, sewn * 0.35), WHITE * 0.92, print), mix(mix(0.78, 0.36, print), 0.40, wet * 0.6), n, v);
+  }
+  if (part == 12u) {
+    // Tape that throws light back: glass beads in small lozenges, welded round.
+    let w = vec2f(fine.z + fine.y, fine.z - fine.y) / 3.2; let e = min(0.5 - abs(fract(w.x) - 0.5), 0.5 - abs(fract(w.y) - 0.5)); let weld = (1.0 - smoothstep(0.04, 0.10, e)) * (1.0 - smoothstep(0.5, 1.6, px)); return done(c * (0.72 + 0.45 * max(dot(n, see), 0.0)) * (1.0 - 0.38 * weld), 0.30 + 0.2 * weld, n, v);
+  }
+  if (part == 13u) { /* Sewing thread, twisted. */ let twist = 0.5 + 0.5 * sin(dot(r, v.along) * 6200.0 + dot(r, side) * 5200.0); return done(c * mix(0.88, 0.62 + 0.52 * twist, 1.0 - smoothstep(0.15, 0.5, px)), 0.55, n, v); }
   // Fur seen between its tufts, or fur too short or too far off for any: streaks that run the way it lies.
   let s = vec2f(dot(r, side), dot(r, v.along)); let streak = smooth2(s * vec2f(1900.0, 130.0)) * 0.6 + smooth2(s * vec2f(700.0, 60.0) + 31.0) * 0.4; let near = clamp(B.more.z / 260.0, 0.0, 1.0);
   let under = mix(1.0, select(mix(0.94, 0.62, smoothstep(90.0, 300.0, B.more.z)), 0.92, B.seat.w == 1u), B.more.w * smoothstep(0.05, 0.4, v.uv.w)); c *= under * (1.0 + (streak - 0.5) * 0.55 * near); n = normalize(n + normalize(cross(n, see) + 1e-4) * (streak - 0.5) * 0.35 * near);
-  if (B.body.z > 0.0) { c = sheen(c, B.body.z, dot(n, see), r); } c = mix(c, c * c * 0.9 + c * 0.35, wet * 0.7);
+  if (B.body.z > 0.0 && B.seat.w == 1u) { c = sheen(c, B.body.z, dot(n, see), r); } c = mix(c, c * c * 0.9 + c * 0.35, wet * 0.7);
   return done(c, mix(mix(0.90, 0.60, B.body.y), 0.38, wet), n, v);
 }` + SHEEN;
 /** Colours that are only there from some sides: a starling's, a drake's head, a magpie's tail. */
@@ -90,6 +119,8 @@ struct Tuft { v: vec3u, u: f32, w: f32, long: f32, wide: f32, own: f32 };
   } else {
     // Five hairs to a tuft, more to a wide one, each with an end of its own.
     let many = floor(5.0 * clamp(B.more.y, 1.0, 1.8)); let x = (u * 0.5 + 0.5) * many; let hair = floor(x); let e = rnd(vec2f(own * 77.0, hair)); let thick = mix(1.05, 0.55, close) * (1.0 - pow(t, 1.6) * 0.85); if (t > 0.70 + 0.30 * e || abs(fract(x) - 0.5) * 2.0 > thick + 0.25 * (1.0 - close)) { discard; }
+    // A banded hair: pale wool at its foot, a light ring, then a dark end. The mask and the legs, where it is short, have none of it.
+    let band = B.body.z * smoothstep(0.010, 0.026, v.uv.w) * smoothstep(110.0, 320.0, B.more.z); let wool = mix(c, vec3f(0.25, 0.185, 0.125), 0.45); let ring = mix(c * 1.30, vec3f(0.33, 0.215, 0.115), 0.35); let up = t + 0.16 * (e - 0.5) + 0.10 * (own - 0.5); c = mix(c, mix(mix(wool, ring, smoothstep(0.22, 0.38, up)), c * 0.42, smoothstep(0.55, 0.72, up)), band);
     let apart = smoothstep(90.0, 300.0, B.more.z); c *= mix(0.97, mix(mix(0.66, 0.46, close), 1.10, smoothstep(0.0, 0.8, t)) * (0.90 + 0.20 * e) * (0.95 + 0.10 * own), apart);
   }
   c = mix(c, c * c * 0.9 + c * 0.35, wet * 0.7); return done(c, mix(mix(0.90, 0.58, B.body.y), 0.36, wet), n, v);

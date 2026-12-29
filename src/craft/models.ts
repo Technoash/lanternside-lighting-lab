@@ -4,19 +4,20 @@
 import { GLASS, GRIPS, harness, pit as cabinOf } from "./cabin/jet.js";
 import type { Fit } from "./cabin/kit.js";
 import { CRAFT, type CraftKind, type Heli, type Plane } from "../air/craft.js";
+import { airUnit } from "../police/heli.js";
 import { type Grip, sit, type Seat } from "../town/sitters.js";
 import { type Crew, place, type Wear } from "./crew.js";
 import { add, along, between, type Curve, foil, hinge, Joint, type Rib, slab, type Span, STUFF, sub, type V } from "./build.js";
 const DEG = Math.PI / 180;
 /** A lamp: which of the materials above it lights, where, and what it throws. */
-export interface Lamp { mat: "red" | "green" | "clearlamp" | "flash" | "beacon" | "landing" | "tail"; at: V; way?: V }
+export interface Lamp { mat: "red" | "green" | "clearlamp" | "flash" | "beacon" | "landing" | "tail" | "bluelamp"; at: V; way?: V }
 /** Something that turns too fast to be seen: drawn as what the eye makes of it. */
 export interface Blur { joint: string; at: V; axis: V; radius: number; hub: number; blades: number; chord: number }
 /** An instrument screen: its middle, half its size, how far it leans back, and what it shows. */
 export interface Screen { at: V; half: [number, number]; lean: number; shows: number }
 export interface Shape { kind: CraftKind; joints: Joint[]; lamps: Lamp[]; blurs: Blur[]; screens: Screen[]; /** Where vapour and exhaust are left. */ tips: V[]; pipes: { at: V; r: number }[]; paint: V; /** Where the big lamps shine from, height and length, where that is not the wing. */ eye?: [number, number]; /** Where its pilot turned out to have their eyes. */ sees?: V; /** What a ray takes its skin for. */ tone: (mat: string, at: V) => V | null }
-interface Body { z: number[]; w: Curve; top: Curve; low: Curve; mid: Curve; /** 1 is round, less is boxier. */ square?: number; n?: number }
-type Seen = (z: number, y: number, x: number, turn: number) => string | null;
+export interface Body { z: number[]; w: Curve; top: Curve; low: Curve; mid: Curve; /** 1 is round, less is boxier. */ square?: number; n?: number }
+export type Seen = (z: number, y: number, x: number, turn: number) => string | null;
 const ringOf = (b: Body, z: number, inset = 0): V[] => { const n = b.n ?? 40, q = b.square ?? 1, p = (v: number): number => Math.sign(v) * Math.abs(v) ** q, w = along(b.w, z) - inset, m = along(b.mid, z), t = along(b.top, z) - inset, l = along(b.low, z) + inset; return Array.from({ length: n }, (_, k): V => { const a = ((k + 0.5) / n) * Math.PI * 2 - Math.PI / 2, s = p(Math.sin(a)); return [p(Math.cos(a)) * Math.max(0.004, w), m + (s > 0 ? t - m : m - l) * s, z]; }); };
 /** A body through its curves. `inset`: that much smaller, and seen from inside. */
 function body(j: Joint, b: Body, mat: Seen, inset = 0, caps: [boolean, boolean] = [true, true], cap = "hull"): void {
@@ -221,4 +222,5 @@ function drone(): Shape {
   const lamps: Lamp[] = [{ mat: "red", at: [-0.105, -0.010, -0.098] }, { mat: "red", at: [0.105, -0.010, -0.098] }, { mat: "green", at: [-0.105, -0.010, 0.098] }, { mat: "green", at: [0.105, -0.010, 0.098] }, { mat: "flash", at: [0, 0.030, 0.075] }]; for (const l of lamps) hull.pebble(l.mat, l.at, [0.004, 0.003, 0.004], 8);
   return finish("drone", all, { lamps, blurs, screens: [], tips: [], pipes: [], paint: [0.42, 0.43, 0.44] });
 }
-export const shapeOf = (kind: CraftKind, c: Crew | null = null): Shape => (kind === "light" ? light(c) : kind === "heli" ? heli(c) : kind === "jet" ? jet(c) : kind === "drone" ? drone() : transport(kind, c));
+export const shapeOf = (kind: CraftKind, c: Crew | null = null): Shape => (kind === "light" ? light(c) : kind === "heli" ? heli(c) : kind === "jet" ? jet(c) : kind === "drone" ? drone() : kind === "police" ? airUnit(c) : transport(kind, c));
+/** For the force's helicopter (police/heli.ts), which is put together the same way. */ export { blades, body, crewed, dash, finish, fitIn, jambs, lampOn, ringOf, seat, steps, wall };

@@ -4,7 +4,7 @@ import * as THREE from "three";
 import { MeshBVH } from "three-mesh-bvh";
 import { type Around, type CraftKind, type Hands, HELPS, KINDS, type HeliFlight, type PlaneFlight, type QuadFlight, still } from "../air/index.js";
 import type { Ground } from "../air/wheels.js";
-import { Aircraft } from "../craft/aircraft.js";
+import { Aircraft } from "../craft/aircraft.js"; import { AirUnit } from "../police/airunit.js";
 import type { V } from "../craft/build.js";
 import { Vapour } from "../craft/vapour.js";
 import { Remote } from "../craft/remote.js";
@@ -25,8 +25,8 @@ import type { Aloft, Warn } from "./hud/air.js";
 import type { PadButton } from "./pad.js";
 export type From = "ground" | "approach" | "high";
 export const LOOKS = { chase: "Behind", cockpit: "Cockpit", wing: "By the wing", tower: "From the ground", pass: "Going by" } as const; type Look = keyof typeof LOOKS;
-export const NAMES: Record<CraftKind, string> = { light: "Light plane", heli: "Helicopter", drone: "Drone", jet: "Military jet", airliner: "Airliner", freighter: "Freighter" };
-/** Those that start from where the player stands, and not from the runway. */ export const CRAFT_NEAR = new Set<CraftKind>(["heli", "drone"]);
+export const NAMES: Record<CraftKind, string> = { light: "Light plane", heli: "Helicopter", drone: "Drone", jet: "Military jet", airliner: "Airliner", freighter: "Freighter", police: "Police helicopter" };
+/** Those that start from where the player stands, and not from the runway. */ export const CRAFT_NEAR = new Set<CraftKind>(["heli", "drone", "police"]);
 const DOWN = new THREE.Vector3(0, -1, 0), UP = new THREE.Vector3(0, 1, 0), O = new THREE.Vector3(), D = new THREE.Vector3(), E = new THREE.Vector3(), Q = new THREE.Quaternion(), T = new THREE.Quaternion(); const KT = 1.944, FT = 3.281;
 const near = (k: number, dt: number): number => 1 - Math.exp(-dt * k);
 export class Flying {
@@ -38,7 +38,7 @@ export class Flying {
   }
   private get plane(): PlaneFlight | null { const f = this.now?.flight; return f?.type === "plane" ? (f as PlaneFlight) : null; }
   private get quad(): QuadFlight | null { const f = this.now?.flight; return f?.type === "quad" ? (f as QuadFlight) : null; }
-  private build(kind: CraftKind): Aircraft { let a = this.fleet.get(kind); if (!a) { a = new Aircraft(this.v, kind); this.fleet.set(kind, a); this.v.roots.keep(a.root); this.v.addGlass(a.glass); } return a; }
+  private build(kind: CraftKind): Aircraft { let a = this.fleet.get(kind); if (!a) { a = kind === "police" ? new AirUnit(this.v) : new Aircraft(this.v, kind); this.fleet.set(kind, a); this.v.roots.keep(a.root); this.v.addGlass(a.glass); } return a; }
   private lay(): Field { if (!this.field) { this.vapour = new Vapour(this.v); this.v.addGlass(this.vapour.group); this.field = new Field(this.v, this.town); this.v.roots.keep(this.field.root); } return this.field; }
   /** Into one of them, wherever it starts from. `at`: where the player is. */
   start(kind: CraftKind, from: From = this.from, at: THREE.Vector3 = this.pilot): void {
@@ -91,7 +91,7 @@ export class Flying {
       case "KeyG": if (p?.spec.type === "plane" && p.spec.retracts) { p.gearDown = !p.gearDown; say(p.gearDown ? "Wheels down" : "Wheels up"); } return true; case "KeyZ": case "KeyX": if (p) { p.stage = Math.max(0, Math.min(p.spec.stages.length - 1, p.stage + (code === "KeyX" ? 1 : -1))); say(p.stage ? `Flaps ${p.stage} of ${p.spec.stages.length - 1}` : "Flaps up"); } return true;
       case "KeyB": if (p && (p.spec.brakeDrag > 0)) { p.airbrake = !p.airbrake; say(p.airbrake ? "Airbrakes out" : "Airbrakes in"); } return true; case "KeyT": { if (f.now.ground) return true; const on = f.toggleHold(); say(on ? `Holding ${Math.round(f.now.height * FT)} ft, ${this.compass(f.now.heading)}°, ${Math.round(f.now.dial * KT)} kt` : "You have it"); return true; }
       case "KeyP": if (this.quad) { this.key("KeyN"); return true; } f.help = HELPS[(HELPS.indexOf(f.help) + 1) % 3]!; say({ some: "Help: light. It stays as you leave it, whichever way up, and goes as far as the aircraft can", full: "Help: full. It levels itself, leans only so far and won't stall", none: "Help: none. Your hands are on the controls themselves" }[f.help]); return true; case "KeyN": if (this.quad) { this.quad.acro = !this.quad.acro; this.cut(); say(this.quad.acro ? "Acrobatic: the arrows tip it over and over, W and S are the motors, and nothing is held" : "Steady: let go and it stops"); } return true;
-      case "KeyV": this.turnTo(1); return true; case "KeyR": this.again(); return true; case "KeyL": a.beam = !a.beam; say(a.beam ? "Landing lights on" : "Landing lights off"); return true; case "KeyJ": this.onLeave(); return true;
+      case "KeyV": this.turnTo(1); return true; case "KeyR": this.again(); return true; case "KeyL": if (a instanceof AirUnit) { a.search = !a.search; say(a.search ? "Searchlight on: it follows where you look" : "Searchlight off"); return true; } a.beam = !a.beam; say(a.beam ? "Landing lights on" : "Landing lights off"); return true; case "KeyJ": this.onLeave(); return true;
     } return false;
   }
   press(b: PadButton): boolean { const k = ({ b: "KeyV", x: this.quad ? "KeyN" : "KeyG", y: "KeyJ", up: "KeyZ", down: "KeyX", left: "KeyB", right: "KeyT", view: "KeyR", rs: "KeyP" } as Partial<Record<PadButton, string>>)[b]; if (k) this.key(k); return b !== "menu"; }
@@ -104,9 +104,11 @@ export class Flying {
     // The others are put on the apron one at a time, and only once somebody is about to see them.
     if (near_ && this.now && this.time > 1.5) for (const k of KINDS) if (k !== "drone" && k !== this.now.kind && !this.fleet.has(k)) { this.stand(this.build(k)); this.time = 0.6; break; }
     for (const [k, n] of this.parked) { const a = this.fleet.get(k)!; a.dark = this.dark * 0.3; if (n < 3) { a.pose(0); a.commit(n === 0); this.parked.set(k, n + 1); } }
-    const a = this.now; if (!a) return; if (dt > 0) { a.flight.step(dt, this.read(dt), this.around(dt)); this.touch(a); } a.dark = this.dark; a.wet += (Math.max(this.v.settings.rain * 0.8, Math.min(1, a.flight.now.cloud * 1.4)) - a.wet) * near(a.wet < 0.1 ? 1.2 : 0.4, dt); a.pose(dt); a.commit(first); if (dt > 0) this.vapour?.step(dt, a, this.v.settings.rain);
+    const a = this.now; if (!a) return; if (dt > 0) { a.flight.step(dt, this.read(dt), this.around(dt)); this.touch(a); } a.dark = this.dark; a.wet += (Math.max(this.v.settings.rain * 0.8, Math.min(1, a.flight.now.cloud * 1.4)) - a.wet) * near(a.wet < 0.1 ? 1.2 : 0.4, dt); if (a instanceof AirUnit) this.point(a, cam); a.pose(dt); a.commit(first); if (dt > 0) this.vapour?.step(dt, a, this.v.settings.rain);
     if (a.flight.over) { if (!this.ended) this.onEnd(a.flight.over); this.ended += dt; } this.film(dt, cam, a);
   }
+  /** The police one's lamp and camera look at what the middle of the picture is on; from where it is watched from outside, ahead and down. */
+  private point(a: AirUnit, cam: THREE.PerspectiveCamera): void { a.aimed = this.look === "chase" || this.look === "cockpit"; if (!a.aimed) return; const d = cam.getWorldDirection(new THREE.Vector3()), from = cam.position.clone().addScaledVector(d, this.look === "chase" ? a.flight.spec.size * 1.6 + 4 : 3), h = this.town.cast(from, d, 400), sea = d.y < -0.01 ? from.y / -d.y : 1e9; a.target.copy(from).addScaledVector(d, Math.min(h?.distance ?? 400, sea, 400)); }
   /** Walls, trees, wires and sheds: every corner is felt along the way it has come since the last frame. */
   private touch(a: Aircraft): void {
     const f = a.flight, b = f.body, list = f.spec.corners, low = f.now.over < 90, p: V = [0, 0, 0]; list.forEach((c, i) => { b.place(p, c.at); const was = this.was[i]; if (!was) { this.was[i] = new THREE.Vector3(...p); return; } if (low) { D.set(p[0] - was.x, p[1] - was.y, p[2] - was.z); const l = D.length(); if (l > 1e-4 && l < 40) { D.divideScalar(l); const h = this.town.block(was, D, l + 0.02, true), into = h ? -(h.normal.x * D.x + h.normal.y * D.y + h.normal.z * D.z) : 0; if (h && Math.abs(h.normal.y) < 0.8) { const n: V = into >= 0 ? [h.normal.x, h.normal.y, h.normal.z] : [-h.normal.x, -h.normal.y, -h.normal.z]; f.strike(c.at, n, Math.max(0.01, (l - h.distance) * Math.abs(into))); b.place(p, c.at); } const s = this.field?.inside(p); if (s) { f.strike(c.at, s.n, s.deep); b.place(p, c.at); } } } was.set(p[0], p[1], p[2]); });
