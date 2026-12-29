@@ -3,10 +3,11 @@
 // vertex tint), and the drawn surface averages to the same.
 import { weaveCode } from "../engine/gpu/fabric.wgsl.js";
 export type Detail = "none" | "asphalt" | "paving" | "brick" | "grass" | "rough" | "wood" | "tiles";
-export interface SurfaceSpec { colour: [number, number, number]; roughness: number; metalness: number; detail: Detail; metres: number; class: number; /** Drawn from behind as well. */ both?: boolean; /** 1: rain wets it. 2: skin. 3: cloth. 4: an eye. 5: a lawn, with blades on it. 6: leaves. 7: water. 8: lettering. */ more?: number; car?: number[] }
+export interface SurfaceSpec { colour: [number, number, number]; roughness: number; metalness: number; detail: Detail; metres: number; class: number; /** Drawn from behind as well. */ both?: boolean; /** 1: rain wets it. 2: skin. 3: cloth. 4: an eye. 5: a lawn, with blades on it. 6: leaves. 7: water. 8: lettering. 9: fields and woods beyond the town. 19: what stands in them. */ more?: number; car?: number[] }
 /** What a ray does on a triangle: the low bits of the packed triangle's class. */
 export const CLASS = { plain: 0, leaf: 1, glow: 2, window: 3, painted: 4 } as const;
 const s = (colour: [number, number, number], roughness: number, detail: Detail = "none", metres = 2, cls: number = CLASS.plain, metalness = 0): SurfaceSpec => ({ colour, roughness, metalness, detail, metres, class: cls });
+/** How far off trees and hedges out in the country have shrunk away (wayside.ts). */ export const WAYSIDE = 1500;
 const TABLE: Record<string, SurfaceSpec> = {
   asphalt: s([0.115, 0.115, 0.12], 0.95, "asphalt", 1.7), paving: s([0.42, 0.4, 0.37], 0.9, "paving", 2.4), concrete: s([0.5, 0.48, 0.45], 0.9, "rough", 3),
   grass: s([0.13, 0.19, 0.06], 1, "grass", 3), brick: s([0.42, 0.24, 0.17], 0.95, "brick", 2.1), plaster: s([0.72, 0.7, 0.66], 0.95, "rough", 3),
@@ -21,7 +22,7 @@ const TABLE: Record<string, SurfaceSpec> = {
 };
 // Extra materials for towns that are not in this repository.
 Object.assign(TABLE, {
-  "asphalt-worn": TABLE.asphalt, land: s([1, 1, 1], 1, "grass", 3), hedge: s([1, 1, 1], 1, "grass", 1.1), flags: s([0.44, 0.42, 0.38], 0.9, "paving", 1.8), cobbles: TABLE.setts, decking: s([0.4, 0.31, 0.22], 0.85, "wood", 1.2), "metal.bare": s([0.56, 0.55, 0.53], 0.42, "none", 1, CLASS.plain, 1),
+  wayside: { ...s([0.05, 0.07, 0.02], 0.9, "grass", 3), more: 19, car: [WAYSIDE, 0, 0, 0] }, country: { ...s([0.42, 0.35, 0.24], 1, "grass", 3), more: 9 }, "asphalt-worn": TABLE.asphalt, land: s([1, 1, 1], 1, "grass", 3), hedge: s([1, 1, 1], 1, "grass", 1.1), flags: s([0.44, 0.42, 0.38], 0.9, "paving", 1.8), cobbles: TABLE.setts, decking: s([0.4, 0.31, 0.22], 0.85, "wood", 1.2), "metal.bare": s([0.56, 0.55, 0.53], 0.42, "none", 1, CLASS.plain, 1),
   "furniture.bark": s([0.9, 0.9, 0.9], 1, "rough", 1.2), "furniture.frond": s([0.5, 0.6, 0.4], 0.9, "grass", 1.1), "interiors.ceiling": s([0.8, 0.79, 0.76], 0.95), "interiors.cloth": s([0.9, 0.9, 0.9], 0.95, "rough", 0.6), "signage.face": s([1, 1, 1], 0.6), "high-street.fabric": s([1, 1, 1], 0.9, "rough", 0.8),
 } satisfies Record<string, SurfaceSpec | undefined>);
 // Walls have an inside too: from a room whose lining stops short, you see the back of the bricks and not the street.

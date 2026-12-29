@@ -67,12 +67,12 @@ fn onScreen(p: vec3f) -> vec4f { return F.stillVP * vec4f(p, 1.0); }
   var v: Out; let d = drops[i * 2u]; v.kind = d.w; v.light = drops[i * 2u + 1u]; v.clip = vec4f(0.0, 0.0, -1.0, 1.0); if (d.w < 0.5 || v.light.a <= 0.0) { return v; }
   let at = vec2f(f32(k & 1u), f32(k >> 1u)); let away = distance(d.xyz, F.eye.xyz); let px = 2.0 * away / (abs(F.stillVP[1].y) * F.size.w); v.far = away; v.at = at * 2.0 - 1.0;
   if (d.w < 1.5) { // As long as it falls while the shutter is open.
-    let run = vec3f(F.wind.x * 0.55, -7.8, F.wind.z * 0.55) / 45.0; let side = normalize(cross(run, F.eye.xyz - d.xyz)); let wide = max(0.0022, px * 0.75); v.light.a *= saturate(0.0022 / wide) * 0.42 + 0.06; let c = onScreen(d.xyz - run * at.y + side * wide * v.at.x); v.clip = vec4f(c.x, c.y, (c.z + c.w) * 0.5, c.w); return v;
+    let run = vec3f(F.wind.x * 0.55, -7.8, F.wind.z * 0.55) / 45.0; let side = normalize(cross(run, F.eye.xyz - d.xyz)); let wide = max(0.0022, px * 0.75); v.light.a *= saturate(0.0022 / wide) * 0.42 + 0.06; let c = onScreen(d.xyz - run * at.y + side * wide * v.at.x); v.clip = vec4f(c.x, c.y, F.lens.x, c.w); return v;
   }
-  let age = d.w - 2.0; let to = normalize(F.eye.xyz - d.xyz); let side = normalize(cross(vec3f(0.0, 1.0, 0.0), to)); let size = max(0.045, px * 2.5); let c = onScreen(d.xyz + side * v.at.x * size + vec3f(0.0, at.y * size * 1.2, 0.0)); v.clip = vec4f(c.x, c.y, (c.z + c.w) * 0.5, c.w); v.at.y = at.y; v.kind += 4.0 * f32(i % 97u); return v;
+  let age = d.w - 2.0; let to = normalize(F.eye.xyz - d.xyz); let side = normalize(cross(vec3f(0.0, 1.0, 0.0), to)); let size = max(0.045, px * 2.5); let c = onScreen(d.xyz + side * v.at.x * size + vec3f(0.0, at.y * size * 1.2, 0.0)); v.clip = vec4f(c.x, c.y, F.lens.x, c.w); v.at.y = at.y; v.kind += 4.0 * f32(i % 97u); return v;
 }
 @fragment fn fs(v: Out) -> @location(0) vec4f {
-  let p = vec2i(i32(v.clip.x / F.size.z * F.size.x), i32((1.0 - v.clip.y / F.size.w) * F.size.y)); let z = textureLoad(gDepth, clamp(p, vec2i(0), vec2i(F.size.xy) - 1), 0); if (z < 1.0 && viewDepthOf(z) < v.far * 0.93 - 0.06) { discard; }
+  let p = vec2i(i32(v.clip.x / F.size.z * F.size.x), i32((1.0 - v.clip.y / F.size.w) * F.size.y)); let z = textureLoad(gDepth, clamp(p, vec2i(0), vec2i(F.size.xy) - 1), 0); if (z > 0.0 && viewDepthOf(z) < v.far * 0.93 - 0.06) { discard; }
   var a = v.light.a; if (v.kind < 1.5) { a *= (1.0 - v.at.x * v.at.x) * smoothstep(-1.0, -0.2, v.at.y) * smoothstep(1.0, 0.6, v.at.y); }
   else { // No two alike: how many beads are thrown up, how far and how big.
     let who = floor((v.kind - 2.0) / 4.0); let age = v.kind - 2.0 - 4.0 * who; var hit = 0.0; for (var i = 0; i < 5; i++) { let r = fract(vec3f(who, who + 31.0, who + 67.0) * vec3f(0.6180, 0.7549, 0.5698) + f32(i) * vec3f(0.3820, 0.2451, 0.7237)); let q = vec2f((r.x * 2.0 - 1.0) * age, (0.20 + 0.75 * r.y) * 4.0 * age * (1.0 - age)); let big = 0.05 + 0.08 * r.z * r.z; let e = (v.at - q) * vec2f(1.0, 0.7); hit = max(hit, (1.0 - smoothstep(big * 0.4, big, length(e))) * step(0.25, r.z)); } a *= hit * 0.65; }

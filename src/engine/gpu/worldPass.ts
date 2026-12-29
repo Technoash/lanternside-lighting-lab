@@ -22,13 +22,15 @@ export class WorldPass {
   private readonly frustum = new THREE.Frustum(); private readonly vp = new THREE.Matrix4(); private readonly schedule: GPUTexture; private readonly scheduleView: GPUTextureView; private scheduleVersion = -1;
   constructor(gpu: Gpu, private readonly frame: GPUBuffer, private readonly scheduleTexture: THREE.DataTexture, /** What keeps rain off (rain.ts). */ private readonly top: GPUBuffer) {
     const d = (this.device = gpu.device), both = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
-    this.world = new Binds(d, ["F", "matrices<array<mat4x4f>", "materials<array<Material>", "tex:schedule", "array:details", "samp:rich", "tex:leafMap", "samp:repeated", "tex:letters", "top<array<f32>", "tex:seaMap", "tex:shoreMap"], both); this.glassBinds = new Binds(d, ["F", "matrices<array<mat4x4f>", "depth:gDepth", "tex:skyMap", "samp:skySamp", "probes<array<vec2u>", "top<array<f32>"], both);
+    this.world = new Binds(d, ["F", "matrices<array<mat4x4f>", "materials<array<Material>", "tex:schedule", "array:details", "samp:rich", "tex:leafMap", "samp:repeated", "tex:letters", "top<array<f32>", "tex:seaMap", "tex:shoreMap", "tex:lands", "samp:clamped"], both); this.glassBinds = new Binds(d, ["F", "matrices<array<mat4x4f>", "depth:gDepth", "tex:skyMap", "samp:skySamp", "probes<array<vec2u>", "top<array<f32>"], both);
     this.matrices = this.table_(this.capacity * 64); this.materials = this.table_(this.table.byteLength);
     const s = scheduleTexture.image; this.schedule = d.createTexture({ size: [s.width, s.height], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }); this.scheduleView = this.schedule.createView();
     const list = detailLayers(); this.layerOf = new Map(list.map((t, i) => [t, i])); this.details = this.upload(list.map((t) => t.image as HTMLCanvasElement), "rgba8unorm-srgb", list.map((t) => t.userData.bytes as Uint8ClampedArray)).createView({ dimension: "2d-array" }); this.leaf = this.cutOut(sprays()).createView(); this.lettersView = this.leaf;
-    const linear = { magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", addressModeU: "repeat", addressModeV: "repeat" } as const; this.rich = d.createSampler({ ...linear, maxAnisotropy: 16 }); this.repeated = d.createSampler(linear);
+    const linear = { magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", addressModeU: "repeat", addressModeV: "repeat" } as const; this.rich = d.createSampler({ ...linear, maxAnisotropy: 16 }); this.repeated = d.createSampler(linear); this.clamped = d.createSampler({ magFilter: "linear", minFilter: "linear" }); this.lands = this.leaf;
   }
   /** Where the waves are (seaPass.ts). */ sea: Record<string, GPUTextureView> = {};
+  /** The country's map (town/country.ts), once there is one. */ private lands: GPUTextureView; private readonly clamped: GPUSampler;
+  setLands(m: { side: number; data: Float32Array }): void { const h = new Uint16Array(m.data.length); for (let i = 0; i < h.length; i++) h[i] = THREE.DataUtils.toHalfFloat(m.data[i]!); const t = this.device.createTexture({ size: [m.side, m.side], format: "rgba16float", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }); this.device.queue.writeTexture({ texture: t }, h, { bytesPerRow: m.side * 8 }, [m.side, m.side]); this.lands = t.createView(); }
   setLetters(c: HTMLCanvasElement): void { this.lettersView = this.upload([c], "rgba8unorm").createView(); }
   private table_(size: number): GPUBuffer { return this.device.createBuffer({ size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST }); }
   get scheduleTable(): GPUTextureView { return this.scheduleView; }
@@ -79,11 +81,11 @@ export class WorldPass {
     s.buffers[0] = { buffer: p.now, offset: at }; s.buffers[2] = { buffer: p.before, offset: at }; s.buffers[3] = { buffer: p.rest, offset: at }; return s;
   }
   private pipeline(shape: Shape, m: THREE.MeshStandardMaterial, moves: boolean, shell = 0): GPURenderPipeline {
-    const f = surfaceOf(m), o = { leaf: f.leaf, detail: f.detail !== null, moves, posed: shape.key === "posed", both: m.side === THREE.DoubleSide, shell }, key = `${shape.key}|${shell}|${o.leaf}${o.detail}${moves}${m.side}${m.polygonOffset}`; let p = this.pipelines.get(key); if (p) return p;
+    const f = surfaceOf(m), o = { leaf: f.leaf, detail: f.detail !== null, moves, posed: shape.key === "posed", both: m.side === THREE.DoubleSide, over: m.polygonOffset, shell }, key = `${shape.key}|${shell}|${o.leaf}${o.detail}${moves}${m.side}${m.polygonOffset}`; let p = this.pipelines.get(key); if (p) return p;
     const module = this.device.createShaderModule({ label: "world", code: `${this.world.wgsl}${worldWgsl(o)}` });
     p = this.device.createRenderPipeline({ label: "world", layout: this.world.layout, vertex: { module, buffers: o.leaf || o.posed ? shape.layouts : shape.layouts.slice(0, 3) }, fragment: { module, targets: [{ format: "rgba8unorm" }, { format: "rgba16float" }] },
       // The picture is drawn bottom row first, so what winds one way in the world winds the other way here.
-      primitive: { topology: "triangle-list", frontFace: "cw", cullMode: m.side === THREE.DoubleSide ? "none" : "back" }, depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "less-equal", ...(m.polygonOffset && { depthBias: m.polygonOffsetUnits, depthBiasSlopeScale: m.polygonOffsetFactor }) } });
+      primitive: { topology: "triangle-list", frontFace: "cw", cullMode: m.side === THREE.DoubleSide ? "none" : "back" }, depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater-equal", ...(m.polygonOffset && { depthBias: -m.polygonOffsetUnits, depthBiasSlopeScale: -m.polygonOffsetFactor }) } });
     this.pipelines.set(key, p); this.order.set(p, this.order.size); return p;
   }
   private slot(m: THREE.Material): number { let i = this.slots.get(m); if (i === undefined) { i = this.slots.size; if (i >= MATERIALS) throw new Error("more materials than the table holds: raise MATERIALS"); this.slots.set(m, i); } return i; }
@@ -126,7 +128,7 @@ export class WorldPass {
     this.drawn.calls++; this.drawn.triangles += (s.count / 3) * copies;
   }
   render(pass: GPURenderPassEncoder): void {
-    this.drawn.calls = this.drawn.triangles = 0; pass.setBindGroup(0, this.world.with({ F: this.frame, matrices: this.matrices, materials: this.materials, schedule: this.scheduleView, details: this.details, rich: this.rich, leafMap: this.leaf, repeated: this.repeated, letters: this.lettersView, top: this.top, ...this.sea })); let was: GPURenderPipeline | null = null;
+    this.drawn.calls = this.drawn.triangles = 0; pass.setBindGroup(0, this.world.with({ F: this.frame, matrices: this.matrices, materials: this.materials, schedule: this.scheduleView, details: this.details, rich: this.rich, leafMap: this.leaf, repeated: this.repeated, letters: this.lettersView, top: this.top, lands: this.lands, clamped: this.clamped, ...this.sea })); let was: GPURenderPipeline | null = null;
     for (const d of this.draws) { if (d.pipeline !== was) pass.setPipeline((was = d.pipeline)); this.one(pass, d.shape, d.first, d.copies, d.shape.key === "posed" ? 4 : d.shape.buffers.length > 3 && surfaceOf(d.mesh.material as THREE.Material).leaf ? 4 : 3); }
   }
   private glassPipeline: GPURenderPipeline | null = null;

@@ -23,7 +23,7 @@ export class LightField {
   private readonly data: Float32Array;
   readonly table: RawTexture; readonly grid: RawTexture;
   private readonly schedule = new THREE.DataTexture(new Uint8Array(256 * 8 * 4), 256, 8);
-  private last = "";
+  private last = ""; /** Goes up when a lamp comes on or goes off. */ version = 0;
   constructor(renderer: THREE.WebGLRenderer, lamps: LampSpec[]) {
     const seen = new Map<string, Light>();
     for (const l of lamps) {
@@ -53,7 +53,7 @@ export class LightField {
   }
   /** Which lamps and windows are lit now: the game's own schedule, asked again when the clock has moved. */
   setTime(hour: number, elevation: number): void {
-    const key = `${hour.toFixed(2)}|${elevation.toFixed(1)}`; if (key === this.last) return; this.last = key;
+    const key = `${hour.toFixed(2)}|${elevation.toFixed(1)}`; if (key === this.last) return; this.last = key; this.version++;
     const c = new THREE.Color();
     this.lights.forEach((l, i) => {
       const s = KIND[l.kind]!, on = lampLevel(l.kind, l.random, elevation, hour) * s.power * l.k, o = i * 12;
@@ -65,6 +65,11 @@ export class LightField {
     KINDS.forEach((k, r) => { for (let i = 0; i < 256; i++) d[(r * 256 + i) * 4] = Math.round(255 * lampLevel(k, i / 255, elevation, hour)); });
     for (let i = 0; i < 256; i++) d[(6 * 256 + i) * 4] = Math.round(255 * litShare(i / 255, hour));
     this.schedule.needsUpdate = true;
+  }
+  /** The lamps out of doors as points for the night from the air (gpu/points.ts), eight numbers each; and \`homes\`, a lamp or a window apiece. */
+  far(homes: { x: number; y: number; z: number }[], elevation: number, hour: number): { data: Float32Array<ArrayBuffer>; count: number } {
+    const data = new Float32Array((this.lights.length + homes.length) * 8); let n = 0; this.lights.forEach((l, i) => { if (l.kind === "interior" || l.kind === "always") return; const o = i * 12, k = l.kind === "street" ? 0.26 : 0.16; if (this.data[o + 4]! + this.data[o + 5]! < 0.02) return; data.set([l.p.x, l.p.y, l.p.z, l.kind === "street" ? 1 : 0.3, this.data[o + 4]! * k, this.data[o + 5]! * k, this.data[o + 6]! * k, 220], n++ * 8); });
+    homes.forEach((h, i) => { const r = (i * 0.61803399) % 1, street = i % 3 === 0, on = lampLevel(street ? "street" : "porch", r, elevation, hour) * (street ? 9 : 2); if (on > 0.02) data.set([h.x, h.y + (street ? 6 : 2.6), h.z, street ? 1 : 0, on, on * (street && r > 0.4 ? 0.78 : 0.6), on * (street && r > 0.4 ? 0.52 : 0.27), 120], n++ * 8); }); return { data, count: n };
   }
   setDynamic(list: DynamicLight[]): void {
     const u = this.uniforms; u.dynCount!.value = Math.min(MAX_DYNAMIC, list.length);

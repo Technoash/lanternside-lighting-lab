@@ -1,6 +1,8 @@
 // The streamed town: tiles arrive nearest first, are drawn, traced and collided
 // with, and are given back when they fall out of range.
 import type { Waters } from "./water.js";
+import { Wayside } from "./wayside.js";
+import { Country } from "./country.js";
 import * as THREE from "three";
 import { MeshBVH } from "three-mesh-bvh";
 import type { Placed, RayScene } from "../engine/rays/rayScene.js";
@@ -17,6 +19,8 @@ interface Proto { near: Part[]; quant: Built["quant"]; placed: Placed | null; ra
 /** Lanternside's tiles, 100 m, lettered from its west edge; another world says its own in its manifest. */
 const GRID = { x0: -400, z0: -400, size: 100, nx: 8, nz: 8 };
 
+/** Tiles held at once: more than either of these towns has, and as many as the rays' tables have room for. */
+const KEPT = 72;
 export class Town {
   private readonly grid: typeof GRID;
   /** The tile a place is in. */
@@ -54,14 +58,11 @@ export class Town {
     m = { rays: c[0]!, maps: c[1]! }; this.materials.set("~decal", m); return m;
   }
   private geometry(p: Part, q: Built["quant"]): THREE.BufferGeometry {
-    const g = new THREE.BufferGeometry(), u16 = new THREE.InterleavedBuffer(new Uint16Array(p.vertices.buffer), 8), i8 = new THREE.InterleavedBuffer(new Int8Array(p.vertices.buffer), 16);
-    void i8; g.setAttribute("position", new THREE.InterleavedBufferAttribute(u16, 3, 0, true));
-    const n = p.vertices.length / 16, nrm = new Int8Array(n * 4), tint = new Uint8Array(n * 4), s = new Int8Array(p.vertices.buffer), i16 = new Int16Array(p.vertices.buffer);
-    for (let v = 0; v < n; v++) { let x = s[v * 16 + 6]! / 127, y = s[v * 16 + 7]! / 127; const z = 1 - Math.abs(x) - Math.abs(y); if (z < 0) [x, y] = [(1 - Math.abs(y)) * (x >= 0 ? 1 : -1), (1 - Math.abs(x)) * (y >= 0 ? 1 : -1)]; const l = Math.hypot(x, y, z) || 1; nrm[v * 4] = (x / l) * 127; nrm[v * 4 + 1] = (y / l) * 127; nrm[v * 4 + 2] = (z / l) * 127; for (let k = 0; k < 3; k++) tint[v * 4 + k] = p.vertices[v * 16 + 8 + k]!; }
-    g.setAttribute("normal", new THREE.BufferAttribute(nrm, 4, true)); g.setAttribute("tint", new THREE.BufferAttribute(tint, 4, true));
-    if (specOf(p.mat).class === 1) { const uv = new Float32Array(n * 2); for (let v = 0; v < n; v++) { uv[v * 2] = i16[v * 8 + 6]! / 1024; uv[v * 2 + 1] = i16[v * 8 + 7]! / 1024; } g.setAttribute("leafUv", new THREE.BufferAttribute(uv, 2)); }
+    const g = new THREE.BufferGeometry(), u16 = new THREE.InterleavedBuffer(new Uint16Array(p.vertices.buffer), 8);
+    g.setAttribute("position", new THREE.InterleavedBufferAttribute(u16, 3, 0, true)); const n = p.vertices.length / 16, w = p.shown!;
+    g.setAttribute("normal", new THREE.BufferAttribute(w.normal, 4, true)); g.setAttribute("tint", new THREE.BufferAttribute(w.tint, 4, true)); if (w.leafUv) g.setAttribute("leafUv", new THREE.BufferAttribute(w.leafUv, 2));
     g.setIndex(new THREE.BufferAttribute(n < 65536 ? new Uint16Array(p.index) : p.index, 1));
-    g.boundingBox = new THREE.Box3().setFromBufferAttribute(g.getAttribute("position") as THREE.BufferAttribute); g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere()); void q; return g;
+    g.boundingBox = new THREE.Box3(new THREE.Vector3(...w.min), new THREE.Vector3(...w.max)); g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere()); void q; return g;
   }
   /** Quantised positions reach world space through the mesh's own matrix; normals must not be stretched by it, so they are pre-scaled there. */
   private mesh(p: Part, q: Built["quant"], pair: { rays: THREE.Material; maps: THREE.Material }): THREE.Mesh {
@@ -89,7 +90,14 @@ export class Town {
       this.protos.push({ near: b.parts, quant: b.quant, placed: b.structure ? (slots?.[traced.indexOf(b)] ?? null) : null, radius, at, sets: [{ meshes: instanced(b), from: 0, to: Math.min(swap, reach) }, ...(back ? [{ meshes: instanced(back), from: swap, to: reach }] : [])] });
     });
   }
-  async loadFar(): Promise<void> { const s = this.manifest.far, [b] = await this.ask({ url: this.url(s.file), key: s.hash, packs: [{ spec: s, rays: false }], collide: false }); for (const p of b!.parts) this.root.add(this.mesh(p, b!.quant, this.material(p.mat))); }
+  /** The land beyond the tiles, to the horizon. */ country: Country | null = null;
+  wayside: Wayside | null = null;
+  async loadFar(inland: [number, number] | null = null, bed?: (x: number, z: number) => number | null): Promise<void> {
+    const s = this.manifest.far, [b] = await this.ask({ url: this.url(s.file), key: s.hash, packs: [{ spec: s, rays: false }], collide: false }), g = this.grid, c = (this.country = new Country({ parts: b!.parts, quant: b!.quant, town: [g.x0, g.z0, g.x0 + g.nx * g.size, g.z0 + g.nz * g.size], inland, ...(bed && { bed }) }));
+    for (const p of b!.parts) if (!/^(grass|land|sand)$/.test(p.mat)) this.root.add(this.mesh(p, b!.quant, this.material(p.mat)));
+    Object.assign(specOf("country"), { colour: c.sand, car: [...c.map.at, 0] }); const pair = this.material("country"); for (const shape of c.geometry) { const m = new THREE.Mesh(shape, pair[this.mode]); m.userData.pair = pair; m.matrixAutoUpdate = false; m.receiveShadow = true; m.renderOrder = 1; /* last: its colour is dear to work out, and from a street nearly all of it is hidden */ this.drawn.add(m); this.root.add(m); }
+    this.wayside = new Wayside(c, (m) => this.material(m)); for (const m of this.wayside.meshes) { this.drawn.add(m); this.root.add(m); }
+  }
 
   private async load(spec: TileSpec): Promise<void> {
     this.pending.add(spec.name); const extra = this.extras.get(spec.name);
@@ -117,10 +125,11 @@ export class Town {
   private distance(s: TileSpec, p: THREE.Vector3): number { const dx = Math.max(s.min[0]! - p.x, 0, p.x - s.min[0]! - s.size[0]!), dz = Math.max(s.min[2]! - p.z, 0, p.z - s.min[2]! - s.size[2]!); return Math.hypot(dx, dz); }
   /** Ask for what is near, let go of what is far. */
   stream(eye: THREE.Vector3): void {
-    for (const [name, t] of this.tiles) if (this.distance(t.spec, eye) > this.rayRadius + 80 && !this.pending.has(name)) this.drop(name);
+    // Seen from the air every tile counts, so what has been loaded stays, up to a number; then the furthest goes.
+    if (this.tiles.size > KEPT) { let worst = "", most = this.rayRadius + 80; for (const [name, t] of this.tiles) { const d = this.distance(t.spec, eye); if (d > most && !this.pending.has(name)) { most = d; worst = name; } } if (worst) this.drop(worst); }
     if (this.busy >= this.workers.length + 1) return;
-    const want = this.manifest.tiles.filter((t) => !this.tiles.has(t.name) && !this.pending.has(t.name) && this.distance(t, eye) < this.rayRadius).sort((a, b) => this.distance(a, eye) - this.distance(b, eye))[0];
-    if (want) void this.load(want).catch((e: Error) => console.error(e));
+    let want: TileSpec | null = null, best = 1e9; for (const t of this.manifest.tiles) { const d = this.distance(t, eye); if (d < best && !this.tiles.has(t.name) && !this.pending.has(t.name)) { best = d; want = t; } }
+    if (want && (best < this.rayRadius || (this.busy === 0 && this.tiles.size < KEPT))) void this.load(want).catch((e: Error) => console.error(e));
   }
   get progress(): [number, number] { return [this.tiles.size, this.manifest.tiles.length]; }
   get idle(): boolean { return this.busy === 0; }
@@ -134,9 +143,10 @@ export class Town {
   private readonly at = new THREE.Vector3(1e9); private readonly m = new THREE.Matrix4();
   /** Which props to draw, and at which detail, for where the eye is. */
   cullProps(eye: THREE.Vector3): void {
+    this.wayside?.step(eye);
     for (const t of this.tiles.values()) { const near = this.distance(t.spec, eye) < 70; for (const m of t.interiors) m.visible = near; }
-    if (eye.distanceTo(this.at) < 4) return; this.at.copy(eye);
-    for (const p of this.protos) for (const s of p.sets) { let n = 0; const from2 = s.from * s.from, to2 = s.to * s.to; for (const a of p.at) { const d = a.p.distanceToSquared(eye); if (d < from2 || d >= to2) continue; for (const mesh of s.meshes) mesh.setMatrixAt(n, this.m.multiplyMatrices(a.m, mesh.userData.fit as THREE.Matrix4)); n++; } for (const mesh of s.meshes) { mesh.count = n; mesh.visible = n > 0; mesh.instanceMatrix.needsUpdate = true; } }
+    if (eye.distanceTo(this.at) < Math.max(4, eye.y * 0.04)) return; this.at.copy(eye); /* From the air a tree is seen from further off: no wall hides it. */ const up = Math.min(1, Math.max(0, (eye.y - 40) / 260)), more = 1 + 3 * up * up * (3 - 2 * up);
+    for (const p of this.protos) for (const s of p.sets) { let n = 0; const to = s.to > 55 && p.radius > 0.9 ? s.to * more : s.to, from2 = s.from * s.from, to2 = to * to; for (const a of p.at) { const d = a.p.distanceToSquared(eye); if (d < from2 || d >= to2) continue; for (const mesh of s.meshes) mesh.setMatrixAt(n, this.m.multiplyMatrices(a.m, mesh.userData.fit as THREE.Matrix4)); n++; } for (const mesh of s.meshes) { mesh.count = n; mesh.visible = n > 0; mesh.instanceMatrix.needsUpdate = true; } }
   }
   private readonly ray = new THREE.Ray();
   /** The nearest thing along a ray, through three-mesh-bvh on the CPU, and the material it is made of (surfaces.ts says what that means underfoot). */

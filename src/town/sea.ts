@@ -23,6 +23,8 @@ export class Sea {
     const b = this.bed, u = clamp((x - b.x0) / b.cell, 1, b.nx - 2.001), v = clamp((z - b.z0) / b.cell, 1, b.nz - 2.001), i = Math.floor(u), j = Math.floor(v), f = u - i, g = v - j, w = (t: number): number[] => [((1 - t) ** 3) / 6, (3 * t ** 3 - 6 * t * t + 4) / 6, (-3 * t ** 3 + 3 * t * t + 3 * t + 1) / 6, t ** 3 / 6], p = w(f), q = w(g), out = this.got; out[0] = out[1] = out[2] = 0;
     for (let m = 0; m < 4; m++) for (let n = 0; n < 4; n++) { const o = (clamp(j + m - 1, 0, b.nz - 1) * b.nx + clamp(i + n - 1, 0, b.nx - 1)) * 3, k = p[n]! * q[m]!; out[0]! += b.data[o]! * k; out[1]! += b.data[o + 1]! * k; out[2]! += b.data[o + 2]! * k; } out[0]! /= 100; out[1]! /= 100; out[2]! /= 1000; return out;
   }
+  /** How high the ground is at a place, where this coast's map has it. */
+  ground(x: number, z: number): number | null { const b = this.bed, u = (x - b.x0) / b.cell, v = (z - b.z0) / b.cell; return u < 0 || v < 0 || u > b.nx - 1 || v > b.nz - 1 ? null : this.look(x, z)[0]!; }
   /** Whether a place is near enough the sea to ask. */
   near(x: number, z: number): boolean { return this.look(x, z)[0]! < 2.5; }
   private late(x: number, z: number): number { const b = this.bed; return this.look(x, z)[1]! + (x * b.way[0] + z * b.way[1]) / b.speed; }

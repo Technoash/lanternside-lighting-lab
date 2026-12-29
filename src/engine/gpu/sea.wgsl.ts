@@ -84,9 +84,7 @@ struct Out { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1
 @vertex fn vs(@builtin(vertex_index) v: u32, @builtin(instance_index) slice: u32) -> Out {
   let ring = v / ${IN_SLICE + 1}u; let col = v % ${IN_SLICE + 1}u + slice * ${IN_SLICE}u; let a = f32(col) * ${(Math.PI * 2 / (SLICES * IN_SLICE)).toFixed(8)}; let near = max(1.2, abs(F.eye.y)) * 0.5; let r = near * (exp(f32(ring) * log(1.0 + F.seaAt[0].w / near) / ${RINGS}.0) - 1.0);
   let q = F.eye.xz + vec2f(cos(a), sin(a)) * r; let w = waterAt(q, 0.0); let P = vec3f(q.x, w.now.x + smoothstep(0.55, 0.95, w.now.w) * w.shore.w * max(0.0, heaped(q, F.air.w)) * saturate((w.now.x - w.shore.x) * 2.5) * (1.0 - smoothstep(20.0, 60.0, r)), q.y); let B = vec3f(q.x, w.shore.z + P.y - w.now.x, q.y);
-  // Far off, the depth buffer cannot tell the sea from the sand just under it: the sea comes a little nearer there, and where it ends is asked of the bed itself.
-  let gap = distance(P, F.eye.xyz); let D = P + (F.eye.xyz - P) * min(2e-6 * gap * gap, 4.0) / max(gap, 1.0);
-  let c = F.drawVP * vec4f(D, 1.0); return Out(vec4f(c.x, -c.y, (c.z + c.w) * 0.5, c.w), P, F.stillVP * vec4f(P, 1.0), F.prevVP * vec4f(B, 1.0));
+  let c = F.drawVP * vec4f(P, 1.0); return Out(vec4f(c.x, -c.y, F.lens.x, c.w), P, F.stillVP * vec4f(P, 1.0), F.prevVP * vec4f(B, 1.0));
 }
 struct Surface { @location(0) colour: vec4f, @location(1) motion: vec4f };
 /** How far from the wall between two bubbles, 0 on it: foam that is thinning opens from the middle of each cell. */

@@ -35,8 +35,8 @@ fn fromAfar(g: Growth, tint: vec3f, graze: f32) -> vec3f { let green = mix(G_ROO
 /** What a lawn's own tint says of its hue; how bright it is, the palette says. */
 fn lawnTint(t: vec3f) -> vec3f { return clamp(mix(vec3f(1.0), t / max(dot(t, vec3f(0.3, 0.6, 0.1)), 0.02), 0.4), vec3f(0.6), vec3f(1.6)); }`;
 /** In world.wgsl.ts, for the lawn itself: thatch and soil under the blades, their far colour beyond them. Its grain gives way to coarser grain as it goes, so it is never flat. */
-export const LAWN = /* wgsl */ `if (more == 5) {
-    let q = v.at.xz; let to = F.eye.xyz - v.at; let far = length(to); let g = growth(q, n.y, step(0.5, m.colour.r)); let tint = lawnTint(v.tint * v.tint) * g.hue; let speck = (smooth2(q * 38.0) - 0.5) * (1.0 - smoothstep(0.004, 0.02, size)) + (smooth2(q * 17.0 + 7.0) - 0.5) * 0.45 * (1.0 - smoothstep(0.02, 0.08, size));
+export const LAWN = /* wgsl */ `if (more == 5 || more == 9 /* the same, out in the country */) {
+    let q = v.at.xz; let to = F.eye.xyz - v.at; let far = length(to); let g = growth(q, n.y, select(step(0.5, m.colour.r), 0.0, more == 9)); let tint = lawnTint(v.tint * v.tint) * g.hue; let speck = (smooth2(q * 38.0) - 0.5) * (1.0 - smoothstep(0.004, 0.02, size)) + (smooth2(q * 17.0 + 7.0) - 0.5) * 0.45 * (1.0 - smoothstep(0.02, 0.08, size));
     let tufts = (smooth2(q * 2.3 + 19.0) - 0.5) * 0.34 * smoothstep(0.02, 0.10, size) * (1.0 - smoothstep(0.35, 0.9, size)) + ((smooth2(q * 0.31 + 71.0) - 0.5) * 0.30 + (smooth2(q * 0.085 + 33.0) - 0.5) * 0.26) * smoothstep(8.0, 45.0, far);
     let there = fromAfar(g, tint, 1.0 - abs(to.y) / max(far, 0.001)) * (1.0 + 0.9 * speck + tufts); let under = mix(there * 0.70, G_SOIL * (1.0 + speck), clamp(smoothstep(0.15, 0.45, -speck) * 0.3 + g.bare, 0.0, 1.0));
     c = graded(mix(under, there, select(1.0, smoothstep(1.0, ${(REACH * 0.6).toFixed(1)}, far), m.more.w > 0.5 && n.y > 0.6)), F.air.x); n = normalize(n - vec3f(g.slope.x, 0.0, g.slope.y) * 0.10); rough = 0.9;
@@ -113,7 +113,7 @@ fn swayAt(xz: vec2f, h: f32, own: f32, t: f32) -> f32 { let blow = length(F.wind
     if (flower) { let gold = own.x > 0.88; c = select(vec3f(0.74, 0.73, 0.70), vec3f(0.80, 0.52, 0.02), gold); mid *= select(1.0, 0.0, gold); } else { c = G_CLOVER * tint * mix(0.72, 1.18, q.z) * ${rows === 8 ? "select(1.0, 1.30, step3 == 1.0) * select(1.0, 0.7, step3 == 0.0)" : "1.0"} * mix(0.75, 1.0, own.y); }
   }
   v.n = N; let away_ = max(fade, 0.6 * smoothstep(${(REACH * 0.3).toFixed(1)}, ${REACH}.0, far)); v.colour = vec4f(select(graded(mix(c, fromAfar(g, tint, clamp(1.0 - abs(away.y) / max(far, 0.001), 0.0, 1.0)), away_), wet), c * (1.0 - 0.25 * wet), flower), mid);
-  let clip = F.drawVP * vec4f(P, 1.0); v.clip = vec4f(clip.x, -clip.y, (clip.z + clip.w) * 0.5, clip.w); v.now = F.stillVP * vec4f(P, 1.0); v.was = F.prevVP * vec4f(O, 1.0); return v;
+  let clip = F.drawVP * vec4f(P, 1.0); v.clip = vec4f(clip.x, -clip.y, F.lens.x, clip.w); v.now = F.stillVP * vec4f(P, 1.0); v.was = F.prevVP * vec4f(O, 1.0); return v;
 }
 struct Surface { @location(0) colour: vec4f, @location(1) motion: vec4f };
 @fragment fn fs(v: Out) -> Surface { return Surface(vec4f(sqrt(clamp(mix(v.colour.rgb, vec3f(0.78, 0.47, 0.02), step(0.70, v.colour.a)), vec3f(0.0), vec3f(1.0))), encodeSurface(0.9, 0.0)), vec4f(octEncode(normalize(v.n)), (v.now.xy / v.now.w - v.was.xy / v.was.w) * 0.5)); }`;

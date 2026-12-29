@@ -39,13 +39,15 @@ fn cell(p: vec2i) -> u32 { let c = p - corner; return u32(c.y * ${w} + c.x); }
 const body = (size: string): string => head(size).replace(/^.*?\{/, "fn work(id: vec3u) {");
 export const prepareWgsl = (shared: boolean): string => SURFACE_WGSL + COMMON + /* wgsl */ `
 fn skyMotion(p: vec2i) -> vec2f {
-  let ndc = (vec2f(p) + 0.5) / F.size.xy * 2.0 - 1.0; let w = F.invVP * vec4f(ndc, 1.0, 1.0); let c = F.prevVP * vec4f(w.xyz / w.w - F.eye.xyz, 0.0);
+  let ndc = (vec2f(p) + 0.5) / F.size.xy * 2.0 - 1.0; let c = F.prevVP * vec4f(rayAt(ndc * 0.5 + 0.5), 0.0);
   if (c.w > 0.0) { return (c.xy / c.w - (ndc - 2.0 * F.jitter.xy / F.size.xy)) * 0.5; } return vec2f(0.0);
 }
 ${shared ? block(10, "vec2i(g.xy) * 8 - 1", "nearZ", "f32", "textureLoad(gDepth, p, 0)", "F.size.xy") + body("F.size.xy") : head("F.size.xy")}
   var near = textureLoad(gDepth, at, 0); var far = near; var spot = at;
-  for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { let p = at + vec2i(x, y); if (any(p != small(p))) { continue; } let d = ${shared ? "nearZ[cell(p)]" : "textureLoad(gDepth, p, 0)"}; if (d < near) { near = d; spot = p; } far = max(far, d); } }
-  var s = vec4f(skyMotion(spot), 65000.0, 65000.0); if (near < 1.0) { s = vec4f(-textureLoad(gMotion, spot, 0).zw, min(viewDepthOf(near), 65000.0), select(min(viewDepthOf(far), 65000.0), 65000.0, far >= 1.0)); }
+  for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { let p = at + vec2i(x, y); if (any(p != small(p))) { continue; } let d = ${shared ? "nearZ[cell(p)]" : "textureLoad(gDepth, p, 0)"}; if (d > near) { near = d; spot = p; } far = min(far, d); } }
+  var s = vec4f(skyMotion(spot), 65000.0, 65000.0); if (near > 0.0) { s = vec4f(-textureLoad(gMotion, spot, 0).zw, min(viewDepthOf(near), 65000.0), select(min(viewDepthOf(far), 65000.0), 65000.0, far <= 0.0)); }
+  // A cloud in front of it all goes by at its own pace.
+  if (F.aloft[0].w > 0.0 && F.cloudy.w > 0.0) { let q = (vec2f(at) + 0.5) / F.size.xy; let e = vec2i(clamp(q * vec2f(textureDimensions(cloudNear)), vec2f(0.0), vec2f(textureDimensions(cloudNear)) - 1.0)); let veil = textureLoad(cloudNear, e, 0).a; let z = textureLoad(cloudFar, e, 0).y; if (veil < 0.5 && z < s.z) { let d = normalize(rayAt(q)); let c = F.prevVP * vec4f(F.eye.xyz + d * z - vec3f(F.drift.z, 0.0, F.drift.w) * F.clock.x, 1.0); if (c.w > 0.0) { s = vec4f((c.xy / c.w * 0.5 + 0.5) - (q - F.jitter.xy / F.size.xy), z, z); } } }
   textureStore(oSurface, at, s); textureStore(oLuma, at, vec4f(luma(max(textureLoad(lit, at, 0).rgb, vec3f(0.0))), 0.0, 0.0, 1.0));
 }`;
 export const CHANGE = COMMON + /* wgsl */ `
@@ -88,7 +90,7 @@ fn thinLine(at: vec2i) -> f32 {
 ${shared ? body("F.size.xy") : head("F.size.xy")}
   let s = textureLoad(surface, at, 0); let mv = s.xy; let was = vUv + mv; let stored = textureLoad(gDepth, at, 0); let P = worldAt(vUv, stored);
   // From here to the nearest thing in this 3x3, which is what last frame's depth recorded too: like must be compared with like, or every edge looks newly uncovered.
-  let own = dot(F.prevDepthRow, vec4f(P, 1.0)) + s.z - viewDepthOf(stored); var gone = 0.0; if (!restart && s.z <= 2000.0) { gone = uncovered(vUv, mv, own); }
+  let own = dot(F.prevDepthRow, vec4f(P, 1.0)) + s.z - viewDepthOf(stored); var gone = 0.0; if (!restart && s.z <= 60000.0) { gone = uncovered(vUv, mv, own); }
   let back = small(vec2i(was * F.size.xy)); gone *= saturate(length((mv - textureLoad(surfaceWas, back, 0).xy) * F.size.xy) * 4.0);
   var shade = 0.0; for (var m = 0; m < 3; m++) { let c = textureSampleLevel(change, linear, vUv, f32(m)).rg; shade = max(shade, abs(c.x * c.y)); } shade = saturate(shade);
   let there = textureLoad(surface, back, 0); let v = velocity4K(mv); var diverge = 0.0; if (v > 0.01) { diverge = (1.0 - saturate(velocity4K(there.xy) / v)) * minOverMax(there.z, s.z, 0.0) * saturate(v / 10.0); }

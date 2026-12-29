@@ -21,7 +21,7 @@ export class RayScene {
   readonly uniforms: Record<string, THREE.IUniform>;
   private readonly nodeRows = new RowAllocator(1 + TOP_ROWS, NODE_ROWS - 1 - TOP_ROWS);
   private readonly triRows = new RowAllocator(0, TRI_ROWS);
-  private readonly groups = new Map<string, Instance[]>();
+  private readonly groups = new Map<string, { count: number; data: Float32Array; box: Box; tree: Uint32Array }>();
   private staticBox: Box = { min: [0, 0, 0], max: [0, 0, 0] };
   private dirty = true;
   private readonly world: Quant;
@@ -66,24 +66,25 @@ export class RayScene {
   }
   release(p: Placed): void { this.nodeRows.give(p.nodeRow, p.nodeRows); this.triRows.give(p.triRow, p.triRows); this.triangles -= p.triangles; }
 
-  setStatic(group: string, list: Instance[] | null): void { if (list) this.groups.set(group, list); else this.groups.delete(group); this.dirty = true; }
+  setStatic(group: string, list: Instance[] | null): void {
+    if (!list?.length) this.groups.delete(group); else { const data = new Float32Array(list.length * 16), boxes = list.map((it, i) => writeInstance(data, i, it)); this.groups.set(group, { count: list.length, data, box: around(boxes), tree: buildTop(boxes, boxes.map((_, i) => i), this.world, 0) }); }
+    this.dirty = true;
+  }
 
-  /** Rebuild the static top tree if a tile came, went or changed. */
+  /**
+   * Put the static top tree together again if a tile came, went or changed. Each tile's own part of it was built when the tile
+   * came, and is only moved into place: to build ten thousand things anew for every tile would hold up a frame each time.
+   */
   update(): void {
     if (!this.dirty) return;
     this.dirty = false; this.revision++;
-    const list = [...this.groups.values()].flat();
-    this.staticInstances = list.length;
-    const boxes: Box[] = [], rows = Math.max(1, Math.ceil(list.length / INSTANCES_PER_ROW)), data = new Float32Array(rows * INSTANCES_PER_ROW * 16);
-    list.forEach((it, i) => { boxes.push(writeInstance(data, i, it)); });
-    // Ids start after the movers' row.
-    const shifted: Box[] = []; boxes.forEach((b, i) => { shifted[i + MAX_MOVERS] = b; });
-    const top = buildTop(shifted, boxes.map((_, i) => i + MAX_MOVERS), this.world, NODES_PER_ROW);
-    const n = new Uint32Array(TOP_ROWS * WIDTH * 4);
-    if (top.length > n.length) throw new Error("top tree outgrew its rows: raise TOP_ROWS");
-    n.set(top); this.nodes.write(1, n); this.instances.write(1, data);
-    this.staticBox = boxes.reduce<Box>((a, b) => ({ min: a.min.map((v, k) => Math.min(v, b.min[k]!)), max: a.max.map((v, k) => Math.max(v, b.max[k]!)) }), { min: [1e9, 1e9, 1e9], max: [-1e9, -1e9, -1e9] });
-    if (!boxes.length) this.staticBox = { min: [...this.world.min], max: [...this.world.min] };
+    const list = [...this.groups.values()], total = list.reduce((n, g) => n + g.count, 0); this.staticInstances = total;
+    const data = new Float32Array(Math.max(1, Math.ceil(total / INSTANCES_PER_ROW)) * INSTANCES_PER_ROW * 16), n = new Uint32Array(TOP_ROWS * WIDTH * 4);
+    const top = buildTop(list.map((g) => g.box), list.map((_, i) => i), this.world, NODES_PER_ROW), at: number[] = []; let node = top.length / 8, first = 0;
+    if (top.length + list.reduce((k, g) => k + g.tree.length, 0) > n.length) throw new Error("top tree outgrew its rows: raise TOP_ROWS");
+    for (const g of list) { at.push(NODES_PER_ROW + node); const o = node * 8; n.set(g.tree, o); for (let i = 3; i < g.tree.length; i += 4) { const l = g.tree[i]!; n[o + i] = (l & 0x80000000 ? ((l >>> 26) & 31 ? l + MAX_MOVERS + first : l) /* ids start after the movers' row */ : l + NODES_PER_ROW + node) >>> 0; } data.set(g.data, first * 16); node += g.tree.length / 8; first += g.count; }
+    for (let i = 3; i < top.length; i += 4) { const l = top[i]!; if (l & 0x80000000 && (l >>> 26) & 31) top[i] = at[l & 0x03ffffff]!; } n.set(top);
+    this.nodes.write(1, n); this.instances.write(1, data); this.staticBox = list.length ? around(list.map((g) => g.box)) : { min: [...this.world.min], max: [...this.world.min] };
   }
   private readonly moverRow = new Float32Array(INSTANCES_PER_ROW * 16);
   private readonly rootRow = new Uint32Array(WIDTH * 4);
@@ -102,6 +103,7 @@ export class RayScene {
     this.nodes.write(0, row);
   }
 }
+const around = (list: Box[]): Box => list.reduce<Box>((a, b) => ({ min: a.min.map((v, k) => Math.min(v, b.min[k]!)), max: a.max.map((v, k) => Math.max(v, b.max[k]!)) }), { min: [1e9, 1e9, 1e9], max: [-1e9, -1e9, -1e9] });
 /** A leaf's link becomes the first texel of its first triangle. */
 export function offsetTriangles(n: Uint32Array, count: number, base: number): void {
   for (let i = 3; i < count * 8; i += 4) { const l = n[i]!; if (l & 0x80000000 && (l >>> 26) & 31) n[i] = ((l & 0xfc000000) | ((l & 0x03ffffff) * 3 + base)) >>> 0; }

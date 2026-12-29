@@ -70,6 +70,13 @@ function traceable(parts: Part[], leafy: boolean): { positions: Uint16Array; str
   }
   return { positions, stride: 3, index, attributes, made };
 }
+/** What the card is given of each corner beside its place: worked out here, so that the page need not. */
+function unpacked(p: Part): NonNullable<Part["shown"]> {
+  const n = p.vertices.length / STRIDE, normal = new Int8Array(n * 4), tint = new Uint8Array(n * 4), s = new Int8Array(p.vertices.buffer), u = new Uint16Array(p.vertices.buffer), i16 = new Int16Array(p.vertices.buffer), min = [1, 1, 1], max = [0, 0, 0];
+  for (let v = 0; v < n; v++) { let x = s[v * 16 + 6]! / 127, y = s[v * 16 + 7]! / 127; const z = 1 - Math.abs(x) - Math.abs(y); if (z < 0) [x, y] = [(1 - Math.abs(y)) * (x >= 0 ? 1 : -1), (1 - Math.abs(x)) * (y >= 0 ? 1 : -1)]; const l = Math.hypot(x, y, z) || 1; normal[v * 4] = (x / l) * 127; normal[v * 4 + 1] = (y / l) * 127; normal[v * 4 + 2] = (z / l) * 127; for (let k = 0; k < 3; k++) { tint[v * 4 + k] = p.vertices[v * 16 + 8 + k]!; const q = u[v * 8 + k]! / 65535; if (q < min[k]!) min[k] = q; if (q > max[k]!) max[k] = q; } }
+  let leafUv: Float32Array | null = null; if (specOf(p.mat).class === CLASS.leaf) { leafUv = new Float32Array(n * 2); for (let v = 0; v < n; v++) { leafUv[v * 2] = i16[v * 8 + 6]! / 1024; leafUv[v * 2 + 1] = i16[v * 8 + 7]! / 1024; } }
+  return { normal, tint, leafUv, min, max };
+}
 type Kept = { structure: Structure; roots: ArrayBuffer[]; order: Uint32Array };
 self.onmessage = async (e: MessageEvent<Request>) => {
   const { id, url, key, packs, extra, collide } = e.data;
@@ -100,6 +107,9 @@ self.onmessage = async (e: MessageEvent<Request>) => {
       out.push({ quant, parts, structure, collision, cached, ms: performance.now() - t0 });
     });
     if (!kept) await cachePut(cacheKey, keep);
-    postMessage({ id, built: out });
+    // Handed over, not copied: a tile is some megabytes, and copying it would hold up a frame.
+    const give = new Set<Transferable>(), add = (a: ArrayBufferView | null | undefined): void => { if (a) give.add(a.buffer as ArrayBuffer); };
+    for (const b of out) { for (const p of b.parts) { p.shown = unpacked(p); add(p.vertices); add(p.index); add(p.shown.normal); add(p.shown.tint); add(p.shown.leafUv); } if (b.structure) { add(b.structure.nodes); add(b.structure.tris); } if (b.collision) { for (const r of b.collision.roots) give.add(r); add(b.collision.order); add(b.collision.positions); add(b.collision.index); } }
+    postMessage({ id, built: out }, { transfer: [...give] });
   } catch (error) { postMessage({ id, error: String(error) }); }
 };

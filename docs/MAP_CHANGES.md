@@ -16,6 +16,7 @@ drawn. A town exported again without these rules needs the same repairs again.
 | `src/engine/gpu/grass.wgsl.ts`, while drawing | Section 10 |
 | `src/town/leaves.ts`, as a tile is unpacked | Section 11 |
 | `scripts/seabed.mjs`, from the packed tiles, and the sea's shaders | Section 12 |
+| `src/town/country.ts` and `src/town/wayside.ts`, as the far land is loaded | Section 13 |
 
 Counts are for two towns: the sample in this repository, and the V2 town.
 
@@ -195,6 +196,31 @@ the beach and break by that depth, so the shape of the bed decides what the sea 
 - A bar or a trough gives a second line of breakers. Sheltered water needs a headland or a wall, not a lower sea.
 - Sea walls, piles and rocks go down to the bed.
 - Say which water is sea and which is a pond, on the material. The lab tells them apart by height alone.
+
+## 13. The map from above
+
+**Seen:** from an aircraft the town stood on a bare green sheet with a stepped rim, holes where tiles were not loaded, sand and grass meeting in squares of
+forty to eighty metres, roads that ended in the air, a strip of nothing between the tiles and the far land, and a beach on a hilltop.
+
+**Why:** the far land was made to be seen from a street. In the sample its rim is sunk thirty metres under the sea so that no edge shows; in V2 it stops at a
+box. Each square of it is all sand or all grass.
+
+**Changed:** nothing in the map. As the far land is loaded its heights are read into a sheet and carried on to forty kilometres, with hills and a coast; a
+sunk rim is lifted to meet that; roads are carried on from where they stop; villages are set down and joined by lanes. Fields, hedges and woods are painted
+from where a place is, and near an aircraft hedges, trees and houses stand up on the paint. Sand is blurred over the squares and broken up at its edge.
+
+**Rule for the generator**
+- Say which land is the map's own and which is only there to hide an edge. Better, send none of the second.
+- Far land goes under the tiles' edge by a metre or two. Never leave a gap, and never let the tiles' own rim stand up out of the sea: in the sample it does, as a thin line along the south.
+- Give the ground a share of sand, 0 to 1, at each corner instead of a kind for each square, and squares of no more than twenty metres along a shore.
+- Sand belongs to the shore. Above twenty-five metres the lab draws it as grass.
+- Send the coast as a line, and which side the sea is on. The lab works it out from the way the waves run.
+- Roads that leave the map: send each as a line with a width, and the way it is going at the end. Lay it on the land, not on a bank of its own.
+- If V3 has real countryside, send fields as outlines with a crop, hedges and lanes as lines, woods as outlines, villages as points with a size. The lab can then draw those in place of its own.
+- Loose houses past the town have no garden, drive or road. From the air they look spilt. Put them along lanes.
+- Flat roofs are most of what is seen. They want edges, plant, hatches, stains and rooflights; the plain slab colour is the dullest thing in the picture.
+- Every lamp in the lamp list is a point of light to an aircraft twenty kilometres off. Keep the list whole, lit signs and masts included; mark red ones on tall things.
+- A coarse copy of each tile, about a twentieth of its triangles in one mesh, would let a much bigger town be seen whole. Up to seventy-two tiles are held at once now, which is all of either town and will not be all of V3.
 
 ## What to do first in V3
 

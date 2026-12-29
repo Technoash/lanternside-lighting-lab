@@ -43,7 +43,7 @@ export const HAIR_LIGHT = SURFACE_WGSL + RAYS_WGSL(256) + /* wgsl */ `
   lit[k * 3u] = mix(lit[k * 3u], vec4f(sky, dot(key, vec3f(0.33))), e); lit[k * 3u + 1u] = mix(lit[k * 3u + 1u], vec4f(lamp, y), e); lit[k * 3u + 2u] = mix(lit[k * 3u + 2u], vec4f(way * y, 0.0), e);
 }`;
 const PLACE = /* wgsl */ `
-fn cropped(p: vec3f) -> vec4f { let c = F.stillVP * vec4f(p, 1.0); let uv = (c.xy * 0.5 + 0.5 * c.w - F.crop.xy * c.w) / F.crop.zw; let q = uv * 2.0 - c.w; return vec4f(q.x, -q.y, (c.z + c.w) * 0.5, c.w); }`;
+fn cropped(p: vec3f) -> vec4f { let c = F.stillVP * vec4f(p, 1.0); let uv = (c.xy * 0.5 + 0.5 * c.w - F.crop.xy * c.w) / F.crop.zw; let q = uv * 2.0 - c.w; return vec4f(q.x, -q.y, F.lens.x, c.w); }`;
 /** The body again, as depth alone and at full size, so hair is hidden by a sharp edge. */
 export const HAIR_BODY = PLACE + /* wgsl */ `
 @vertex fn vs(@location(0) p: vec3f) -> @builtin(position) vec4f { return cropped(p); }
@@ -104,7 +104,7 @@ fn spot(n: u32, i: u32) -> vec3f { return bitcast<vec3f>(strands[n * ${STEPS + 1
 struct Seen { @location(0) colour: vec4f, @builtin(sample_mask) mask: u32 };
 @fragment fn fs(v: Out) -> Seen {
   // Something well in front of her hides the hair: the drawn frame knows.
-  let uv = F.crop.xy + vec2f(v.clip.x, v.clip.y) / vec2f(textureDimensions(size)) * F.crop.zw; let there = textureLoad(gDepth, clamp(vec2i(uv * F.size.xy), vec2i(0), vec2i(F.size.xy) - 1), 0); if (there < 1.0 && viewDepthOf(there) < viewDepthOf(v.clip.z) - 0.4) { discard; }
+  let uv = F.crop.xy + vec2f(v.clip.x, v.clip.y) / vec2f(textureDimensions(size)) * F.crop.zw; let there = textureLoad(gDepth, clamp(vec2i(uv * F.size.xy), vec2i(0), vec2i(F.size.xy) - 1), 0); if (there > 0.0 && viewDepthOf(there) < viewDepthOf(v.clip.z) - 0.4) { discard; }
   // Thinner than a pixel: cover some of its samples, and always the same ones, so it does not twinkle.
   // A brow is few hairs: each covers just what it should, faintly if that is little, or the brow would break into dots.
   if (v.own.z > 0.5) { let want = clamp(v.cover * 4.0, 0.05, 4.0); let k = ceil(want); let at = u32(v.own.x * 4.0); var m = 0u; for (var i = 0u; i < u32(k); i++) { m |= 1u << ((at + i) & 3u); } return Seen(vec4f(v.light, 1.0) * (want / k), m); }
@@ -127,7 +127,7 @@ fn isSkin(p: vec2i) -> bool { return abs(decodeSurface(textureLoad(gColour, p, 0
 const ONE_IN = 160;
 export const HAZE = SURFACE_WGSL + RAYS_WGSL(256) + /* wgsl */ `
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
-  let half = textureDimensions(oHaze); if (any(id.xy >= half)) { return; } let at = min(vec2i(id.xy) * 2 + vec2i(i32(F.eye.w) & 1, (i32(F.eye.w) >> 1u) & 1), vec2i(F.size.xy) - 1); let uv = (vec2f(at) + 0.5) / F.size.xy; let depth = textureLoad(gDepth, at, 0); let W = worldAt(uv, min(depth, 0.99999)); var d = W - F.eye.xyz; let whole = length(d); d /= whole; let far = min(whole, 70.0);
+  let half = textureDimensions(oHaze); if (any(id.xy >= half)) { return; } let at = min(vec2i(id.xy) * 2 + vec2i(i32(F.eye.w) & 1, (i32(F.eye.w) >> 1u) & 1), vec2i(F.size.xy) - 1); let uv = (vec2f(at) + 0.5) / F.size.xy; let depth = textureLoad(gDepth, at, 0); var d = rayAt(uv) * viewDepthOf(depth); let whole = length(d); d /= whole; let far = min(whole, 70.0);
   seed(vec2u(at) + vec2u(131u, 71u), u32(F.eye.w)); let thick = F.air.y; let g = dot(d, F.keyDir.xyz); let ahead = 0.75 * (0.35 + 0.65 * 0.51 / pow(1.49 - 1.4 * g, 1.5)); var S = vec3f(0.0); var most = 0.0; let turn = u32(F.eye.w); let u = fract(spread(vec2f(id.xy) + 0.5, 0.0) + f32(turn * 2654435769u) / 4294967296.0); let u2 = fract(spread(vec2f(id.yx) + 17.5, 0.0) + f32(turn * 3242174889u) / 4294967296.0); let open = F.ground.w;
   // Three places along the way, a different three each frame, closer together near the eye. At each: does the sun reach it, does a lamp?
   for (var i = 0; i < 3; i++) {
@@ -138,7 +138,7 @@ export const HAZE = SURFACE_WGSL + RAYS_WGSL(256) + /* wgsl */ `
     let l = pickLamp(P, vec3f(0.0), fract(u2 + f32(i) * 0.61803)); if (l.ok) { let e = l.at - P; let r = length(e); let k = min(l.e, vec3f(14.0)) * 0.32; could += dot(k, vec3f(0.33)); let p = clamp(dot(k, vec3f(0.33)) * seen, 0.4, 1.0); if (r > 0.3 && rnd() < p) { L += k / p * transmitted(P, e / r, r - 0.3); } }
     S += L * here; most += could * here;
   }
-  var now = vec4f(min(S, vec3f(8.0)), exp(-thick * far)); let near = F.prevVP * vec4f(F.eye.xyz + d * min(whole, 18.0), 1.0); let was = select(near.xy / near.w * 0.5 + 0.5, uv - textureLoad(gMotion, at, 0).zw, depth < 1.0 && whole < 18.0 /* something that moves takes the air in front of it along */); if (F.flags.x < 0.5 && near.w > 0.0 && all(was > vec2f(0.0)) && all(was < vec2f(1.0))) {
+  var now = vec4f(min(S, vec3f(8.0)), exp(-thick * far)); let near = F.prevVP * vec4f(F.eye.xyz + d * min(whole, 18.0), 1.0); let was = select(near.xy / near.w * 0.5 + 0.5, uv - textureLoad(gMotion, at, 0).zw, depth > 0.0 && whole < 18.0 /* something that moves takes the air in front of it along */); if (F.flags.x < 0.5 && near.w > 0.0 && all(was > vec2f(0.0)) && all(was < vec2f(1.0))) {
     // What was here may have been the far end of the street and is now somebody's back. How much light got through says how much air it was: keep its light, but only this much air's worth.
     let old = textureSampleLevel(hazeWas, linear, was, 0.0); let air = (1.0 - now.a) / max(1.0 - old.a, 1e-4); let same = smoothstep(0.6, 0.9, min(air, 1.0 / max(air, 1e-4))); // Headlights sweep on faster than the air forgets them: it may keep no more than every light that reaches this place now could give it with nothing in the way.
     let kept = old.rgb * min(air, 4.0); now = vec4f(mix(kept * min(1.0, (most * 1.6 + 1e-4) / max(dot(kept, vec3f(0.33)), 1e-6)), now.rgb, mix(0.2, 0.05, same)), now.a);
@@ -150,11 +150,11 @@ const DAMP = /* wgsl */ `fn dampAt(P: vec3f) -> f32 { if (F.rain.z + F.rain.w <=
 export const AIR = SURFACE_WGSL + DAMP + /* wgsl */ `
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {
   if (any(id.xy >= vec2u(F.size.xy))) { return; } let at = vec2i(id.xy); var c = textureLoad(lit, at, 0).rgb; let stored = textureLoad(gDepth, at, 0); let z = viewDepthOf(stored); let coat = decodeSurface(textureLoad(gColour, at, 0).a);
-  if (stored < 1.0 && abs(coat.rough - 0.531) < 0.003) {
+  if (stored > 0.0 && abs(coat.rough - 0.531) < 0.003) {
     let P = worldAt((vec2f(at) + 0.5) / F.size.xy, stored); let wet = dampAt(P); let V = normalize(F.eye.xyz - P); let N = octDecode(textureLoad(gMotion, at, 0).xy); let L = F.keyDir.xyz; let nl = dot(N, L); let H = normalize(L + V); let nh = saturate(dot(N, H)); let k = pow(1.0 - saturate(dot(V, H)), 5.0); let D4 = textureLoad(tDirect, at, 0).rgb; let nv = saturate(dot(N, V)) + 0.02;
     if (nl > 0.0) { let open = saturate(dot(D4, vec3f(0.33)) / max(1e-4, dot(F.keyColour.rgb, vec3f(0.33)) * nl)); for (var i = 0; i < 2; i++) { let a = select(0.24, 0.11, i == 1); let q = nh * nh * (a * a - 1.0) + 1.0; c += F.keyColour.rgb * open * nl * min(a * a / (q * q), 60.0) * (0.028 + 0.972 * k) * 0.25 / max(0.15, nl + nv - nl * nv) * select(0.45, 0.12 + 0.30 * wet, i == 1); } }
     c += textureLoad(tBounce, at, 0).rgb * (0.028 + 0.5 * pow(1.0 - nv, 5.0)) * (0.9 + 0.8 * wet) + D4 * (0.02 + 0.1 * pow(1.0 - nv, 5.0)) * wet;
-  } else if (stored < 1.0 && F.rain.z + F.rain.w > 0.0 && abs(coat.rough - 0.98) < 0.003) {
+  } else if (stored > 0.0 && F.rain.z + F.rain.w > 0.0 && abs(coat.rough - 0.98) < 0.003) {
     // Soaked cloth has a film on its threads: a broad, faint shine, most of it where it turns away.
     let P = worldAt((vec2f(at) + 0.5) / F.size.xy, stored); let wet = dampAt(P); if (wet > 0.0) { let V = normalize(F.eye.xyz - P); let N = octDecode(textureLoad(gMotion, at, 0).xy); let nl = dot(N, F.keyDir.xyz); let nh = saturate(dot(N, normalize(F.keyDir.xyz + V))); let nv = saturate(abs(dot(N, V))); let D4 = textureLoad(tDirect, at, 0).rgb; let edge = 0.004 + 0.10 * pow(1.0 - nv, 4.0);
       let open = select(0.0, saturate(dot(D4, vec3f(0.33)) / max(1e-4, dot(F.keyColour.rgb, vec3f(0.33)) * nl)), nl > 0.0); let q = nh * nh * (0.12 - 1.0) + 1.0; c += wet * (F.keyColour.rgb * open * max(nl, 0.0) * 0.12 / (q * q) * 0.007 + (textureLoad(tBounce, at, 0).rgb + D4 * 0.4) * edge); }
@@ -163,7 +163,7 @@ export const AIR = SURFACE_WGSL + DAMP + /* wgsl */ `
     let size = vec2i(textureDimensions(haze)); let p = (vec2f(at) + 0.5) * 0.5 - 0.5; let b = vec2i(floor(p)); let f = fract(p); let odd = vec2i(i32(F.eye.w) & 1, (i32(F.eye.w) >> 1u) & 1); var sum = vec4f(0.0); var total = 0.0;
     for (var y = -1; y <= 2; y++) { for (var x = -1; x <= 2; x++) { let q = clamp(b + vec2i(x, y), vec2i(0), size - 1); let zq = viewDepthOf(textureLoad(gDepth, min(q * 2 + odd, vec2i(F.size.xy) - 1), 0)); let e = vec2f(f32(x), f32(y)) - f; let w = exp(-dot(e, e) * 0.32) * (exp(-abs(min(zq, 70.0) - min(z, 70.0)) / (0.06 * z + 0.3)) + 1e-3); sum += textureLoad(haze, q, 0) * w; total += w; } } sum /= total;
     // Exactly the air in front of this pixel and no more, whatever its neighbours stand in front of.
-    let through = exp(-F.air.y * min(distance(worldAt((vec2f(at) + 0.5) / F.size.xy, min(stored, 0.99999)), F.eye.xyz), 70.0)); c = c * through + sum.rgb * min((1.0 - through) / max(1.0 - sum.a, 1e-4), 4.0);
+    let through = exp(-F.air.y * min(length(rayAt((vec2f(at) + 0.5) / F.size.xy)) * z, 70.0)); c = c * through + sum.rgb * min((1.0 - through) / max(1.0 - sum.a, 1e-4), 4.0);
   }
   textureStore(oLit, at, vec4f(c, 1.0));
 }`;
@@ -180,8 +180,8 @@ export const GLOW_UP = /* wgsl */ `
  */
 export const LENS = SURFACE_WGSL + /* wgsl */ `
 fn moving(uv: vec2f) -> vec3f { // how far this place went since the last frame, across the picture, and how far away it is
-  let p = clamp(vec2i(uv * F.size.xy), vec2i(0), vec2i(F.size.xy) - 1); let d = textureLoad(gDepth, p, 0); if (d < 1.0) { return vec3f(textureLoad(gMotion, p, 0).zw, viewDepthOf(d)); }
-  let w = normalize(worldAt(uv, 0.9999) - F.eye.xyz); let a = F.stillVP * vec4f(w, 0.0); let b = F.prevVP * vec4f(w, 0.0); return vec3f((a.xy / a.w - b.xy / max(b.w, 1e-4)) * 0.5, 4000.0);
+  let p = clamp(vec2i(uv * F.size.xy), vec2i(0), vec2i(F.size.xy) - 1); let d = textureLoad(gDepth, p, 0); if (d > 0.0) { return vec3f(textureLoad(gMotion, p, 0).zw, viewDepthOf(d)); }
+  let w = normalize(rayAt(uv)); let a = F.stillVP * vec4f(w, 0.0); let b = F.prevVP * vec4f(w, 0.0); return vec3f((a.xy / a.w - b.xy / max(b.w, 1e-4)) * 0.5, 4000.0);
 }
 // With somebody behind the camera (Frame.shot) the lens is a real one, at any distance; without, only what is held up close goes soft.
 fn coc(z: f32) -> f32 { if (F.shot.y > 0.0) { return min(abs(1.0 / z - F.shot.x) * F.shot.y, 0.018); } let f = max(eye4.y, 0.02); let z0 = 1.0 / f; return min(abs(1.0 / z - f) * 0.0055 * smoothstep(4.5, 1.1, z0), 0.012); }
