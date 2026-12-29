@@ -15,7 +15,9 @@ import type { Built, ExtraBox, Manifest, Part, Request, TileSpec } from "./types
 
 export type Mode = "rays" | "maps";
 interface Loaded { spec: TileSpec; group: THREE.Group; placed: Placed | null; collision: { bvh: MeshBVH; box: THREE.Box3; made: { mat: string; end: number }[]; /** Its clear glass, which light goes through and people do not. */ panes: MeshBVH | null } | null; interiors: THREE.Mesh[]; triangles: number }
-interface Proto { near: Part[]; quant: Built["quant"]; placed: Placed | null; radius: number; sets: { meshes: THREE.InstancedMesh[]; from: number; to: number }[]; at: { m: THREE.Matrix4; p: THREE.Vector3; tile: string }[] }
+/** What of the town's grows wild out in the country too, near by: trees, then hedges (wayside.ts). */
+const WILD = [/^tree_broadleaf/, /^hedge_.*_length_2_?$/];
+export interface Proto { name: string; /** Where wayside.ts has put more of them. */ wild: { m: THREE.Matrix4; p: THREE.Vector3 }[]; near: Part[]; quant: Built["quant"]; placed: Placed | null; radius: number; sets: { meshes: THREE.InstancedMesh[]; from: number; to: number }[]; at: { m: THREE.Matrix4; p: THREE.Vector3; tile: string }[] }
 /** Lanternside's tiles, 100 m, lettered from its west edge; another world says its own in its manifest. */
 const GRID = { x0: -400, z0: -400, size: 100, nx: 8, nz: 8 };
 
@@ -86,8 +88,8 @@ export class Town {
       { const k = spec.at[0]?.[4] ?? 1, shapes = shapesOf(spec.name, built[i]!.parts, built[i]!.quant, k); for (const [x, y, z, yaw, s] of spec.at) this.solids.add(shapes, spec.near.meshes[0]!.mat, x!, y!, z!, yaw!, s ?? 1); }
       const b = built[i]!, back = spec.far ? built[f++]! : null, at = spec.at.map(([x, y, z, yaw, s]) => ({ m: new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw!), new THREE.Vector3(s, s, s)), p: new THREE.Vector3(x, y, z), tile: this.nameAt(x!, z!) }));
       const radius = Math.hypot(...b.quant.size) * 0.5 * (spec.at[0]?.[4] ?? 1), swap = back ? 55 : 1e9, reach = Math.min(900, 60 + radius * 170);
-      const instanced = (q: Built): THREE.InstancedMesh[] => q.parts.map((p) => { const pair = this.material(p.mat), g = this.geometry(p, q.quant), m = new THREE.InstancedMesh(g, pair[this.mode], at.length); m.userData.pair = pair; m.userData.fit = new THREE.Matrix4().makeScale(q.quant.size[0]!, q.quant.size[1]!, q.quant.size[2]!).setPosition(q.quant.min[0]!, q.quant.min[1]!, q.quant.min[2]!); m.frustumCulled = false; m.castShadow = m.receiveShadow = true; const dm = this.depthFor(p.mat); if (dm) m.customDepthMaterial = dm; m.matrixAutoUpdate = false; m.count = 0; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); this.drawn.add(m); this.root.add(m); return m; });
-      this.protos.push({ near: b.parts, quant: b.quant, placed: b.structure ? (slots?.[traced.indexOf(b)] ?? null) : null, radius, at, sets: [{ meshes: instanced(b), from: 0, to: Math.min(swap, reach) }, ...(back ? [{ meshes: instanced(back), from: swap, to: reach }] : [])] });
+      const instanced = (q: Built): THREE.InstancedMesh[] => q.parts.map((p) => { const pair = this.material(p.mat), g = this.geometry(p, q.quant), m = new THREE.InstancedMesh(g, pair[this.mode], at.length + (WILD.some((w) => w.test(spec.name)) ? 700 : 0)); m.userData.pair = pair; m.userData.fit = new THREE.Matrix4().makeScale(q.quant.size[0]!, q.quant.size[1]!, q.quant.size[2]!).setPosition(q.quant.min[0]!, q.quant.min[1]!, q.quant.min[2]!); m.frustumCulled = false; m.castShadow = m.receiveShadow = true; const dm = this.depthFor(p.mat); if (dm) m.customDepthMaterial = dm; m.matrixAutoUpdate = false; m.count = 0; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); this.drawn.add(m); this.root.add(m); return m; });
+      this.protos.push({ name: spec.name, wild: [], near: b.parts, quant: b.quant, placed: b.structure ? (slots?.[traced.indexOf(b)] ?? null) : null, radius, at, sets: [{ meshes: instanced(b), from: 0, to: Math.min(swap, reach) }, ...(back ? [{ meshes: instanced(back), from: swap, to: reach }] : [])] });
     });
   }
   /** The land beyond the tiles, to the horizon. */ country: Country | null = null;
@@ -96,13 +98,13 @@ export class Town {
     const s = this.manifest.far, [b] = await this.ask({ url: this.url(s.file), key: s.hash, packs: [{ spec: s, rays: false }], collide: false }), g = this.grid, c = (this.country = new Country({ parts: b!.parts, quant: b!.quant, town: [g.x0, g.z0, g.x0 + g.nx * g.size, g.z0 + g.nz * g.size], inland, ...(bed && { bed }) }));
     for (const p of b!.parts) if (!/^(grass|land|sand)$/.test(p.mat)) this.root.add(this.mesh(p, b!.quant, this.material(p.mat)));
     Object.assign(specOf("country"), { colour: c.sand, car: [...c.map.at, 0] }); const pair = this.material("country"); for (const shape of c.geometry) { const m = new THREE.Mesh(shape, pair[this.mode]); m.userData.pair = pair; m.matrixAutoUpdate = false; m.receiveShadow = true; m.renderOrder = 1; /* last: its colour is dear to work out, and from a street nearly all of it is hidden */ this.drawn.add(m); this.root.add(m); }
-    this.wayside = new Wayside(c, (m) => this.material(m)); for (const m of this.wayside.meshes) { this.drawn.add(m); this.root.add(m); }
+    this.wayside = new Wayside(c, (m) => this.material(m), this.rays, () => WILD.map((w) => this.protos.filter((p) => w.test(p.name) && p.placed)) as [Proto[], Proto[]], () => this.at.set(1e9, 1e9, 1e9)); for (const m of this.wayside.meshes) { this.drawn.add(m); this.root.add(m); }
   }
 
   private async load(spec: TileSpec): Promise<void> {
     this.pending.add(spec.name); const extra = this.extras.get(spec.name);
     try {
-      const [b] = await this.ask({ url: this.url(spec.file), key: spec.hash, packs: [{ spec, rays: true, leafy: "near" }], collide: true, ...(extra && { extra }) });
+      const [b] = await this.ask({ url: this.url(spec.file), key: spec.hash, packs: [{ spec, rays: true, leafy: "near" }], collide: true, ends: [this.grid.x0, this.grid.z0, this.grid.x0 + this.grid.nx * this.grid.size, this.grid.z0 + this.grid.nz * this.grid.size], ...(extra && { extra }) });
       const group = new THREE.Group(); group.matrixAutoUpdate = false; const interiors: THREE.Mesh[] = []; let triangles = 0;
       for (const p of b!.parts) { triangles += p.index.length / 3; if (isClearGlass(p.mat)) { const m = this.mesh(p, b!.quant, { rays: this.glassMaterial, maps: this.glassMaterial }); this.drawn.delete(m); this.glass.add(m); m.userData.tile = spec.name; continue; } const m = this.mesh(p, b!.quant, isDecal(p.layer) ? this.decal() : this.material(p.mat)); if (isDecal(p.layer)) { m.castShadow = false; m.renderOrder = 1; } if (p.layer === "interior") interiors.push(m); group.add(m); }
       const old = this.tiles.get(spec.name); if (old) this.drop(spec.name);
@@ -146,7 +148,7 @@ export class Town {
     this.wayside?.step(eye);
     for (const t of this.tiles.values()) { const near = this.distance(t.spec, eye) < 70; for (const m of t.interiors) m.visible = near; }
     if (eye.distanceTo(this.at) < Math.max(4, eye.y * 0.04)) return; this.at.copy(eye); /* From the air a tree is seen from further off: no wall hides it. */ const up = Math.min(1, Math.max(0, (eye.y - 40) / 260)), more = 1 + 3 * up * up * (3 - 2 * up);
-    for (const p of this.protos) for (const s of p.sets) { let n = 0; const to = s.to > 55 && p.radius > 0.9 ? s.to * more : s.to, from2 = s.from * s.from, to2 = to * to; for (const a of p.at) { const d = a.p.distanceToSquared(eye); if (d < from2 || d >= to2) continue; for (const mesh of s.meshes) mesh.setMatrixAt(n, this.m.multiplyMatrices(a.m, mesh.userData.fit as THREE.Matrix4)); n++; } for (const mesh of s.meshes) { mesh.count = n; mesh.visible = n > 0; mesh.instanceMatrix.needsUpdate = true; } }
+    for (const p of this.protos) for (const s of p.sets) { let n = 0; const to = s.to > 55 && p.radius > 0.9 ? s.to * more : s.to, from2 = s.from * s.from, to2 = to * to; for (const a of p.wild.length ? [...p.at, ...p.wild] : p.at) { if (n >= s.meshes[0]!.instanceMatrix.count) break; const d = a.p.distanceToSquared(eye); if (d < from2 || d >= to2) continue; for (const mesh of s.meshes) mesh.setMatrixAt(n, this.m.multiplyMatrices(a.m, mesh.userData.fit as THREE.Matrix4)); n++; } for (const mesh of s.meshes) { mesh.count = n; mesh.visible = n > 0; mesh.instanceMatrix.needsUpdate = true; } }
   }
   private readonly ray = new THREE.Ray();
   /** The nearest thing along a ray, through three-mesh-bvh on the CPU, and the material it is made of (surfaces.ts says what that means underfoot). */

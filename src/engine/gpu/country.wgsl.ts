@@ -27,8 +27,8 @@ fn lines(x: f32, every: f32, half: f32, px: f32) -> f32 { return mix(line((fract
 /** Crowns side by side: which way the nearest leans, how deep the gap is, and a number of its own. */
 fn crowns(q: vec2f, wide: f32) -> vec4f { let p = q / wide; let i = vec2i(floor(p)); let f = fract(p); var a = 9.0; var r0 = vec2f(0.0); var own = 0.0; for (var y = -1; y <= 1; y++) { for (var x = -1; x <= 1; x++) { let c = i + vec2i(x, y); let r = f - vec2f(f32(x), f32(y)) - 0.5 - (vec2f(die(c, 21u), die(c, 22u)) - 0.5) * 0.8; let d = dot(r, r) / (0.7 + 0.6 * die(c, 23u)); if (d < a) { a = d; r0 = r; own = die(c, 24u); } } } return vec4f(r0, sqrt(a), own); }
 struct Land { c: vec3f, n: vec2f };
-/** \`c\`: the plain grass this would be; \`px\`: metres in a pixel. */
-fn country(q: vec2f, c0: vec3f, px: f32) -> Land {
+/** \`c\`: the plain grass this would be; \`px\`: metres in a pixel; \`under\`: 1 where the trees themselves are standing (wayside.ts), and it is the floor of the wood that is seen. */
+fn country(q: vec2f, c0: vec3f, px: f32, under: f32) -> Land {
   let f = fieldAt(q); /* Some parts are ploughed and some are left to grass. */ let part = smoothstep(0.30, 0.70, lie(q / 3400.0, 30u) * 0.7 + lie(q / 1100.0, 31u) * 0.3); let kind = pow(die(f.id + f.half * 37, 11u), mix(2.3, 0.75, part)); let own = die(f.id + f.half * 37, 12u); let turn = die(f.id, 13u) * 3.14159; let along = vec2f(cos(turn), sin(turn)); let u = dot(q, along); let v = dot(q, vec2f(-along.y, along.x)); var o = Land(c0, vec2f(0.0));
   // How the ground itself varies, damp here and thin there, at every size there is a pixel for.
   let wide = lie(q / 900.0, 14u) - 0.5; let mid = lie(q / 170.0, 15u) - 0.5; let small = (lie(q / 38.0, 16u) - 0.5) * smoothstep(38.0, 12.0, px); let fine = (lie(q / 7.0, 17u) - 0.5) * smoothstep(6.0, 2.0, px);
@@ -44,16 +44,16 @@ fn country(q: vec2f, c0: vec3f, px: f32) -> Land {
   var shade = shades; if (half > 0.0) { shade = max(shade, smoothstep(px, -px, f.edge - half - tall * far * max(dot(f.way, to), 0.0)) * min(1.0, tall * far / max(px, 0.5))); } c *= 1.0 - 0.62 * shade * smoothstep(0.02, 0.12, S.y);
   let leaf = mix(vec3f(0.030, 0.052, 0.017), vec3f(0.052, 0.074, 0.022), lie(q / 31.0, 26u));
   if (half > 0.0) { let h = line(f.edge, half, px); c = mix(c, leaf * (0.75 + 0.6 * lie(q / 2.3, 27u)), h); o.n -= f.way * h * smoothstep(half * 0.2, half, f.edge) * 0.7 * smoothstep(6.0, 2.0, px); }
-  if (inside > 0.0) { let k = crowns(q, 8.5); let near = smoothstep(7.0, 2.5, px); let gap = smoothstep(0.42, 0.75, k.z) * near; let tone = mix(vec3f(0.028, 0.050, 0.016), vec3f(0.058, 0.074, 0.022), saturate(k.w * near + 0.5 * (1.0 - near) + mid * 0.6)); c = mix(c, tone * (1.12 - 0.75 * gap) * (1.0 + 0.5 * small), inside); o.n = mix(o.n, k.xy * 1.5 * near, inside); }
+  if (inside > 0.0) { let k = crowns(q, 8.5); let near = smoothstep(7.0, 2.5, px) * (1.0 - under); let gap = smoothstep(0.42, 0.75, k.z) * near; let tone = mix(vec3f(0.028, 0.050, 0.016), vec3f(0.058, 0.074, 0.022), saturate(k.w * near + 0.5 * (1.0 - near) + mid * 0.6)); c = mix(c, tone * (1.12 - 0.75 * gap) * (1.0 + 0.5 * small), inside); if (under > 0.0) { let floor_ = mix(vec3f(0.060, 0.046, 0.026), vec3f(0.040, 0.058, 0.018), smoothstep(0.35, 0.65, lie(q / 3.1, 33u) * 0.6 + lie(q / 0.9, 34u) * 0.4)) * (0.7 + 0.6 * lie(q / 0.22, 35u)); c = mix(c, floor_, inside * under); } o.n = mix(o.n, k.xy * 1.5 * near, inside); }
   o.c = c; return o;
 }`;
 /** In world.wgsl.ts, after LAWN has laid plain grass. The map: how sandy, metres from the middle of the nearest road out of town and which side, how much is country rather than town. */
 export const FAR_LAND = /* wgsl */ `if (more == 19) { /* a hedge or a tree out there: the colour the ground is painted under it, darker below */
-    let near = smoothstep(1.0, 0.3, size); let b = (smooth3(v.at * 1.5) - 0.5) * near; c = graded(mix(vec3f(0.031, 0.054, 0.017), vec3f(0.058, 0.080, 0.023), lie(v.at.xz / 31.0, 26u)) * (0.45 + 0.85 * saturate(v.n.y * 0.6 + 0.5)) * (1.0 + 1.1 * b + 0.5 * (lie(v.at.xz / 6.0, 32u) - 0.5)), F.air.x); n = normalize(n + (vec3f(smooth3(v.at * 1.5 + 9.0), 0.5, smooth3(v.at * 1.5 + 31.0)) - 0.5) * 0.9 * near); rough = 0.9;
+    let near = smoothstep(1.0, 0.3, size); let b = (smooth3(v.at * 1.5) - 0.5) * near; c = graded(mix(vec3f(0.031, 0.054, 0.017), vec3f(0.058, 0.080, 0.023), lie(v.at.xz / 31.0, 26u)) * (0.45 + 0.85 * saturate(v.n.y * 0.6 + 0.5)) * (0.45 + 0.65 * v.tint.r) * (1.0 + 1.1 * b + 0.5 * (lie(v.at.xz / 6.0, 32u) - 0.5)), F.air.x); n = normalize(n + (vec3f(smooth3(v.at * 1.5 + 9.0), 0.5, smooth3(v.at * 1.5 + 31.0)) - 0.5) * 0.9 * near); if (v.tint.g < 0.5) { c = graded(vec3f(0.085, 0.066, 0.046) * (0.7 + 0.6 * smooth3(v.at * vec3f(9.0, 1.5, 9.0))), F.air.x); n = normalize(v.n); } rough = 0.9;
   }
   if (more == ${COUNTRY}) {
     let q = v.at.xz; let L = textureSampleLevel(lands, clamped, (q - m.car.xy) / m.car.z, 0.0); let open = L.b * smoothstep(1.0, 2.6, v.at.y); let px = max(size * 0.7, 0.05);
-    if (open > 0.0) { let k = country(q, c, px); c = mix(c, graded(k.c * 1.12, F.air.x), open); n = normalize(n + vec3f(k.n.x, 0.0, k.n.y) * open); }
+    if (open > 0.0) { let k = country(q, c, px, smoothstep(128.0, 100.0, length(v.at - F.eye.xyz))); c = mix(c, graded(k.c * 1.12, F.air.x), open); n = normalize(n + vec3f(k.n.x, 0.0, k.n.y) * open); }
     let road = line(L.g, 3.1, px) * L.a; let verge = line(L.g, 5.0, px) * L.a; c = mix(c, vec3f(0.085, 0.10, 0.045), verge * 0.5); c = mix(c, vec3f(0.115, 0.115, 0.12), road);
     // Sand comes and goes at its edge in tongues, and thins out into the grass.
     let bare = smoothstep(0.40, 0.60, L.r + (smooth2(q * 0.021) - 0.5) * 0.42 + (smooth2(q * 0.11 + 7.0) - 0.5) * 0.24 + (smooth2(q * 0.9 + 3.0) - 0.5) * 0.12 * smoothstep(1.5, 0.3, px)); if (bare > 0.0) { c = mix(c, m.colour.rgb * (0.90 + 0.20 * smooth2(q * 0.05) + 0.14 * (smooth2(q * 0.4) - 0.5)), bare); n = normalize(mix(n, normalize(v.n), bare)); }

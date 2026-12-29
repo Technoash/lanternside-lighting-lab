@@ -8,7 +8,7 @@ import { CLASS, isClearGlass, isDecal, specOf } from "./materials.js";
 import type { Built, ExtraBox, PackSpec, Part, Request } from "./types.js";
 
 const STRIDE = 16;
-const FORMAT = 9;
+const FORMAT = 10;
 let db: Promise<IDBDatabase | null> | undefined;
 const open = (): Promise<IDBDatabase | null> => (db ??= new Promise((done) => {
   try { const r = indexedDB.open("merrowport-rays", 1); r.onupgradeneeded = () => r.result.createObjectStore("s"); r.onsuccess = () => done(r.result); r.onerror = () => done(null); r.onblocked = () => done(null); } catch { done(null); }
@@ -25,6 +25,15 @@ function decode(bytes: Uint8Array, spec: PackSpec): Part[] {
     MeshoptDecoder.decodeVertexBuffer(vertices, m.v[2], STRIDE, bytes.subarray(m.v[0], m.v[0] + m.v[1]));
     MeshoptDecoder.decodeIndexBuffer(new Uint8Array(index.buffer), m.i[2], 4, bytes.subarray(m.i[0], m.i[0] + m.i[1]));
     return { mat: m.mat, layer: m.layer, vertices, index };
+  });
+}
+/** Along the end of the town the ground may stand up in a bank, to be met by land beyond. Out at sea there is none, and it would be a wall in the water: there it stays as low as the bed just inside it. */
+function drowned(parts: Part[], q: Quant, ends: number[]): void {
+  const land = parts.filter((p) => p.mat === "grass" || p.mat === "sand").map((p) => new Uint16Array(p.vertices.buffer, p.vertices.byteOffset, p.vertices.byteLength / 2)), BANK = 10, BIN = 8, y = (u: Uint16Array, v: number): number => q.min[1]! + (u[v * 8 + 1]! / 65535) * q.size[1]!;
+  ends.forEach((end, side) => {
+    const k = side % 2 ? 2 : 0, o = 2 - k, s = side < 2 ? 1 : -1, at = (u: Uint16Array, v: number, a: number): number => q.min[a]! + (u[v * 8 + a]! / 65535) * q.size[a]!; if ((side < 2 ? q.min[k]! - end : end - q.min[k]! - q.size[k]!) > BANK) return;
+    const bed = new Map<number, number>(); for (const u of land) for (let v = 0; v * 8 < u.length; v++) { const d = (at(u, v, k) - end) * s; if (d < BANK || d > 34) continue; const b = Math.floor(at(u, v, o) / BIN); bed.set(b, Math.max(bed.get(b) ?? -1e9, y(u, v))); }
+    for (const u of land) for (let v = 0; v * 8 < u.length; v++) { if ((at(u, v, k) - end) * s >= BANK) continue; const b = Math.floor(at(u, v, o) / BIN), low = Math.max(bed.get(b - 1) ?? -1e9, bed.get(b) ?? -1e9, bed.get(b + 1) ?? -1e9); if (low > -1e9 && low < -0.4 && y(u, v) > low) u[v * 8 + 1] = Math.max(0, Math.round(((low - q.min[1]!) / q.size[1]!) * 65535)); }
   });
 }
 /** Grow a pack's box to hold the extra blocks, requantising what is there. */
@@ -79,7 +88,7 @@ function unpacked(p: Part): NonNullable<Part["shown"]> {
 }
 type Kept = { structure: Structure; roots: ArrayBuffer[]; order: Uint32Array };
 self.onmessage = async (e: MessageEvent<Request>) => {
-  const { id, url, key, packs, extra, collide } = e.data;
+  const { id, url, key, packs, extra, collide, ends } = e.data;
   try {
     await MeshoptDecoder.ready;
     const res = await fetch(url); if (!res.ok) throw new Error(`${url}: ${res.status}`);
@@ -88,7 +97,7 @@ self.onmessage = async (e: MessageEvent<Request>) => {
     const kept = packs.length ? await cacheGet<(Kept | null)[]>(cacheKey) : undefined;
     const keep: (Kept | null)[] = [], out: Built[] = [];
     packs.forEach(({ spec, rays, leafy }, k) => {
-      const parts = decode(bytes, spec);
+      const parts = decode(bytes, spec); if (ends) drowned(parts, spec, ends);
       const own = extra?.length ? addBoxes(parts, spec, extra) : { min: spec.min, size: spec.size }, quant = leafy ? leafOut(parts, own, leafy === "far") : own;
       const src = rays ? traceable(parts, !!leafy) : null, t0 = performance.now();
       let structure: Structure | null = null, collision: Built["collision"] = null, cached = false;
