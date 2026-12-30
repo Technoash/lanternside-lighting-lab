@@ -7,7 +7,8 @@ import * as X from "./extras.wgsl.js";
 type Set_ = Record<string, GPUTextureView | GPUSampler | GPUBuffer>;
 type Part = (name: string, f: (p: GPUComputePassEncoder) => void) => void;
 const RAY = ["F", "nodes<array<vec4u>", "tris<array<vec2u>", "instances<array<vec4f>", "lightTable<array<vec4f>", "lightGrid<array<vec2u>", "probes<array<vec2u>", "tex:schedule", "tex:skyMap", "tex:cloudShade", "samp:skySamp"];
-export const LEVELS = 6;
+export const LEVELS = 6; const CORNERS = new Float64Array(24), BOX = new Float64Array(4);
+const boxed = (X: number, Y: number, W: number): void => { const u = (X / W) * 0.5 + 0.5, v = (Y / W) * 0.5 + 0.5; BOX[0] = Math.min(BOX[0]!, u); BOX[1] = Math.min(BOX[1]!, v); BOX[2] = Math.max(BOX[2]!, u); BOX[3] = Math.max(BOX[3]!, v); };
 
 export class Extras {
   readonly ready: Promise<unknown>; private readonly d: GPUDevice; private readonly k: Record<string, Kernel>; private readonly linear: GPUSampler;
@@ -43,18 +44,20 @@ export class Extras {
   share = 1; /** The second person's hair. */ colour: number[] = [0, 0, 0];
   get guides(): number { return this.hair?.guides ?? 0; }
   /** New hair, with nothing to carry over. */ restyled = true; private drawnFor = -1; /** What each head of hair can reach of the world this frame. */ readonly reach: THREE.Box3[] = []; /** Whose is in sight. */ private readonly seen = [false, false]; /** Everybody's bodies, for hair to go behind. */ body: { now: GPUBuffer; index: GPUBuffer; count: number } | null = null; /** Which of the bodies' corners those are, if not all: whoever's eyes these are would hide everything from inside. */ only: [number, number] | null = null;
-  /** Whose hair is out of sight, a bit each: nothing is worked out for it but how it moves. */ get unseen(): number { return (this.seen[0] ? 0 : 1) + (this.seen[1] ? 0 : 2); }
+  /** How many frames each has been in sight, to 15, and out of it. */ private readonly age = [0, 0]; private readonly lost = [9, 9];
+  /** Whose hair is out of sight, a bit each: nothing is worked out for it but how it moves. Above those, four bits each, how long it has been back: its old light may be of another street. */ get unseen(): number { return (this.seen[0] ? 0 : 1) + (this.seen[1] ? 0 : 2) + this.age[0]! * 4 + this.age[1]! * 64; }
   get hasHair(): boolean { return this.hair !== null && Boolean(this.draw); }
   /** Which part of the picture her hair is in, 0 to 1; null when it is out of sight. Rounded, so the drawing is not remade as she sways. */
   crop(vp: THREE.Matrix4, w: number, h: number): [number, number, number, number] | null {
     if (!this.hair) return null; const e = vp.elements; let x0 = 9, y0 = 9, x1 = -9, y1 = -9, tall = 0;
     // Each head by itself: a box round two people a street apart is the whole picture, and would ask for every hair there is.
-    this.seen.fill(false); for (const [k, r] of this.reach.entries()) { if (r.isEmpty()) continue; /* The one whose eyes these are. */
+    this.seen.fill(false); for (let k = 0; k < this.reach.length; k++) { const r = this.reach[k]!; if (r.isEmpty()) continue; /* The one whose eyes these are. */
       // Of a box that reaches behind the eye, the part in front: a head beside the camera is not all over the picture.
-      let a0 = 9, b0 = 9, a1 = -9, b1 = -9; const C = Array.from({ length: 8 }, (_, i) => { const x = i & 1 ? r.max.x : r.min.x, y = i & 2 ? r.max.y : r.min.y, z = i & 4 ? r.max.z : r.min.z; return [e[0]! * x + e[4]! * y + e[8]! * z + e[12]!, e[1]! * x + e[5]! * y + e[9]! * z + e[13]!, e[3]! * x + e[7]! * y + e[11]! * z + e[15]!] as const; }), add = (X: number, Y: number, W: number): void => { const u = (X / W) * 0.5 + 0.5, v = (Y / W) * 0.5 + 0.5; a0 = Math.min(a0, u); a1 = Math.max(a1, u); b0 = Math.min(b0, v); b1 = Math.max(b1, v); };
-      C.forEach((p, i) => { if (p[2] >= 0.05) add(...p); for (const s of [1, 2, 4]) { const q = C[i ^ s]!; if (!(i & s) && p[2] < 0.05 !== q[2] < 0.05) { const f = (0.05 - p[2]) / (q[2] - p[2]); add(p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f, 0.05); } } });
-      a0 = Math.max(0, a0); b0 = Math.max(0, b0); a1 = Math.min(1, a1); b1 = Math.min(1, b1); const high = (b1 - b0) * h; if (a1 <= a0 || high < 14) continue; this.seen[k] = true; tall = Math.max(tall, high); x0 = Math.min(x0, a0); y0 = Math.min(y0, b0); x1 = Math.max(x1, a1); y1 = Math.max(y1, b1);
+      BOX[0] = BOX[1] = 9; BOX[2] = BOX[3] = -9; for (let c = 0; c < 8; c++) { const x = c & 1 ? r.max.x : r.min.x, y = c & 2 ? r.max.y : r.min.y, z = c & 4 ? r.max.z : r.min.z, o = c * 3; CORNERS[o] = e[0]! * x + e[4]! * y + e[8]! * z + e[12]!; CORNERS[o + 1] = e[1]! * x + e[5]! * y + e[9]! * z + e[13]!; CORNERS[o + 2] = e[3]! * x + e[7]! * y + e[11]! * z + e[15]!; }
+      for (let c = 0; c < 8; c++) { const o = c * 3, X = CORNERS[o]!, Y = CORNERS[o + 1]!, Z = CORNERS[o + 2]!; if (Z >= 0.05) boxed(X, Y, Z); for (let s = 1; s < 8; s *= 2) { const q = (c ^ s) * 3, z = CORNERS[q + 2]!; if (!(c & s) && Z < 0.05 !== z < 0.05) { const f = (0.05 - Z) / (z - Z); boxed(X + (CORNERS[q]! - X) * f, Y + (CORNERS[q + 1]! - Y) * f, 0.05); } } }
+      const a0 = Math.max(0, BOX[0]!), b0 = Math.max(0, BOX[1]!), a1 = Math.min(1, BOX[2]!), b1 = Math.min(1, BOX[3]!), high = (b1 - b0) * h; if (a1 <= a0 || high < 14) continue; this.seen[k] = true; tall = Math.max(tall, high); x0 = Math.min(x0, a0); y0 = Math.min(y0, b0); x1 = Math.max(x1, a1); y1 = Math.max(y1, b1);
     }
+    for (let k = 0; k < 2; k++) { if (this.seen[k]) { /* A head that only dips out at the edge has lost nothing. */ this.age[k] = this.lost[k]! > 5 ? 1 : Math.min(15, this.age[k]! + 1); this.lost[k] = 0; } else this.lost[k]!++; }
     if (!tall) return null;
     // Whole pixels of the shown picture, in steps: a hair keeps its place on the pixel grid from frame to frame.
     const step = 32, a = Math.floor((x0 * w) / step) * step, b = Math.floor((y0 * h) / step) * step, cw = Math.min(w - a, Math.ceil((x1 * w - a) / step) * step), ch = Math.min(h - b, Math.ceil((y1 * h - b) / step) * step); this.share = Math.min(1, Math.max(1 / 12, tall / 700)); const k = Math.min(1, Math.sqrt(2.2e6 / (cw * ch))), W = Math.max(8, Math.round(cw * k)), H = Math.max(8, Math.round(ch * k));

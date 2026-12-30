@@ -42,11 +42,11 @@ ${PLAY_WGSL}
 /** The light at each guide point: one ray at the sun, one at a lamp, and the probes, eased over a dozen frames. Hair shades hair because ribbons of it are in the ray structure. */
 export const HAIR_LIGHT = SURFACE_WGSL + RAYS_WGSL(256) + /* wgsl */ `
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
-  let k = id.x; let far = arrayLength(&now) / 2u; if (k >= far || ((u32(F.clock.w) >> u32(now[k - k % ${POINTS}u].w)) & 1u) == 1u) { return; } seed(vec2u(k, 77u), u32(F.eye.w)); let o = now[far + k]; let a = rnd(); let b = rnd(); let c = rnd(); let P = now[k].xyz + (vec3f(a, b, c) - 0.5) * 0.012 + o.xyz * 0.004;
+  let k = id.x; let far = arrayLength(&now) / 2u; if (k >= far || ((u32(F.clock.w) >> u32(now[k - k % ${POINTS}u].w)) & 1u) == 1u) { return; } let back = (u32(F.clock.w) >> (2u + 4u * u32(now[k - k % ${POINTS}u].w))) & 15u; seed(vec2u(k, 77u), u32(F.eye.w)); let o = now[far + k]; let a = rnd(); let b = rnd(); let c = rnd(); let P = now[k].xyz + (vec3f(a, b, c) - 0.5) * 0.012 + o.xyz * 0.004;
   var key = vec3f(0.0); if (F.keyDir.y > -0.02) { let u = vec2f(rnd(), rnd()); let open = cloudOver(P); if (open * (F.keyColour.r + F.keyColour.b) > 1e-4) { key = open * transmitted(P, coneDir(F.keyDir.xyz, u, 0.02), 3000.0); } }
   var lamp = vec3f(0.0); var way = vec3f(0.0); let l = pickLamp(P, vec3f(0.0), rnd()); if (l.ok) { let d = l.at - P; let r = length(d); way = d / r; lamp = l.e * transmitted(P, way, max(0.05, r - 0.3)); }
   // Deeper in, less of the sky: how far out this point stands says how deep it is.
-  let sky = probeLight(P + o.xyz * 0.12, o.xyz, 0.667) * mix(0.5, 1.0, saturate(o.w / 0.03)); let e = select(0.08, 1.0, F.flags.x > 0.5 || F.clock.z > 0.5); let y = dot(lamp, vec3f(0.33));
+  let sky = probeLight(P + o.xyz * 0.12, o.xyz, 0.667) * mix(0.5, 1.0, saturate(o.w / 0.03)); let e = select(max(0.08, 1.0 / max(1.0, f32(back))), 1.0, F.flags.x > 0.5 || F.clock.z > 0.5); /* Back in sight, it takes the light there is and evens it out from then on. */ let y = dot(lamp, vec3f(0.33));
   lit[k * 3u] = mix(lit[k * 3u], vec4f(sky, dot(key, vec3f(0.33))), e); lit[k * 3u + 1u] = mix(lit[k * 3u + 1u], vec4f(lamp, y), e); lit[k * 3u + 2u] = mix(lit[k * 3u + 2u], vec4f(way * y, 0.0), e);
 }`;
 const HASH = "\nfn hash2(p: vec2f) -> f32 { let q = fract(p * vec2f(0.1031, 0.1130)); let r = q + dot(q, q.yx + 33.33); return fract((r.x + r.y) * r.x); }";
