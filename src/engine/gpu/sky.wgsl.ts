@@ -35,7 +35,8 @@ fn sunAt(P: vec3f) -> vec3f { let d = NOW.sun.xyz; let b = dot(P, d); let low = 
   let c = dot(d, NOW.sun.xyz); let pr = 0.0596831 * (1.0 + c * c); let pm = phaseM(c, 0.78); var a = vec3f(0.0); var L = vec3f(0.0); let high = smoothstep(-0.12, 0.35, NOW.sun.y);
   for (var i = 0; i < 28; i++) {
     let t0 = f32(i) / 28.0; let t1 = f32(i + 1) / 28.0; let t = far * mix(t0 * t0, t1 * t1, 0.5); let dt = far * (t1 * t1 - t0 * t0); let P = O + d * t; let n = densities(max(0.0, length(P) - EARTH)); let step = n * dt; let T = exp(-thickness(a + step * 0.5)); a += step; let S = sunAt(P);
-    L += T * (S * (RAY * step.x * pr + vec3f(MIE * step.y * pm)) + (S * 0.6 + 0.4 * high * vec3f(0.9, 0.95, 1.0)) * (RAY * step.x + vec3f(MIE * step.y)) * 0.052 * high);
+    L += T * (S * (RAY * step.x * pr + vec3f(MIE * step.y * pm)) + (S * 0.6 + 0.4 * high * vec3f(0.9, 0.95, 1.0)) * (RAY * step.x + vec3f(MIE * step.y)) * 0.052 * high
+      /* When the sun is down here it still shines, all its blue in it, on the air 20 km up. That air lights the rest, and so a dusk is violet over its orange. An even glow sends 1/4 pi each way, from half a sky of it, and about a third is scattered so again. */ + sunAt(P * (1.0 + 20000.0 / EARTH)) * 0.015 * (1.0 - high) * (RAY * step.x + vec3f(MIE * step.y)));
   }
   textureStore(oAir, id.xy, vec4f(L * NOW.sun.w, 1.0));
 }`;
