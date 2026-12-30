@@ -9,7 +9,7 @@ const /** Where it lies in the back, across the car, and where it comes down beh
 export class Kennel {
   dog: WorkingDog | null = null; private p: Person | null = null; private readonly lead = new Leading(); private readonly who: Handler = { at: this.lead.end, vel: { x: 0, z: 0 }, yaw: 0 }; /** Does the lead belong on, and was it left behind? */ private led = true; /** The car it is in, or on its way into or out of. */ private car: Patrol | null = null; private way: "in" | "aboard" | "out" | "gone" = "gone"; private shut = 0; private decked = false; private readonly V = new THREE.Vector3(); private left = false;
   constructor(private readonly animals: () => Animals | null) {}
-  /** The left hand has the loop of the lead; there is no other say in what the arms do. */ private readonly fist = (): void => { if (this.p) this.lead.say(this.p); };
+  /** The left hand has the loop of the lead; there is no other say in what the arms do. */ private readonly fist = (dt = 0): void => { if (this.p) this.lead.say(this.p, dt); };
   /** To this person's left side, with its lead on; the same dog if there is one already. */
   bring(p: Person): WorkingDog | null {
     const all = this.animals(); if (!all) return null; if (this.p && this.p !== p) this.open(); this.p = p; if (!this.dog?.a.alive) { const x = p.at.x + Math.cos(p.yaw) * 0.6 - Math.sin(p.yaw) * 0.5, z = p.at.z - Math.sin(p.yaw) * 0.6 - Math.cos(p.yaw) * 0.5, y = all.places.floor(x, z, p.at.y + 0.6, 2)?.y ?? p.at.y; this.dog = new WorkingDog(all.add("patrol", 0, [x, y, z], p.yaw)); all.work(this.dog); }

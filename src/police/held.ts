@@ -89,4 +89,4 @@ export const HELD: Record<string, () => Kit> = {
 };
 /** What hangs on a belt is not there while it is in the hand. Its name on the belt (gear.ts), by its name in the hand. */
 const WORN: Record<string, string> = { torch: "torch", stun: "taser", baton: "baton", pistol: "pistol" };
-export function stowed(people: readonly Person[], who: Person | undefined, id: string | null): void { for (const p of people) for (const m of p.root.children) { const [, thing] = ((m.userData.group as string | undefined) ?? "").split(":"); if (thing) m.visible = !(p === who && WORN[id ?? ""] === thing); } }
+export function stowed(people: readonly Person[], who: Person | undefined, id: string | null, /** Whose handcuffs are out of their case. */ cuffs: Person | null = null): void { for (const p of people) for (const m of p.root.children) { const [, thing] = ((m.userData.group as string | undefined) ?? "").split(":"); if (thing) m.visible = !((p === who && WORN[id ?? ""] === thing) || (thing === "cuffs" && p === cuffs)); } }

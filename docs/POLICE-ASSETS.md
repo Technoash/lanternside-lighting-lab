@@ -17,6 +17,7 @@ place is `STUFF` in `src/arms/kit.ts`: what the rays take kit for when they meet
 | Cloth and kit close to | `gear.wgsl.ts` | the place at rest of every point drawn, and `Material.more.z` from 45 to 65 |
 | Baton, torch and stun gun in the hand | `held.ts` (shapes, how each is carried, drawn and used), `jolt.ts` (the stun gun's wires and arcs) | the weapons' hands (`arms/`); one moving light for the torch (`Arms.lamps`) |
 | Handcuffing, two people | `cuffing.ts`: the cuffs, their links, and both people's arms worked out each step from where the other's wrists are | the riders' solving (`town/ride.ts`); call `step` before the two are stepped and `after` once both are |
+| Officers standing about | `duty.ts`: where wrists go for thumbs at the belt, hands on a vest or on armour, and a word into the talking piece; what each role does of its own accord; which two ways each stands in the street | names in `Hold` (`town/stance.ts`), asked for with `stance.ask`; `town/crowd.ts` films them |
 | Hands round a grip, the tank, a wrist, a cuff or the lead | said as `Held` and found by `town/reach.ts` with the grasps of `town/grips.ts`; `grip.ts` only sets fingers outright (the cuffed one's, a slack hand) | the shared hands |
 | Kit: belt, pouches, holster, cuffs, stun gun, baton, spray, torch, radio, camera, badge, keys | `gear.ts`, one function a thing, each with a `fine` and a plain form | the builder of the weapons (`arms/kit.ts`); the holster holds the lab's own pistol. Stun gun, torch, baton and pistol are pieces of their own, so the belt gives up what is in the hand (`stowed()` in `held.ts`) |
 
@@ -43,6 +44,10 @@ the place of its glow (`motors.ts`). Its number plate is lettering of our own fr
 same glass as the cars' and need glass that can be seen through; the mirrors (`mirror`) are plain polished metal and need reflections that are traced.
 
 `scripts/police-moves.ts` draws getting on and off, cuffing and the lead in the hand in grey with no graphics card (`SHEET=`, `NEAR=1`) and measures wrists, elbows and jumps; `scripts/police.sh` runs it. `scripts/police-look.mjs` takes the same moments in the lab, with the searchlight's shaft and the helicopter going past.
+
+**Sleeves and sides (`tailor.ts`).** The trunk goes in under the sleeve at the armhole, and the bones of a whole sheet of cloth are evened out over it, with whatever is worn on it sewn to the same places: skin beside an armpit is the arm's in one place and the ribs' a finger away, and cloth that followed it crumpled and tore as an arm reached forward. The male body is cut over a short sleeve that stands wide of the arm; the sleeve tapers past it. `berth` keeps arms off the side, `deep` says how much of that counts before and behind.
+
+**Handcuffs** hang in an open case behind the right hip, a group of their own (`waist:cuffs`) that is not drawn while they are out (`cuffing.drawn`). They are best seen from the left of the one who wears them, a little behind, half a metre from the wrists, once the officer's hand has gone to the arm.
 
 ## The dog
 
