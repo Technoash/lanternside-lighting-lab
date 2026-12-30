@@ -44,7 +44,7 @@ struct Frame {
   clock: vec4f,      // seconds this frame stands for, and the last one; whether somebody was moved by hand; whose hair is out of sight, 1 the first's and 2 the second's
   rain: vec4f,       // how hard it falls, whether the sea lies at nought, how wet each of the two people is
   head: array<mat4x4f, 2>, // carries what is fixed to a head from the body at rest into the world
-  probeOrigin: array<vec4f, 3>,
+  probeOrigin: array<vec4f, 3>, // the last of the first: how much of a room by day the eye is in, 0 to 1
   aloft: array<vec4f, 3>, // where the eye was when each map of the clouds was begun; how much of the clouds is drawn as a volume and not from the maps, and how far the eye is inside one; the middles of the two squares of their shade
   shot: vec4f,       // what is in focus: one over how far off it is (0, whatever is in the middle), how wide the lens is open; how much of the held picture shows; how dark
   sea: vec4f,        // how big the waves are, whether there is a sea, how far under it the camera is, and whether to forget what it carried

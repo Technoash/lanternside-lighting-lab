@@ -413,16 +413,19 @@ ${HEAD}
 }`;
 /** The picture's log-average, centre-weighted, over 64 by 64 places; then the eye's slow turn toward it. */
 export const EXPOSURE = SURFACE_WGSL + /* wgsl */ `
-var<workgroup> part: array<vec2f, 64>;
+var<workgroup> part: array<vec3f, 64>;
 @compute @workgroup_size(64) fn main(@builtin(local_invocation_index) row: u32) {
-  var sum = vec2f(0.0);
+  var sum = vec3f(0.0);
   for (var x = 0; x < 64; x++) {
     let uv = (vec2f(f32(x), f32(row)) + 0.5) / 64.0; var c = vec3f(0.0); for (var i = 0; i < 4; i++) { c += textureSampleLevel(picture, linear, uv + vec2f(f32(i & 1) - 0.5, f32(i >> 1u) - 0.5) * 0.5 / 64.0, 0.0).rgb; }
     let q = uv * 2.0 - 1.0; let w = (1.0 - 0.25 * dot(q, q)) * (1.2 - 0.75 * uv.y); // The ground counts for more than the sky, or a bright evening sky leaves the street black.
-    sum += vec2f(log(clamp(dot(c * 0.25, vec3f(0.2126, 0.7152, 0.0722)), 1e-4, 64.0)) * w, w);
+    sum += vec3f(log(clamp(dot(c * 0.25, vec3f(0.2126, 0.7152, 0.0722)), 1e-4, 64.0)) * w, w, 0.0);
+    if (F.probeOrigin[0].w > 0.0) { let g = textureLoad(gColour, vec2i(uv * F.size.xy), 0); if (g.a < 0.5) { sum.z += smoothstep(0.35, 0.75, dot(g.rgb * g.rgb, vec3f(0.2126, 0.7152, 0.0722))) * w; } }
   }
   part[row] = sum; workgroupBarrier(); if (row != 0u) { return; }
-  var whole = vec2f(0.0); for (var i = 0; i < 64; i++) { whole += part[i]; } let now = whole.x / whole.y; eye4.x = mix(eye4.x, now, F.keyDir.w);
+  var whole = vec3f(0.0); for (var i = 0; i < 64; i++) { whole += part[i]; }
+  // A meter takes a white room for a grey one brightly lit, and makes it grey. Whoever is in it sees that it is the paint: up to a stop and a half is left standing for as much of the view as is light by its own colour.
+  let now = whole.x / whole.y - F.probeOrigin[0].w * 1.04 * whole.z / whole.y; eye4.x = mix(eye4.x, now, F.keyDir.w);
   // What the lens is focused on: whatever is in the middle, nearest first. And how much of the sun it can see.
   var f = 0.0; var fw = 0.0; for (var i = 0; i < 81; i++) { let o = (vec2f(f32(i % 9), f32(i / 9)) - 4.0) / 4.0; let d = textureLoad(gDepth, vec2i((vec2f(0.5, 0.52) + o * vec2f(0.075, 0.10)) * F.size.xy), 0); let z = 1.0 / select(viewDepthOf(d), 400.0, d <= 0.0); /* Much the nearest counts, or a cheek with a street behind it puts the focus between the two, on nothing. */ let near = 0.05 + z; let k = (1.2 - dot(o, o) * 0.5) * near * near * near; f += z * k; fw += k; } eye4.y = mix(eye4.y, f / fw, min(1.0, F.keyDir.w * 3.0));
   let s = F.stillVP * vec4f(F.keyDir.xyz, 0.0); var seen = 0.0; if (s.w > 0.0 && F.keyColour.r > 0.2) { let at = s.xy / s.w * 0.5 + 0.5; for (var i = 0; i < 25; i++) { let q = at + (vec2f(f32(i % 5), f32(i / 5)) - 2.0) * vec2f(0.004, 0.007); if (all(q > vec2f(0.0)) && all(q < vec2f(1.0)) && textureLoad(gDepth, vec2i(q * F.size.xy), 0) <= 0.0) { seen += smoothstep(8.0, 30.0, dot(textureSampleLevel(picture, linear, at, 0.0).rgb, vec3f(0.33))) / 25.0; } } } eye4.z = mix(eye4.z, seen, min(1.0, F.keyDir.w * 8.0));
