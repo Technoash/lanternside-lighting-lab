@@ -45,7 +45,9 @@ same glass as the cars' and need glass that can be seen through; the mirrors (`m
 
 `scripts/police-moves.ts` draws getting on and off, cuffing and the lead in the hand in grey with no graphics card (`SHEET=`, `NEAR=1`) and measures wrists, elbows and jumps; `scripts/police.sh` runs it. `scripts/police-look.mjs` takes the same moments in the lab, with the searchlight's shaft and the helicopter going past.
 
-**Sleeves and sides (`tailor.ts`).** The trunk goes in under the sleeve at the armhole, and the bones of a whole sheet of cloth are evened out over it, with whatever is worn on it sewn to the same places: skin beside an armpit is the arm's in one place and the ribs' a finger away, and cloth that followed it crumpled and tore as an arm reached forward. The male body is cut over a short sleeve that stands wide of the arm; the sleeve tapers past it. `berth` keeps arms off the side, `deep` says how much of that counts before and behind.
+**Into a car with a cap on.** The cap stays on. Whoever is too tall for the opening bows lower while the head goes under the edge of the roof (`dip` in `app/wheel.ts`), and the door is pulled to by its inside. `scripts/police-car.ts` measures cap to roof for both bodies and all three cars, getting in, sitting and getting out, and draws it in grey (`SHEET=`).
+
+**Sleeves and sides (`tailor.ts`).** The trunk goes in under the sleeve at the armhole, and the bones of a whole sheet of cloth are evened out over it, with whatever is worn on it sewn to the same places: skin beside an armpit is the arm's in one place and the ribs' a finger away, and cloth that followed it crumpled and tore as an arm reached forward. The male body is cut over a short sleeve that stands wide of the arm; the sleeve tapers past it. `berth` keeps arms off the side, `deep` says how much of that counts before and behind. `BodyHead.sleeve` says how much thicker the arm is at the elbow, so that the elbow keeps that much further off the side.
 
 **Handcuffs** hang in an open case behind the right hip, a group of their own (`waist:cuffs`) that is not drawn while they are out (`cuffing.drawn`). They are best seen from the left of the one who wears them, a little behind, half a metre from the wrists, once the officer's hand has gone to the arm.
 
@@ -58,7 +60,7 @@ One of the town's animals with measurements, coat and ears of its own; nothing g
 | `src/police/dog.ts` | `PATROL` (measurements), muscles and face over the common ones, dark sable coat, ears. Registered as the kind `patrol` in `town/animals/kinds.ts`; it never turns up by itself |
 | `src/police/harness.ts` | Harness, collar, badge, buckles, handle and rings, laid on the skin by sums; fur lies flat under them. Words and colours come from `force.ts` |
 | `src/police/leash.ts` | The lead, 1.15 m, kind `leash`, over the links of `town/animals/tack.ts`. `GRIP` says how it is held, and `leading.ts` puts the left hand on it (`end` is where the lead ends) |
-| `src/police/dogs.ts` | `WorkingDog`: `heel(who)`, `sit`, `lie`, `stand`, `wait`, `clip(on)`, `bark(times)`, `jump(to, then)`, `free`, `step(dt, wind)` |
+| `src/police/dogs.ts` | `WorkingDog`: `heel(who)`, `sit`, `lie`, `stand`, `wait`, `clip(on)`, `bark(times)`, `jump(to, then)`, `free`, `step(dt, wind)`. At heel it sees its handler slow down and brakes harder than other animals (`Four.sharp`), so it stops beside the leg from a run |
 
 On the card, close by with its lead, 2 ms at 1152 x 648 (spread -2 to 6). Triangles by distance: 74,300, 15,000, 4,600, 1,090 with 60,000 tufts (the town's dogs: 15,000 and 42,000); 4.5 MB; about 5 s to make, off the main thread. Lead: 4,648 to 1,472. Rays: 209 triangles in the animals' fixed block, so no more rows; the lead is not known to rays, like the town's leads.
 

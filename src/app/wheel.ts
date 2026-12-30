@@ -47,21 +47,24 @@ class Seat extends Crew {
     const f = this.fit, car = this.car!, seat = car.cockpit.hip, stand = f.stand, C = (x: number, y: number, z: number): THREE.Vector3 => this.c(x, y, z), z = seat[2];
     // The hips: in under the edge of the roof while they go down.
     along([a.hip, C(1.08, lerp(seat[1], stand, 0.80), z + 0.14), C(0.72, lerp(seat[1], stand, 0.26), z + 0.03), b.hip], smooth(u, 0.20, 0.72), o.hip);
+    // Whoever is too tall for the opening, with what is on their head, bends lower while that goes under the edge of the roof.
+    const dip = Math.sin(Math.PI * smooth(u, 0.26, 0.72)) * clamp((stand - seat[1] - LOW) / 0.1, 0, 2.3); o.hip.y -= 0.05 * dip;
     const side = V2.set(Math.cos(this.body.yaw), 0, -Math.sin(this.body.yaw)), ahead = V3.set(Math.sin(this.body.yaw), 0, Math.cos(this.body.yaw)), duck = Math.sin(Math.PI * smooth(u, 0.20, 0.80)), pull = Math.sin(Math.PI * smooth(u, 0.64, 0.92));
-    for (let i = 0; i < 5; i++) { o.back[i]!.copy(a.back[i]!).slerp(b.back[i]!, smooth(u, 0.18, 0.62)); o.back[i]!.premultiply(Q1.setFromAxisAngle(side, duck * [0.18, 0.38, 0.50, 0.55, 0.35][i]!)).premultiply(Q1.setFromAxisAngle(ahead, -duck * [0.10, 0.22, 0.32, 0.36, 0.30][i]! + pull * [0, 0.05, 0.12, 0.10, 0.04][i]!)); } for (const k of [0, 1]) o.clav[k]!.copy(a.clav[k]!).slerp(b.clav[k]!, smooth(u, 0.3, 0.8));
+    for (let i = 0; i < 5; i++) { o.back[i]!.copy(a.back[i]!).slerp(b.back[i]!, smooth(u, 0.18, 0.62)); o.back[i]!.premultiply(Q1.setFromAxisAngle(side, duck * [0.18, 0.38, 0.50, 0.55, 0.35][i]! + dip * [0.05, 0.10, 0.14, 0.18, 0.12][i]!)).premultiply(Q1.setFromAxisAngle(ahead, -duck * [0.10, 0.22, 0.32, 0.36, 0.30][i]! + pull * [0, 0.05, 0.12, 0.10, 0.04][i]!)); } for (const k of [0, 1]) o.clav[k]!.copy(a.clav[k]!).slerp(b.clav[k]!, smooth(u, 0.3, 0.8));
     // The feet: the inner one first, over the sill, and the other once they sit.
     const sill = 0.46 + (car.cockpit.floor - 0.25);
     for (const k of [0, 1]) { const t = k ? smooth(u, 0.48, 0.74) : smooth(u, 0.22, 0.50), F = o.foot[k]!, A = a.foot[k]!, B = b.foot[k]!; along([A.p, C(1.0, sill + 0.08, z - 0.20 + 0.10 * k), C(0.74, sill + 0.06, z - 0.32), B.p], t, F.p); F.q.copy(A.q).slerp(B.q, t).multiply(Q1.setFromAxisAngle(S1.set(1, 0, 0), 0.35 * Math.sin(Math.PI * t))); F.pole.copy(A.pole).lerp(B.pole, t).normalize(); }
     // The right hand opens the door, lets go of it, and pulls it to from inside; the left goes to the wheel.
     for (const k of [0, 1]) {
       const H = o.hand[k]!, A = a.hand[k]!, B = b.hand[k]!, t = k ? smooth(u, 0.86, 1) : smooth(u, 0.42, 0.80); H.p.copy(A.p).add(V1.copy(o.hip).sub(a.hip).multiplyScalar(1 - t)).lerp(B.p, t); H.p.y += (0.10 * Math.sin(Math.PI * t) + (k ? 0.12 * duck : 0)); H.q.copy(A.q).slerp(B.q, t); H.pole.copy(A.pole).lerp(B.pole, t).normalize();
-      if (k) for (const [on, off, at, back, L] of [[smooth(u, 0.01, 0.09), smooth(u, 0.24, 0.36), this.handle(0.935, 0.80 + (car.cockpit.hip[1] > 0.6 ? 0.12 : 0), 0.13), [-0.35, -1, 0], GRIP[0]], [smooth(u, 0.62, 0.74), smooth(u, 0.88, 0.96), this.handle(0.80, car.cockpit.wheel[1] - 0.02, -0.02), [0, 1, 0], GRIP[1]]] as [number, number, THREE.Vector3, V, Pose["hand"][number]][]) { const w = this.rolling && u < 0.5 ? 0 : on * (1 - off); if (w <= 0) continue; this.grasp(1, at, S1.set(0, 0, 1).applyQuaternion(this.body.q), new THREE.Vector3(...back).applyQuaternion(this.body.q), L); H.p.lerp(L.p, w); H.q.slerp(L.q, w); }
+      if (k) for (const [on, off, at, back, L] of [[smooth(u, 0.01, 0.09), smooth(u, 0.24, 0.36), this.handle(0.935, 0.80 + (car.cockpit.hip[1] > 0.6 ? 0.12 : 0), 0.13), [-0.35, -1, 0], GRIP[0]], [smooth(u, 0.62, 0.74), smooth(u, 0.88, 0.96), this.handle(0.68, car.cockpit.wheel[1] - 0.05, -0.04), [0, 1, 0], GRIP[1]]] as [number, number, THREE.Vector3, V, Pose["hand"][number]][]) { const w = this.rolling && u < 0.5 ? 0 : on * (1 - off); if (w <= 0) continue; this.grasp(1, at, S1.set(0, 0, 1).applyQuaternion(this.body.q), new THREE.Vector3(...back).applyQuaternion(this.body.q), L); H.p.lerp(L.p, w); H.q.slerp(L.q, w); }
       const from = this.shoulder(o, k, S1), all = f.upper[k]! + f.fore[k]!, d = H.p.distanceTo(from), soft = 0.93 * all, room = 0.055 * all; if (d > soft) H.p.sub(from).multiplyScalar((soft + room * (1 - Math.exp(-(d - soft) / room))) / d).add(from);
     }
     for (const k of [0, 1]) { const from = hipOf(o.back[0]!, f, o.hip, k, S1), all = f.thigh[k]! + f.shin[k]!, d = o.foot[k]!.p.distanceTo(from), soft = lerp(0.9990, 0.95, smooth(u, 0, 0.12)) * all, room = all - soft; if (d > soft) o.foot[k]!.p.sub(from).multiplyScalar((soft + room * (1 - Math.exp(-(d - soft) / room))) / d).add(from); }
   }
   /** A place on the door, however far open, in the world. */ private handle(x: number, y: number, z: number): THREE.Vector3 { const p = this.car!.onDoor(x, y, z, new THREE.Vector3()); return this.c(p.x, p.y, p.z); }
 }
+/** Standing hips this far over the seat's need no more of a bow than anybody makes. */ const LOW = 0.17;
 const GRIP = [0, 1].map(() => ({ p: new THREE.Vector3(), q: new THREE.Quaternion(), pole: new THREE.Vector3() }));
 export class AtWheel implements Mountable {
   // In the list of things to be got on to so that whoever is sent elsewhere is let go of like from anything else (Mounts.leave), and so that nothing else is taken hold of on the way out.
