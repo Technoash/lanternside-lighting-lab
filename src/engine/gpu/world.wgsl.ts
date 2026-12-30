@@ -57,10 +57,10 @@ const PANE_WET = /* wgsl */ `if (kind == 3 && F.air.x > 0.0 && size < 0.024) {
     let px = size * 0.5; let wide = abs(n.x) > abs(n.z); let wet = F.air.x * reached(v.at + n * 0.6, 0.3); let q = vec2f(select(v.at.x, v.at.z, wide), v.at.y); var d = beads(q, px, wet * 0.8); let r = runs(q, px, wet * smoothstep(0.0, 0.25, F.rain.x), F.air.w * 0.04); if (r.z > d.z) { d = r; }
     let L = select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0), wide) * d.x + vec3f(0.0, d.y, 0.0); n = normalize(n + L * d.z * 0.8); c *= mix(1.0, 0.80 - 0.35 * d.y - 0.25 * dot(d.xy, d.xy), d.z);
   }`;
-/** Somebody rained on: cloth soaks from the shoulders down and goes darker and deeper in colour. Its shine is in AIR (extras.wgsl.ts). */
-const SOAKED = /* wgsl */ `if (F.rain.z + F.rain.w > 0.0 && (more == 2 || more == 3 || more >= 10)) {
-    let a = (F.head[0] * vec4f(0.0, 1.6, 0.0, 1.0)).xyz - v.world; let b = (F.head[1] * vec4f(0.0, 1.6, 0.0, 1.0)).xyz - v.world; let damp = select(F.rain.z, F.rain.w, dot(b, b) < dot(a, a));
-    let w = smoothstep(0.0, 0.45, damp * 2.4 - max(0.0, 1.42 - v.at.y) - 0.30 * smooth3(v.at * 13.0)); if (more == 2) { c *= 1.0 - 0.07 * w; } else { c = pow(c, vec3f(1.0 + 0.22 * w)) * (1.0 - 0.30 * w); }
+/** Somebody rained on: cloth soaks from the shoulders down and goes darker and deeper in colour. Out of the sea it is wet as high as the water stood, and dries from the top, for it runs down. Its shine is in AIR (extras.wgsl.ts). */
+const SOAKED = /* wgsl */ `if (F.rain.z + F.rain.w + F.bathers[0].w + F.bathers[1].w > 0.0 && (more == 2 || more == 3 || more >= 10)) {
+    let a = (F.head[0] * vec4f(0.0, 1.6, 0.0, 1.0)).xyz - v.world; let b = (F.head[1] * vec4f(0.0, 1.6, 0.0, 1.0)).xyz - v.world; let his = dot(b, b) < dot(a, a); let damp = select(F.rain.z, F.rain.w, his); let grain = smooth3(v.at * 13.0);
+    let w = max(smoothstep(0.0, 0.45, damp * 2.4 - max(0.0, 1.42 - v.at.y) - 0.30 * grain), sodden(select(F.bathers[0].w, F.bathers[1].w, his), v.at.y + 0.10 * grain) * step(min(dot(a, a), dot(b, b)), 4.0)); if (more == 2) { c *= 1.0 - 0.07 * w; } else { c = pow(c, vec3f(1.0 + 0.22 * w)) * (1.0 - 0.30 * w); }
   }`;
 export const worldWgsl = (o: { leaf: boolean; detail: boolean; moves: boolean; both?: boolean; posed?: boolean; /** Cloth that knows where it lies on the cutter's paper (clothes/). */ cut?: boolean; over?: boolean; /** Which layer of a hedge's leaves this is, out from its shape. */ shell?: number }): string => SURFACE_WGSL + EMISSION_WGSL + /* wgsl */ `
 struct Material { colour: vec4f, glow: vec4f, more: vec4f, car: vec4f }; // rgb, roughness; what it gives off, class; detail layer, repeats a metre, what rain or closeness does to it (1 wets, 2 skin, 3 cloth)

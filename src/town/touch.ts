@@ -18,12 +18,14 @@ const SOFT = /foliage|leaves|frond|hedge/, AROUND = 5;
 export class Touch {
   private readonly kinds = new Map<object, Mesh | null>(); private readonly close: Prop[] = []; private readonly seen = new THREE.Vector3(1e9, 0, 0); private had = 0;
   private readonly ray = new THREE.Ray(); private readonly back = new THREE.Matrix4(); private readonly n = new THREE.Matrix3();
+  /** Decks that ride on the water and are in no tile: where each is, half its size, and how high its middle is over that. */ decks: { m: THREE.Matrix4; half: THREE.Vector3; up: number }[] = [];
   constructor(readonly things: Things) {}
   /** The nearest thing along a line, whatever it is part of. `skip` is somebody's own bicycle, say. */
   along(o: THREE.Vector3, d: THREE.Vector3, far: number, skip: unknown = null): Hit | null {
     const t = this.things; let best: Hit | null = null; const h = t.cast(o, d, far); if (h && h.distance <= far) best = { ...h, on: null, soft: SOFT.test(h.mat), glass: /glass|window/.test(h.mat) };
     const p = t.pane?.(o, d, best ? best.distance : far); if (p) best = { ...p, mat: "glass", on: null, soft: false, glass: true };
     for (const q of this.props(o)) { const reach = best ? best.distance : far; if (!passes(o, d, reach, q.x, q.z, q.r)) continue; const k = this.into(q.mesh, q.back, q.m, o, d, reach, q.scale); if (k) best = { ...k, on: null, soft: SOFT.test(k.mat), glass: false }; }
+    for (const k of this.decks) { const e = k.m.elements; if (!passes(o, d, best ? best.distance : far, e[12]!, e[14]!, k.half.x + k.half.z)) continue; this.ray.origin.copy(o).applyMatrix4(this.back.copy(k.m).invert()); this.ray.origin.y -= k.up; this.ray.direction.copy(d).transformDirection(this.back); BOX.max.copy(k.half); BOX.min.copy(k.half).negate(); if (BOX.containsPoint(this.ray.origin) || !this.ray.intersectBox(BOX, P)) continue; const l = P.distanceTo(this.ray.origin); if (l > (best ? best.distance : far)) continue; const q = P.clone().divide(k.half), x = Math.abs(q.x), y = Math.abs(q.y), z = Math.abs(q.z); best = { distance: l, normal: (y >= x && y >= z ? new THREE.Vector3(0, Math.sign(q.y), 0) : x >= z ? new THREE.Vector3(Math.sign(q.x), 0, 0) : new THREE.Vector3(0, 0, Math.sign(q.z))).transformDirection(k.m), mat: "planks", on: null, soft: false, glass: false }; }
     return this.cars(o, d, best ? best.distance : far, skip) ?? best;
   }
   /** Only what is on wheels. */
@@ -42,7 +44,7 @@ export class Touch {
     return { distance: h.distance * scale, normal: h.face!.normal.clone().applyMatrix3(this.n.getNormalMatrix(m)).normalize(), mat: q.made.find((x) => h.faceIndex! < x.end)?.mat ?? "" };
   }
 }
-const P = new THREE.Vector3();
+const P = new THREE.Vector3(), BOX = new THREE.Box3();
 /** Whether a line comes within `r` of an upright one. */
 function passes(o: THREE.Vector3, d: THREE.Vector3, far: number, x: number, z: number, r: number): boolean { const dx = x - o.x, dz = z - o.z, l = Math.hypot(d.x, d.z), t = l > 1e-4 ? Math.max(0, Math.min(far * l, (dx * d.x + dz * d.z) / l)) : 0, ex = l > 1e-4 ? dx - (d.x / l) * t : dx, ez = l > 1e-4 ? dz - (d.z / l) * t : dz; return ex * ex + ez * ez < r * r; }
 /** `indirect`: the triangles keep their order, which says what each is made of. */

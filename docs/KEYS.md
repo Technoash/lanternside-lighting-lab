@@ -263,7 +263,7 @@ And whatever is under *Something in hand*.
 |---|---|---|
 | Swim | W ↑ A ← S ↓ D → | L stick |
 | Swim fast | Shift | Click L stick |
-| Up | Space | A |
+| Up, climb out | Space | A |
 | Dive | Q | RT |
 | Get on, in or off | E | Y |
 | Swap people |  | X |

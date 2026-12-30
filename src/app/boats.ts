@@ -15,7 +15,7 @@ import { Spray, WAVES } from "../town/boats/spray.js";
 import { SPRAYED } from "../engine/gpu/spray.wgsl.js";
 import type { Floating } from "../audio/town/afloat.js";
 import type { Hulled } from "../engine/gpu/wake.js";
-import { gangway, HIGH, jetty, line, planOf, raft, RAFT, Stage } from "../town/boats/stage.js";
+import { gangway, HIGH, jetty, line, planOf, raft, FREE, RAFT, Stage } from "../town/boats/stage.js";
 import type { Person } from "../town/person.js";
 import type { Follow } from "./follow.js";
 import type { Hands, Mountable } from "./mounts.js";
@@ -89,7 +89,7 @@ export class Boats implements Mountable {
   readonly list: Vessel[] = []; shore: Shore | null = null; private readonly wind = new THREE.Vector3(); private readonly bumps = new Bumps(); readonly spray = new Spray(SPRAYED); /** Milliseconds of thinking, last frame. */ ms = 0; /** Something worth telling the player. */ say: (t: string) => void = () => {}; /** One hull or another has hit something: how hard, 0 to 1. */ onKnock: (b: Vessel, at: THREE.Vector3, hard: number) => void = () => {}; /** A paddle goes into the water, or comes out. */ onDip: (b: Vessel, at: THREE.Vector3, into: boolean, hard: number) => void = () => {};
   private readonly told = new Set<string>(); private spent = 0; private swings = 0;
   constructor(private readonly v: Viewer, private readonly town: Town, private readonly sea: Sea | null, where?: [number, number, number]) {
-    if (!sea || !where) return; const s = (this.shore = new Shore(v, town, sea, where)), g = s.stage; v.roots.keep(s.root); const L = RAFT.long;
+    if (!sea || !where) return; const s = (this.shore = new Shore(v, town, sea, where)), g = s.stage; v.roots.keep(s.root); const L = RAFT.long; /* The landing can be climbed onto from the water. */ town.touch.decks = g.rafts.map((m) => ({ m, half: new THREE.Vector3(RAFT.half, 0.45, L / 2), up: FREE - 0.45 }));
     const lie = (kind: Kind, side: 1 | -1, along: number, paint?: V): void => { const q = g.at(side * 3, 0, g.out + along, V4), b = this.add(kind, q.x, q.z, where[2], paint); this.moor(b, side, along); const to = b.berth!; b.body.place(to.x, b.at.y, to.z, to.yaw); };
     lie("launch", 1, L * 1.5); lie("ski", -1, L * 0.62); lie("canoe", -1, L * 2.2); const off = g.at(17, 0, g.out + 9, new THREE.Vector3()); this.add("launch", off.x, off.z, where[2] + 0.5, [0.33, 0.030, 0.022]);
     // One canoe drawn up on the sand beside the jetty, where the waves don't come.

@@ -53,11 +53,13 @@ struct Frame {
   craft: vec4f, // how brightly its screens and its cabin's lamps shine; how blue and green a grey sky is, 0 as anywhere; 1: seen from a pilot's own eyes, which read a dial and the sky beyond it by turns: the lens blurs little
   flash: array<vec4f, 4>, // two lights that last a frame or two (gpu/fx.wgsl.ts): where, and how far they reach; how bright, and how soft close to
   optic: array<vec4f, 3>, // a scope's lens (gpu/optic.ts): its middle in the picture, half its width in heights of it; where it looks, now and a frame ago; how much it magnifies, now and then, 0, and whether this is the view through it
-  bathers: array<vec4f, 2>, // whoever stands or swims in the water: their middle in the picture, in pixels, and how far round it is theirs, squared
+  bathers: array<vec4f, 2>, // whoever stands or swims in the water: their middle in the picture, in pixels, and how far round it is theirs, squared; then what it has left on them (sodden)
   dynPos: array<vec4f, ${MAX_DYNAMIC}>, dynDir: array<vec4f, ${MAX_DYNAMIC}>, dynColour: array<vec4f, ${MAX_DYNAMIC}>,
   play: array<vec4f, ${2 * PLAY_ROWS}>, // small pushes in the middle of each of the two faces (town/folk/play.ts)
   folk: array<vec4f, ${2 * FOLK_ROWS}>, // what the skin, eyes and brows of each of the two are changed to, if they are somebody else (town/folk/skin.ts, rows)
 };
+/** How wet the sea has left somebody at a height on their body at rest: up to as many centimetres as left has whole ones. */
+fn sodden(left: f32, y: f32) -> f32 { return select(0.0, smoothstep(-0.02, 0.25, floor(left) * 0.01 - y), left >= 1.0); }
 ${CELL_WGSL()}`;
 export const FRAME_FLOATS = 64 + 77 * 4 + 3 * 4 + 7 * 4 + 5 * 4 + 4 * 4 + 3 * 4 + 2 * 4 + MAX_DYNAMIC * 12 + 2 * PLAY_ROWS * 4 + 2 * FOLK_ROWS * 4;
 

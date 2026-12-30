@@ -14,7 +14,7 @@ export class Treads {
   /** A sole has come down. */
   foot(p: Person, who: number, s: { foot: number; at: THREE.Vector3; made: Foot }): void {
     const sole = p.body.head.sole[s.foot]!, bone = (s.foot ? 16 : 13) + 2, toe = p["carried"](bone, sole[1]!, new THREE.Vector3()), heel = p["carried"](bone, sole[0]!, new THREE.Vector3()), dx = toe.x - heel.x, dz = toe.z - heel.z, long = Math.hypot(dx, dz), heading = long > 0.08 ? Math.atan2(dx, dz) : p.yaw, length = Math.min(0.31, heel.distanceTo(toe) + 0.045), key = `${who}.${s.foot}`;
-    const in_ = p.wet, soaked = in_.depth > 0.02 ? 1 : (this.wet.get(key) ?? 0) * 0.86; this.wet.set(key, soaked); const kind: Print = p.shoes === "shoes" || p.shoes === "clogs" || p.shoes === "sandals" || p.shoes === "thongs" ? "shoe" : "bare";
+    const in_ = p.wet, soaked = in_.depth > 0.02 ? 1 : (this.wet.get(key) ?? 0) * (p.wetTo > 0.5 ? 0.95 /* it still runs down into the shoes */ : 0.86); this.wet.set(key, soaked); const kind: Print = p.shoes === "shoes" || p.shoes === "clogs" || p.shoes === "sandals" || p.shoes === "thongs" ? "shoe" : "bare";
     this.tracks.tread({ x: s.at.x - Math.sin(heading) * (length / 2 - 0.02), y: s.at.y, z: s.at.z - Math.cos(heading) * (length / 2 - 0.02), heading, length, width: length * 0.37, weight: p.sex === "f" ? 62 : 80, kind, made: this.ground(s.made, s.at.y), side: s.foot ? 1 : -1, wet: in_.depth > 0.02 ? 0 : soaked, key });
   }
   step(dt: number, people: readonly Person[], rolling: readonly Rolling[]): void {

@@ -10,6 +10,15 @@ const smooth = THREE.MathUtils.smoothstep, clamp = THREE.MathUtils.clamp, V = ()
 export class Wash {
   private readonly limbs = new WeakMap<Person, Limb[]>();
   constructor(private readonly spray: Spray | null, private readonly level: (x: number, z: number) => number | null) {}
+  private readonly runs = new WeakMap<Person, number>();
+  /** Come out of it, they drip: in strings from hands, elbows and hems at first, then single drops, for a minute or so. */
+  drips(dt: number, p: Person, near: boolean): void {
+    if (!near || !this.spray || dt <= 0 || p.ashore <= 0 || p.ashore > 90 || p.wetTo < 0.3) return; const J = p.J, low = p.J[0]!.y, floor = Math.max(p.at.y, this.level(p.at.x, p.at.z) ?? -1e4); let owed = Math.min(6, (this.runs.get(p) ?? 0) + dt * (46 * Math.exp(-p.ashore / 5) + 13 * Math.exp(-p.ashore / 28)));
+    for (; owed >= 1; owed--) { const k = r() < 0.5 ? 0 : 1, a = k ? 10 : 6, l = k ? 16 : 13, u = r();
+      if (u < 0.36 && p.wetTo > 1) S.copy(J[a + 2]!).addScaledVector(W.copy(J[a + 2]!).sub(J[a + 1]!).normalize(), 0.15); else if (u < 0.46 && p.wetTo > 1) S.copy(J[a + 1]!); else if (u < 0.56 && p.wetTo > 1.8) S.copy(J[4]!).addScaledVector(W.set(Math.sin(p.yaw), 0, Math.cos(p.yaw)), 0.09); else { /* The hem of a top goes round the hips; what hangs lower drips at the knee and the ankle. */ const hem = u < 0.76 && p.wetTo > 1, t = r() * 6.283; S.copy(hem ? J[0]! : J[l + (r() < 0.5 ? 1 : 2)]!); S.x += Math.cos(t) * (hem ? 0.17 : 0.07); S.z += Math.sin(t) * (hem ? 0.14 : 0.07); if (hem) S.y = low - 0.04; }
+      if (S.y < floor + 0.05) continue; S.x += about(0.012); S.z += about(0.012); W.copy(p.speed).multiplyScalar(0.8); W.y = Math.min(0, W.y) - 0.1 * r(); this.spray.add(S, W, 0.012 + 0.008 * r(), 0, 0.75, 1, 0, floor + 0.004); }
+    this.runs.set(p, owed);
+  }
   /** Everything one swimmer does to it in this frame. `on` is the water, or null where it cannot be moved; `near`: close enough for drops to be seen. */
   step(dt: number, p: Person, on: Rippled | null, near: boolean): void {
     const s = p.walker?.swim; if (!s?.on) { this.limbs.delete(p); return; } if (dt <= 0) return; let L = this.limbs.get(p); const fresh = !L; if (!L) this.limbs.set(p, (L = Array.from({ length: 9 }, () => ({ was: V(), v: V(), owed: 0 })))); const J = p.J, flow = s.flow, fx = Math.sin(p.yaw), fz = Math.cos(p.yaw), pace = Math.max(0, p.speed.x * fx + p.speed.z * fz), size = p.sex === "m" ? 1.15 : 1;

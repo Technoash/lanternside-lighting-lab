@@ -74,7 +74,7 @@ export class Person {
   /** Where their joints are at rest, as a word: when it changes, what reckons with their limbs is made again. */ private limbs = "";
   private style = ""; /** The cut of their hair. */ get styled(): string { return this.style; }
   async wear(fit: string): Promise<void> {
-    if (fit !== this.fit) { const l = lookOf(fit); if (l) this.shoes = LOOKS[l.look]!.shoes ?? "shoes"; }
+    if (fit !== this.fit) { this.dried(); const l = lookOf(fit); if (l) this.shoes = LOOKS[l.look]!.shoes ?? "shoes"; }
     const f = (this.body = this.shaped(await load<BodyHead>(`body-${this.sex}-${fit}`))), tag = this.tag; this.fit = fit; for (const m of [...this.root.children] as THREE.Mesh[]) { this.root.remove(m); this.town.drawn.delete(m); m.geometry.dispose(); }
     const onFeet = (n: string): boolean => n === "shoes" || n === "thongs" || n === "clogs" || n === "sandals" || n === "feet" || n === "socks" || n === "insole", worn = f.head.meshes.filter((m) => !onFeet(m.name) || m.name === this.shoes || (m.name === "feet" && this.shoes !== "shoes") || ((m.name === "socks" || m.name === "insole") && this.shoes === "shoes"));
     for (const m of worn) { if (m.name === "under" || m.name === "insole") continue; /* for the rays alone (police/tailor.ts) */ const g = new THREE.BufferGeometry(); g.setAttribute("tint", new THREE.BufferAttribute(f.at(Uint8Array as never, m.tint, 1) as Uint8Array, 4, true)); if (m.cut) g.setAttribute("cut", new THREE.BufferAttribute(f.at(Uint8Array as never, m.cut, 1) as Uint8Array, 16)); g.setIndex(new THREE.BufferAttribute(f.at(Uint32Array as never, m.index, 4) as Uint32Array, 1)); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.35); const pair = this.town.material(m.mat), mesh = new THREE.Mesh(g, pair[this.town.mode]); mesh.userData.pair = pair; mesh.userData.posed = mesh.userData.first = m.first; mesh.userData.who = this.who; mesh.name = m.name; mesh.userData.group = m.group; mesh.matrixAutoUpdate = false; this.town.drawn.add(mesh); this.root.add(mesh); }
@@ -311,8 +311,13 @@ export class Person {
   }
   /** What the water does to hair and cloth, in the corners a bone's matrix has no use for (people.wgsl.ts, WATER): how high it stands over everybody's lowest, and which way it goes. */
   soak(heads: Float32Array, o: number): void { const s = this.walker.swim, on = s && (s.on || s.depth > 0.05); heads[o + 3] = on ? s.level + 1000 : 0; heads[o + 7] = on ? s.flow.x : 0; heads[o + 11] = on ? s.flow.z : 0; }
-  /** How wet the water has made them, 0 to 1. */
-  get soaked(): number { const s = this.walker.swim; return !s ? 0 : s.on ? (s.under || s.share.crawl > 0.3 ? 1 : 0.85) : 0.5 * THREE.MathUtils.smoothstep(s.depth, 0.95, 1.3); }
+  /** What the water has left on them: how high up they are wet, in metres of the body at rest, and how wet their hair is. It runs down and dries from the top, some three minutes from the neck to the hem; hair takes as long. */ wetTo = 0; private wetHair = 0; /** Seconds since they came out of it. */ ashore = 999;
+  /** Each frame. Answers with both in one number, as the card is told them: whole centimetres, and the hair after the point. */
+  sodden(dt: number): number {
+    const s = this.walker.swim, d = s ? (s.on ? 9 : s.depth) : 0; this.wetTo = Math.max(0, this.wetTo - dt * 0.0085); this.wetHair = Math.max(0, this.wetHair - dt / 180); this.ashore = d > 0.4 ? 0 : Math.min(999, this.ashore + dt);
+    if (s && d > 0.05) { this.wetTo = Math.max(this.wetTo, s.on ? (s.under || s.share.crawl > 0.3 ? 2 : 1.5) : Math.min(2, d + 0.07)); if (s.under || (s.on && s.share.crawl > 0.3)) this.wetHair = Math.min(1, this.wetHair + dt * 1.6); } return Math.round(this.wetTo * 100) + Math.min(0.99, this.wetHair);
+  }
+  /** In dry things again. */ dried(): void { this.wetTo = 0; this.ashore = 999; }
   /** A nod on a stressed word, -1 to 1 (town/speech.ts). */ beat = 0;
   /** The ground a skirt may come down on, in two rows along the way she faces (people.wgsl.ts, groundAt). */ private readonly under = new Float32Array(16).fill(-1e4);
   private feel(): void {
