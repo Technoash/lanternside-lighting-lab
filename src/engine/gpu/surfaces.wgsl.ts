@@ -3,7 +3,7 @@
 /** The numbers in Material.more.z beyond rain, skin, cloth, eyes and lawns. */
 export const LEAFY = 6, WATER = 7, LETTERS = 8;
 /** Roughnesses nothing else has, by which the light knows leaves and water. See SKIN in passes.wgsl.ts. */
-export const LEAF_ROUGH = 0.8665, WATER_ROUGH = 0.0572, /** Satin on somebody: cloth as the rest is, with a shine of its own. */ SATIN_ROUGH = 0.4575;
+export const LEAF_ROUGH = 0.8665, WATER_ROUGH = 0.0572, /** Satin on somebody: cloth as the rest is, with a shine of its own. */ SATIN_ROUGH = 0.4575, /** Cloth on people in the street, whose shape for the rays is a rougher one than the one drawn. */ STREET_ROUGH = 0.95588;
 export const SHELLS = 5;
 /** How much of a leaf there has to be, of 1, for it to be drawn. */
 export const HOLE = 0.45;

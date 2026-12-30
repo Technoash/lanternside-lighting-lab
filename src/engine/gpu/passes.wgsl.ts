@@ -4,7 +4,7 @@
 // WebGL; only the last pass turns it over.
 import { cellOf, GRID } from "../lighting/lights.js";
 import { DIM, PROBE_RAYS as RAYS } from "../lighting/probes.js";
-import { LEAF_ROUGH, SATIN_ROUGH, WATER_ROUGH } from "./surfaces.wgsl.js";
+import { LEAF_ROUGH, SATIN_ROUGH, STREET_ROUGH, WATER_ROUGH } from "./surfaces.wgsl.js";
 import { seaLook } from "./sea.wgsl.js";
 import { RAYS_WGSL, SKY_VIEW_WGSL, SKY_WGSL, SURFACE_WGSL } from "./light.wgsl.js";
 
@@ -37,16 +37,17 @@ fn pixelAt(at: vec2i) -> Pixel {
   let c = vec2f(at) + 0.5; p.P = worldAt(c / F.size.xy, depth); var view = p.P - F.eye.xyz; let dist = length(view); view /= dist; p.view = view; p.gap = dist;
   let turned_ = textureLoad(gMotion, at, 0).xy; p.metal = metalAt(turned_); p.wet = wetAt(turned_); p.N = octDecode(turned_); let seen = textureLoad(gColour, at, 0); p.sea = abs(seen.a - encodeSurface(${WATER_ROUGH}, 0.0)) < 0.002 && seen.g > 0.5; p.silt = seen.b * seen.b;
   // The far side of a wave still faces up, not down: what is turned away is only turned back to the edge. From under the water it is the surface's other side.
-  if (dot(p.N, view) > 0.0) { if (p.sea && F.sea.z <= 0.0) { p.N = normalize(p.N - view * (dot(p.N, view) + 0.03)); } else { p.N = -p.N; } }
+  /* So has cloth that turns away at an outline, between one corner's way of facing and the next: turned right round, the pixels there were lit from behind her, one by one, and the outline came out in steps. */ let cloth_ = decodeSurface(seen.a).rough; let round_ = abs(cloth_ - 0.98) < 0.012 || abs(cloth_ - ${STREET_ROUGH}) < 0.003 || abs(cloth_ - ${SATIN_ROUGH}) < 0.003;
+  if (dot(p.N, view) > 0.0) { if ((p.sea && F.sea.z <= 0.0) || round_) { p.N = normalize(p.N - view * (dot(p.N, view) + 0.03)); } else { p.N = -p.N; } }
   p.coat = decodeSurface(textureLoad(gColour, at, 0).a);
   // Skin is drawn and traced as one shape, so a ray may start close to it: a nose shades a cheek.
   p.skin = abs(p.coat.rough - SKIN) < 0.003; // Cloth on somebody has moved away from the stiff copy the rays know: start well clear of it.
-  p.thin = abs(p.coat.rough - 0.98856) < 0.003; let worn = p.thin || abs(p.coat.rough - 0.98) < 0.003 || abs(p.coat.rough - ${SATIN_ROUGH}) < 0.003; p.worn = worn; p.leaf = abs(p.coat.rough - ${LEAF_ROUGH}) < 0.003; p.water = abs(p.coat.rough - ${WATER_ROUGH}) < 0.003; // The rays know a body as stiff pieces, which stand proud of the skin where a joint bends: start clear of them. A face is one piece, and exact.
+  p.thin = abs(p.coat.rough - 0.98856) < 0.003; let worn = p.thin || abs(p.coat.rough - 0.98) < 0.003 || abs(p.coat.rough - ${SATIN_ROUGH}) < 0.003; /* Of somebody in the street the rays know a plainer shape, a centimetre and more off the drawn one, and in fewer moments: from too near, its flat faces lay on their clothes as hard black and white patches. */ let street = abs(p.coat.rough - ${STREET_ROUGH}) < 0.003; p.worn = worn || street; p.leaf = abs(p.coat.rough - ${LEAF_ROUGH}) < 0.003; p.water = abs(p.coat.rough - ${WATER_ROUGH}) < 0.003; // The rays know a body as stiff pieces, which stand proud of the skin where a joint bends: start clear of them. A face is one piece, and exact.
   if (worn) { leave = skirtOf(p.P, p.N); }
   let close = select(0.024, 0.003, min(distance(p.P, (F.head[0] * vec4f(F.eyes[0].xyz, 1.0)).xyz), distance(p.P, (F.head[1] * vec4f(F.eyes[2].xyz, 1.0)).xyz)) < 0.17);
-  p.O = p.P + p.N * (select(select(0.02, 0.045, worn), close, p.skin) + dist * 0.0011) - view * (select(0.004, 0.001, p.skin) + dist * 0.0006);
+  p.O = p.P + p.N * (select(select(0.02, 0.045, p.worn), close, p.skin) + dist * 0.0011) - view * (select(0.004, 0.001, p.skin) + dist * 0.0006);
   // What is held up to the eye is traced as it is drawn, and is full of small things that shade each other.
-  if (dist < 1.1 && !worn && !p.skin && !p.sea) { p.O = p.P + p.N * (0.0008 + dist * 0.0012) - view * 0.0004; }
+  if (dist < 1.1 && !p.worn && !p.skin && !p.sea) { p.O = p.P + p.N * (0.0008 + dist * 0.0012) - view * 0.0004; }
   // Teeth: some light comes through and round the lips, so they are not cut off by them as by a wall.
   if (dist < 1.1 && abs(p.coat.rough - 0.2) < 0.004 && close < 0.004) { p.O = p.P + p.N * 0.011 - view * 0.001; }
   if (p.sea) { p.O = p.P + vec3f(0.0, 0.03 + dist * 0.0009, 0.0) - view * (select(0.004, 0.03, dist < 12.0) + dist * 0.0006); } // Straight up: its foam may lean into the sand it lies on.

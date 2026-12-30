@@ -11,7 +11,7 @@ import { CRAFT_GLASS_FS, CRAFT_GLASS_VS, CRAFT_USE, CRAFT_WGSL, FILM_WGSL } from
 import { GLYPHS_WGSL } from "./glyphs.js";
 import { BOAT, BOAT_USE, BOAT_WGSL } from "./boat.wgsl.js";
 import { GROWTH_WGSL, GUST_WGSL, LAWN } from "./grass.wgsl.js";
-import { HOLE, LEAFY, LETTERS, SEA, WEAR_WGSL, WORN } from "./surfaces.wgsl.js";
+import { HOLE, LEAFY, LETTERS, SEA, STREET_ROUGH, WEAR_WGSL, WORN } from "./surfaces.wgsl.js";
 import { EMISSION_WGSL, IN_LENS_WGSL, PROBES_WGSL, RAYS_WGSL, SKY_WGSL, SURFACE_WGSL } from "./light.wgsl.js";
 import { seaLook } from "./sea.wgsl.js";
 import { WET_WGSL } from "./rain.wgsl.js";
@@ -119,7 +119,7 @@ struct Surface { @location(0) colour: vec4f, @location(1) motion: vec4f };
     let near = 1.0 - smoothstep(0.0004, 0.0016, size); if (near > 0.0) { let f = select(900.0, 1400.0, more == 2); let e = 0.0005; let a = smooth3(v.at * f); let g3 = vec3f(smooth3((v.at + vec3f(e, 0.0, 0.0)) * f) - a, smooth3((v.at + vec3f(0.0, e, 0.0)) * f) - a, smooth3((v.at + vec3f(0.0, 0.0, e)) * f) - a); n = normalize(n - (g3 - n * dot(g3, n)) * near * select(0.45, 0.22, more == 2)); if (more == 2) { c *= 1.0 - 0.10 * near * (a - 0.5); } }
   }
   // Some roughnesses are names (skin, cloth, leaves, water): whatever drifts past one, wetting or drying, must not be taken for it.
-  if (more < 2 || more == 5 || more == 9${o.moves && !o.cut ? " || more >= 20" : o.posed ? ` || more == ${GEAR}` : ""}) { for (var i = 0; i < 5; i++) { let named = array<f32, 5>(0.531, 0.98, 0.8665, 0.0572, 0.4575)[i]; if (abs(rough - named) < 0.009) { rough = named + select(0.0125, -0.0125, i == 1); } } }
+  if (more < 2 || more == 5 || more == 9${o.moves && !o.cut ? " || more >= 20" : o.posed ? ` || more == ${GEAR}` : ""}) { for (var i = 0; i < 6; i++) { let named = array<f32, 6>(0.531, 0.98, 0.8665, 0.0572, 0.4575, ${STREET_ROUGH})[i]; if (abs(rough - named) < 0.009 && (i < 5 || abs(rough_ - named) > 0.0005)) { rough = named + select(0.0125, -0.0125, i == 1); } } }
   return Surface(vec4f(sqrt(clamp(c, vec3f(0.0), vec3f(1.0))), encodeSurface(rough, g_)), vec4f(octEncode(n) + vec2f(select(0.0, METAL, metal), select(0.0, WET, soaked_ && rough < 0.4 && n.y > 0.8)), (v.now.xy / v.now.w - v.was.xy / v.was.w) * 0.5));
 }`;
 export const GLASS = IN_LENS_WGSL + RAYS_WGSL(160) + "\n" + NOISE_WGSL + WET_WGSL + /* wgsl */ `
