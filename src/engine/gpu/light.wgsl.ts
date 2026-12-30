@@ -9,6 +9,7 @@ import { DIM, SPACING } from "../lighting/probes.js";
 import { MAX_MOVERS } from "../rays/rayScene.js";
 import { FOLK_ROWS } from "./folk.wgsl.js";
 import { PLAY_ROWS } from "../../town/folk/play.js";
+/** On its way to the sun a ray from a skirt goes by the stiff copy of that skirt and its legs only this near where it starts, in metres. Going by all of it, the sun came through her from the far side and lay in patches on her back. */ const OWN_NEAR = "const OWN_NEAR = 0.15;";
 
 /** Everything a frame's passes share. Only vec4s, so its layout is plain; gpuFrame.ts fills it in this order. */
 export const FRAME_WGSL = /* wgsl */ `
@@ -176,14 +177,14 @@ fn ${any ? "transmitted" : "trace"}(origin: vec3f, dir: vec3f, tmax: f32) -> ${a
   var sp = 0; var base = -1;
   let topO = origin * F.topScale.xyz + F.topOffset.xyz; let topI = safeInverse(dir * F.topScale.xyz);
   var o = topO; var inv = topI; var d = dir; var cur = 0u; var best = tmax;
-  ${any ? "var through = vec3f(1.0);" : "var found = false; var bestTri = vec3u(0u); var bestInst = 0u; var inst = 0u; var normal = vec3f(0.0);"}
+  ${any ? "var through = vec3f(1.0); var past = 0.0;" : "var found = false; var bestTri = vec3u(0u); var bestInst = 0u; var inst = 0u; var normal = vec3f(0.0);"}
   for (var i = 0; i < ${steps}; i++) {
     var pop = true;
     if ((cur & LEAF) != 0u) {
       let first = cur & 0x03ffffffu; let count = (cur >> 26u) & 31u;
       if (base < 0 && count > 0u) {
         // Into an instance: move the ray, not the geometry.
-        let at = first * 4u; if (leave > 0.0 && instances[at + 3u].z == leave) { if (sp == 0) { break; } sp--; cur = stack[sp]; continue; } let r0 = instances[at]; let r1 = instances[at + 1u]; let r2 = instances[at + 2u]; let w = vec4f(origin, 1.0);
+        let at = first * 4u; ${any ? "past = select(0.0, OWN_NEAR, leave > 0.0 && instances[at + 3u].z == leave);" : "if (leave > 0.0 && instances[at + 3u].z == leave) { if (sp == 0) { break; } sp--; cur = stack[sp]; continue; }"} let r0 = instances[at]; let r1 = instances[at + 1u]; let r2 = instances[at + 2u]; let w = vec4f(origin, 1.0);
         o = vec3f(dot(r0, w), dot(r1, w), dot(r2, w)); d = vec3f(dot(r0.xyz, dir), dot(r1.xyz, dir), dot(r2.xyz, dir)); inv = safeInverse(d);
         ${any ? "" : "inst = at;"} base = sp; cur = u32(instances[at + 3u].x); continue;
       }
@@ -192,7 +193,7 @@ fn ${any ? "transmitted" : "trace"}(origin: vec3f, dir: vec3f, tmax: f32) -> ${a
         let a = corner(A); let e1 = corner(B) - a; let e2 = corner(C) - a; let p = cross(d, e2); let det = dot(e1, p); if (det == 0.0) { continue; }
         let f = 1.0 / det; let s = o - a; let u = dot(s, p) * f; if (u < 0.0 || u > 1.0) { continue; }
         let q = cross(s, e1); let v = dot(d, q) * f; if (v < 0.0 || u + v > 1.0) { continue; }
-        let t = dot(e2, q) * f; if (t <= 0.0 || t >= best) { continue; }
+        let t = dot(e2, q) * f; if (t <= ${any ? "past" : "0.0"} || t >= best) { continue; }
         // Leaf cards: holes in a fixed pattern on each card, so light comes through in flecks.
         let kind = (B.y >> 16u) & 7u;
         if (kind == 1u) { if ((C.y >> 16u) == 0u) { if (fract(sin(dot(floor(vec2f(u, v) * 7.0), vec2f(12.9898, 78.233)) + f32(at & 1023u)) * 43758.5453) < 0.42) { continue; } } else if (leafHole(vec2f(u, v), at, C.y >> 16u)) { continue; } }
@@ -226,7 +227,7 @@ fn boxEntry(n: vec4u, o: vec3f, inv: vec3f, tmax: f32) -> f32 {
   let t0 = max(max(a.x, a.y), max(a.z, 0.0)); let t1 = min(min(b.x, b.y), min(b.z, tmax)); return select(1e30, t0, t0 <= t1);
 }
 /** Whose skirt this pixel is, or 0. The rays' stiff copy of a skirt, and the legs in it, say nothing true about light on the real one, which swings away from them. */
-var<private> leave: f32 = 0.0;
+var<private> leave: f32 = 0.0; ${OWN_NEAR}
 /** How open to the air what the last ray hit is: the lining of a skirt has the skirt round it, which no probe is near enough to know. */ var<private> open_: f32 = 1.0; /** Whether it is something that moves, and no part of the ground. */ var<private> loose_: bool = false;
 // One stack for every ray, outside the functions: a local one would be cleared for each ray fired.
 var<private> stack: array<u32, 64>;
@@ -255,22 +256,22 @@ fn meets(at: u32, o: vec3f, d: vec3f) -> vec4f {
   let a = corner(tris[at]); let e1 = corner(tris[at + 1u]) - a; let e2 = corner(tris[at + 2u]) - a; let p = cross(d, e2); let det = dot(e1, p); var r = vec4f(-1.0, 0.0, 0.0, det);
   if (abs(det) > 0.0) { let f = 1.0 / det; let s = o - a; let u = dot(s, p) * f; let q = cross(s, e1); let v = dot(d, q) * f; if (u >= 0.0 && v >= 0.0 && u + v <= 1.0) { r = vec4f(dot(e2, q) * f, u, v, det); } } return r;
 }
-var<private> leave: f32 = 0.0;
+var<private> leave: f32 = 0.0; ${OWN_NEAR}
 /** How open to the air what the last ray hit is: the lining of a skirt has the skirt round it, which no probe is near enough to know. */ var<private> open_: f32 = 1.0; /** Whether it is something that moves, and no part of the ground. */ var<private> loose_: bool = false;
 var<private> stack: array<u32, 64>;
 var<private> wStep: u32; var<private> wInto: u32; var<private> wLeaf: u32; var<private> wTest: u32;
 struct Walk { t: f32, found: bool, tri: u32, inst: u32, through: vec3f };
 fn walk(origin: vec3f, dir: vec3f, tmax: f32, any: bool) -> Walk {
-  let topO = origin * F.topScale.xyz + F.topOffset.xyz; let topI = safeInverse(dir * F.topScale.xyz); var o = topO; var inv = topI; var d = dir; var cur = 0u; var sp = 0; var base = -1; var inst = 0u; var going = true; var w = Walk(tmax, false, 0u, 0u, vec3f(1.0)); wStep = 0u; wInto = 0u; wLeaf = 0u; wTest = 0u;
+  let topO = origin * F.topScale.xyz + F.topOffset.xyz; let topI = safeInverse(dir * F.topScale.xyz); var o = topO; var inv = topI; var d = dir; var cur = 0u; var sp = 0; var base = -1; var inst = 0u; var past = 0.0; var going = true; var w = Walk(tmax, false, 0u, 0u, vec3f(1.0)); wStep = 0u; wInto = 0u; wLeaf = 0u; wTest = 0u;
   for (var i = 0; i < ${steps} && going; i++) {
     wStep += 1u; var pop = false; let leaf = cur >= LEAF; let count = (cur / 67108864u) % 32u; let first = cur % 67108864u;
     if (leaf && base < 0 && count > 0u) {
-      inst = first * 4u; let r0 = instances[inst]; let r1 = instances[inst + 1u]; let r2 = instances[inst + 2u]; let r3 = instances[inst + 3u]; wInto += 1u; if (leave > 0.0 && r3.z == leave) { pop = true; } else {
+      inst = first * 4u; let r0 = instances[inst]; let r1 = instances[inst + 1u]; let r2 = instances[inst + 2u]; let r3 = instances[inst + 3u]; wInto += 1u; let mine = leave > 0.0 && r3.z == leave; past = 0.0; if (mine) { past = OWN_NEAR; } if (mine && !any) { pop = true; } else {
       o = vec3f(dot(r0.xyz, origin) + r0.w, dot(r1.xyz, origin) + r1.w, dot(r2.xyz, origin) + r2.w); d = vec3f(dot(r0.xyz, dir), dot(r1.xyz, dir), dot(r2.xyz, dir)); inv = safeInverse(d); base = sp; cur = u32(r3.x); }
     } else if (leaf) {
       wLeaf += 1u; for (var k = 0u; k < count; k++) { if (going) {
         let at = first + k * 3u; let m = meets(at, o, d); wTest += 1u;
-        if (m.x > 0.0 && m.x < w.t) {
+        if (m.x > past && m.x < w.t) {
           let kind = (tris[at + 1u].y / 65536u) % 8u; var solid = true;
           if (kind == 1u) { let data = tris[at + 2u].y / 65536u; if (data == 0u) { solid = fract(sin(dot(floor(m.yz * 7.0), vec2f(12.9898, 78.233)) + f32(at % 1024u)) * 43758.5453) >= 0.42; } else { solid = !leafHole(m.yz, at, data); } }
           if (kind == 7u) { solid = m.w >= 0.0; }

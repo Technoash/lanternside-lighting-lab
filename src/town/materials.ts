@@ -4,6 +4,7 @@
 import { clothCode, GEAR } from "../police/gear.wgsl.js";
 import { cutSpec } from "../clothes/weave.wgsl.js";
 import { weaveCode } from "../engine/gpu/fabric.wgsl.js";
+import { SATIN_ROUGH } from "../engine/gpu/surfaces.wgsl.js";
 export type Detail = "none" | "asphalt" | "paving" | "brick" | "grass" | "rough" | "wood" | "tiles" | "zigzag";
 export interface SurfaceSpec { colour: [number, number, number]; roughness: number; metalness: number; detail: Detail; metres: number; class: number; /** Drawn from behind as well. */ both?: boolean; /** 1: rain wets it. 2: skin. 3: cloth. 4: an eye. 5: a lawn, with blades on it. 6: leaves. 7: water. 8: lettering. 9: fields and woods beyond the town. 19: what stands in them. */ more?: number; car?: number[] }
 /** What a ray does on a triangle: the low bits of the packed triangle's class. */
@@ -38,7 +39,7 @@ for (const m of ["furniture.leaves", "furniture.foliage", "hedge", "furniture.fr
 const PLAIN = s([1, 1, 1], 0.85);
 const woven = new Map<string, SurfaceSpec>();
 /** "person.uniform:shirt:f:arm" is an officer's, with seams of its own (police/gear.wgsl.ts). */
-/** Cloth that light comes through: a roughness of its own says so, the next one up that the picture can hold (gpu/passes.wgsl.ts, sheer). */ const THIN = { roughness: 0.98856 }; /** Satin: a face of long smooth threads, so the sun lies on its folds in broad soft bands. */ const SATIN = { roughness: 0.46 };
+/** Cloth that light comes through: a roughness of its own says so, the next one up that the picture can hold (gpu/passes.wgsl.ts, sheer). */ const THIN = { roughness: 0.98856 }; /** Satin: a face of long smooth threads, so the sun lies on its folds in broad soft bands. */ const SATIN = { roughness: SATIN_ROUGH };
 /** "person.cloth:denim:f" is cloth to the rays, and a weave of its own close up (gpu/fabric.wgsl.ts). */
 export function specOf(material: string): SurfaceSpec {
   if (material.startsWith("person.uniform:")) { let w = woven.get(material); if (!w) { const [, cloth, sex, arm] = material.split(":"); woven.set(material, (w = { ...TABLE[cloth === "hide" ? "person.leather" : "person.cloth"]!, both: true, more: clothCode(cloth!, arm === "arm", sex!) })); } return w; }

@@ -4,7 +4,7 @@
 // WebGL; only the last pass turns it over.
 import { cellOf, GRID } from "../lighting/lights.js";
 import { DIM, PROBE_RAYS as RAYS } from "../lighting/probes.js";
-import { LEAF_ROUGH, WATER_ROUGH } from "./surfaces.wgsl.js";
+import { LEAF_ROUGH, SATIN_ROUGH, WATER_ROUGH } from "./surfaces.wgsl.js";
 import { seaLook } from "./sea.wgsl.js";
 import { RAYS_WGSL, SKY_VIEW_WGSL, SKY_WGSL, SURFACE_WGSL } from "./light.wgsl.js";
 
@@ -41,7 +41,7 @@ fn pixelAt(at: vec2i) -> Pixel {
   p.coat = decodeSurface(textureLoad(gColour, at, 0).a);
   // Skin is drawn and traced as one shape, so a ray may start close to it: a nose shades a cheek.
   p.skin = abs(p.coat.rough - SKIN) < 0.003; // Cloth on somebody has moved away from the stiff copy the rays know: start well clear of it.
-  p.thin = abs(p.coat.rough - 0.98856) < 0.003; let worn = p.thin || abs(p.coat.rough - 0.98) < 0.003; p.worn = worn; p.leaf = abs(p.coat.rough - ${LEAF_ROUGH}) < 0.003; p.water = abs(p.coat.rough - ${WATER_ROUGH}) < 0.003; // The rays know a body as stiff pieces, which stand proud of the skin where a joint bends: start clear of them. A face is one piece, and exact.
+  p.thin = abs(p.coat.rough - 0.98856) < 0.003; let worn = p.thin || abs(p.coat.rough - 0.98) < 0.003 || abs(p.coat.rough - ${SATIN_ROUGH}) < 0.003; p.worn = worn; p.leaf = abs(p.coat.rough - ${LEAF_ROUGH}) < 0.003; p.water = abs(p.coat.rough - ${WATER_ROUGH}) < 0.003; // The rays know a body as stiff pieces, which stand proud of the skin where a joint bends: start clear of them. A face is one piece, and exact.
   if (worn) { leave = skirtOf(p.P, p.N); }
   let close = select(0.024, 0.003, min(distance(p.P, (F.head[0] * vec4f(F.eyes[0].xyz, 1.0)).xyz), distance(p.P, (F.head[1] * vec4f(F.eyes[2].xyz, 1.0)).xyz)) < 0.17);
   p.O = p.P + p.N * (select(select(0.02, 0.045, worn), close, p.skin) + dist * 0.0011) - view * (select(0.004, 0.001, p.skin) + dist * 0.0006);
@@ -218,7 +218,7 @@ export const RAYS_MIRROR = traced + /* wgsl */ `
 /** How far off a point was a frame ago, seen from where the camera was then. Something that goes along with the camera was not where it is now: if going back with it leads to where the picture says it came from, it is part of that. */
 const WAS = "fn depthWas(P: vec3f, uv: vec2f, size: vec2f) -> f32 { let Q = (F.ride * vec4f(P, 1.0)).xyz; let c = F.prevVP * vec4f(Q, 1.0); if (length((c.xy / c.w * 0.5 + 0.5 - uv) * size) < 0.75) { return dot(F.prevDepthRow, vec4f(Q, 1.0)); } return dot(F.prevDepthRow, vec4f(P, 1.0)); }\n" +
 /* Somebody running ahead of the camera keeps their place in the picture and turns under the light all the same: by their pixels alone they passed for a wall, got a ray in four and remembered the folds of half a second ago. Their skin, cloth and hair are known by how rough they are (world.wgsl.ts keeps everything else off those values). */
-"fn alive(rough: f32, moved: vec2f, size: vec2f, z: f32, was: f32) -> bool { return (abs(rough - 0.531) < 0.004 || abs(rough - 0.98) < 0.0125 || abs(rough - 0.8665) < 0.004) && (length(moved * size) > 0.3 || abs(z - was) > 0.012); }\n";
+`fn alive(rough: f32, moved: vec2f, size: vec2f, z: f32, was: f32) -> bool { return (abs(rough - 0.531) < 0.004 || abs(rough - 0.98) < 0.0125 || abs(rough - 0.8665) < 0.004 || abs(rough - ${SATIN_ROUGH}) < 0.004) && (length(moved * size) > 0.3 || abs(z - was) > 0.012); }\n`;
 const COUNTS = "fn counts(a: f32) -> vec2f { let i = u32(a + 0.5); return vec2f(f32(i & 63u), f32(i >> 6u)); }";
 /**
  * Where to look, before any ray: every pixel whose light is still being gathered (just come into view) gets its rays;
