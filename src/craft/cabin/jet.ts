@@ -124,7 +124,8 @@ export function harness(p: Fit, cloth: (from: P3, way: P3) => number | null): vo
   for (const s of [-1, 1]) {
     const n = 26, turn = Array.from({ length: n }, (_, i) => (-14 + (i / (n - 1)) * 134) * D), over = laid(turn.map((_, i): P3 => { const u = Math.min(1, i / (n * 0.45)); return [s * (30 + 52 * u), 800 + 40 * u, -3700]; }), turn.map((a): P3 => [0, Math.sin(a), -Math.cos(a)]));
     p.strap(over, 42, [1, 0, 0], 2); const k = over[9]!, l = over[11]!; const t = Math.atan2(l[2] - k[2], l[1] - k[1]); p.with([k[0], over[10]![1] + Math.sin(t) * 2.4, over[10]![2] - Math.cos(t) * 2.4], [t / D, 180, 0], (q) => q.in_("nickel", (w) => w.prism(rounded(rect(-28, -15, 28, 15), 4), 0, 4, 0.8, [rounded(rect(-22, 3, 22, 10), 1.5), rounded(rect(-22, -10, 22, -3), 1.5)])));
-    const lap = Array.from({ length: 14 }, (_, i) => i / 13), hip = laid(lap.map((u): P3 => [s * (38 + 172 * u), 640, -3730]), lap.map((u): P3 => { const a = (28 + 26 * u) * D; return [0, Math.sin(a) * 0.4, -Math.cos(a)].map((v, _, w) => v / Math.hypot(...w)) as P3; })); p.strap(hip, 44, [0, 1, 0.2], 2);
+    // Round the hips, from the lock to the corner of the seat, under whatever arms do there.
+    const lap = Array.from({ length: 18 }, (_, i) => i / 17), hip = laid(lap.map((u): P3 => { const d = Math.min(1, u * 2.4); return [s * (14 + 46 * d), 738 - 86 * d - 34 * u, -3730 + 40 * u]; }), lap.map((u): P3 => { const a = 104 * u * D; return [s * Math.sin(a), 0.1 * Math.min(1, u * 5) - 0.36 * u, -Math.cos(a)].map((v, _, w) => v / Math.hypot(...w)) as P3; })); p.strap(hip, 44, [0, 1, 0.2], 2);
   }
   p.with(at, [4, 180, 0], (q) => { q.in_("black", (w) => w.lathe([[-6, 30], [3, 30], [6, 27], [6.4, 20]], 30, 0.6)); q.in_("nickel", (w) => { w.lathe([[4, 21], [9, 21], [11, 18.5], [11.4, 0]], 30, 0.6); }); q.in_("red", (w) => { w.prism(rounded([[-18, -3.4], [18, -3.4], [18, 3.4], [-18, 3.4]], 2), 11, 14, 0.8); }); q.text("TURN", 0, 10, 4, "mid", 11.65); });
 }
