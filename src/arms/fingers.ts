@@ -12,7 +12,7 @@ export interface Hand {
 }
 type V4 = [number, number, number, number];
 const smooth = (x: number, a: number, b: number): number => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }, kept = new WeakMap<object, [Hand, Hand]>();
-export function handsOf(f: HandFile): [Hand, Hand] { /* A face that was changed has the same hands. */ f = (f as HandFile & { base?: HandFile }).base ?? f; let h = kept.get(f); if (!h) kept.set(f, (h = [find(f, 0), find(f, 1)])); return h; }
+export function handsOf(f: HandFile): [Hand, Hand] { /* A face that was changed has the same hands; another build has its own, the same under every face. */ const m = f as HandFile & { base?: HandFile; grown?: object }, own = m.grown ?? m.base ?? f; let h = kept.get(own); if (!h) { const from = m.grown ? f : (m.base ?? f); kept.set(own, (h = [find(from, 0), find(from, 1)])); } return h; }
 function find(f: HandFile, k: 0 | 1): Hand {
   const h = f.head, bone = k ? 12 : 8, P = f.at(Float32Array as never, h.rest, 4) as Float32Array, B = f.at(Uint8Array as never, h.bones, 1) as Uint8Array, W = f.at(Uint8Array as never, h.weights, 1) as Uint8Array, m = h.meshes.find((x) => x.name === "skin")!, I = f.at(Uint32Array as never, m.index, 4) as Uint32Array;
   const share = (v: number): number => { let w = 0; for (let j = 0; j < 4; j++) if (B[v * 4 + j] === bone) w += W[v * 4 + j]!; return w / 255; }, wrist = new THREE.Vector3(...h.skeleton[bone]!.at), knuckle = new THREE.Vector3(...h.hands[k]![1]!), thumb = new THREE.Vector3(...h.hands[k]![0]!), along = knuckle.clone().sub(wrist).normalize();

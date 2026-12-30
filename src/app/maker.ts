@@ -3,21 +3,22 @@
 import type { GpuFrame } from "../engine/gpu/gpuFrame.js";
 import { FOLK_ROWS } from "../engine/gpu/folk.wgsl.js";
 import { CONTROLS, copy, fresh, GROUPS, plain, put, read, surprise, write, type Folk } from "../town/folk/describe.js";
+import { built } from "../town/folk/build.js";
 import { Shaper } from "../town/folk/shape.js";
 import { hairOf } from "../town/folk/skin.js";
 import type { Person } from "../town/person.js";
 import { icon } from "./icons.js";
 interface Kept { name: string; text: string }
 const STORE = "made-people", saved = (): Kept[] => { try { const l = JSON.parse(localStorage.getItem(STORE) ?? "[]") as Kept[]; return Array.isArray(l) ? l.filter((x) => typeof x?.name === "string" && read(x.text)) : []; } catch { return []; } }, keep = (l: Kept[]): void => { try { localStorage.setItem(STORE, JSON.stringify(l)); } catch { /* A browser that keeps nothing still makes people. */ } };
-const LATER: Record<string, string> = { "Hair colour": "Its cut is chosen above. A beard goes here too, and comes later.", Nails: "Voice and manner will follow here." };
-/** What heads can be, and the colours of skin. */ export const SHAPES = new URL("town/shapes.bin", document.baseURI).href;
+const LATER: Record<string, string> = { "Hair colour": "Its cut is chosen above.", Nails: "Voice and manner will follow here." };
+/** What heads can be, and the colours of skin. */ export const SHAPES = new URL("town/shapes.bin", document.baseURI).href; /** What bodies can be: fetched when the first is wanted. */ export const BUILDS = new URL("town/builds.bin", document.baseURI).href;
 export class Maker {
   readonly folk: Folk[] = [fresh("f"), fresh("m")]; private readonly past: string[][] = [[], []]; private readonly boxes: HTMLElement[] = []; private busy = false; private next: { k: number; seen: boolean } | null = null; private later = 0;
   readonly read = read; readonly write = write; readonly surprise = surprise; readonly fresh = fresh;
   constructor(private readonly people: Person[], private readonly gpu: GpuFrame, /** The bodies and the hair, sent to the card again. */ private readonly send: () => Promise<void>, private readonly note: (t: string) => void, private readonly view: (k: number, from: "front" | "side") => void, private readonly smile: (k: number) => void) {}
   /** Make one of the two into somebody. `seen`: by the rays too, which takes longer; without it only for the next moment. */
   async be(k: number, f: Folk, seen = true): Promise<void> {
-    const p = this.people[k]!; if (f.sex !== p.sex) throw new Error("that person is made from the other body"); this.folk[k] = f; const by = (p.by ??= await Shaper.load(SHAPES));
+    const p = this.people[k]!; if (f.sex !== p.sex) throw new Error("that person is made from the other body"); this.folk[k] = f; const by = (p.by ??= await Shaper.load(SHAPES)); by.from = BUILDS; if (built(f)) await by.builds();
     p.somebody = plain(f) ? null : { folk: copy(f), by }; await p.remade(); if (seen) { const style = p.styled; await p.wear(p.fit); await p.groom(style); } const m = p.made, o = k * FOLK_ROWS * 4; this.gpu.folk.set(m ? m.rows : by.plainRows(p.body, p.sex), o); this.gpu.dyed[k] = m && hairOf(f); await this.send();
   }
   /** While something is dragged: the latest only, one at a time; what the rays see follows when it has been let alone. */
@@ -44,7 +45,7 @@ export class Maker {
     }); this.show(k); this.list();
   }
   private take(k: number, t: string): void { const f = read(t); if (!f) { this.note("That text is not a person."); return; } if (f.sex !== this.people[k]!.sex) { this.note(`They were made from ${f.sex === "f" ? "her" : "him"}: load them on ${f.sex === "f" ? "her" : "his"} page.`); return; } this.change(k, f); }
-  private show(k: number): void { const box = this.boxes[k], f = this.folk[k]!; if (!box) return; for (const [i, c] of CONTROLS.entries()) { const e = box.querySelector<HTMLElement>(`[data-c=${c.id}]`)!; e.querySelector("input")!.value = String(f.v[i]); e.querySelector("button")!.hidden = f.v[i] === c.mark[k as 0 | 1]; } box.querySelector<HTMLButtonElement>("[data-do=undo]")!.disabled = !this.past[k]!.length; box.querySelector<HTMLButtonElement>("[data-do=fresh]")!.disabled = plain(f); }
+  private show(k: number): void { const box = this.boxes[k], f = this.folk[k]!; if (!box) return; for (const [i, c] of CONTROLS.entries()) { const e = box.querySelector<HTMLElement>(`[data-c=${c.id}]`); if (!e) continue; e.querySelector("input")!.value = String(f.v[i]); e.querySelector("button")!.hidden = f.v[i] === c.mark[k as 0 | 1]; } box.querySelector<HTMLButtonElement>("[data-do=undo]")!.disabled = !this.past[k]!.length; box.querySelector<HTMLButtonElement>("[data-do=fresh]")!.disabled = plain(f); }
   /** Saved people, on the page of the one each was made from. */
   private list(): void { const l = saved(); this.boxes.forEach((box, k) => { const e = box.querySelector(".kept")!; e.replaceChildren(...l.flatMap((s, i) => { if ((read(s.text)!.sex === "m") !== (k === 1)) return []; const d = document.createElement("div"), use = document.createElement("button"), drop = document.createElement("button"); d.className = "row"; use.textContent = s.name; use.dataset.do = "use"; drop.innerHTML = icon("close"); drop.dataset.do = "drop"; drop.setAttribute("aria-label", `Forget ${s.name}`); use.dataset.i = drop.dataset.i = String(i); d.append(use, drop); return [d]; })); }); }
 }

@@ -9,7 +9,7 @@ const RAW: Record<string, Look> = {
   shut: { press: 0.5 }, lip: { upper: 0.34, press: 0.22, jaw: 0.07 }, teeth: { jaw: 0.17, lower: 0.1, upper: 0.1 }, tip: { jaw: 0.11, lower: 0.12, upper: 0.1, wide: 0.12 }, hiss: { jaw: 0.05, lower: 0.15, upper: 0.14, wide: 0.25 }, hush: { jaw: 0.12, pucker: 0.6, funnel: 0.4 }, back: { jaw: 0.24, lower: 0.05 }, r: { jaw: 0.15, pucker: 0.53 }, w: { jaw: 0.07, pucker: 1.02 }, rest: {},
 };
 /** As people talk to one another, not to a hall: the jaw goes a finger's breadth, and it is the upper teeth that show. */
-const GO: Look = { jaw: 0.58, lower: 0.42, upper: 1.15, wide: 0.85, pucker: 0.80, funnel: 0.80 }, A: Record<string, Look> = Object.fromEntries(Object.entries(RAW).map(([n, l]) => [n, Object.fromEntries(Object.entries(l).map(([k, v]) => [k, v * (GO[k as keyof Look] ?? 1)]))]));
+const GO: Look = { jaw: 0.58, lower: 0.42, upper: 0.80, wide: 0.85, pucker: 0.80, funnel: 0.80 }, A: Record<string, Look> = Object.fromEntries(Object.entries(RAW).map(([n, l]) => [n, Object.fromEntries(Object.entries(l).map(([k, v]) => [k, v * (GO[k as keyof Look] ?? 1)]))]));
 /** Each sound: its mouth (two for a glide), how long in seconds, and how firmly it holds against its neighbours. */
 const SAY: Record<string, [string[], number, number]> = {
   AA: [["aa"], 0.13, 1], AE: [["ae"], 0.13, 1], AH: [["ah"], 0.08, 0.7], AO: [["ao"], 0.13, 1], AW: [["aa", "uw"], 0.17, 1], AY: [["aa", "iy"], 0.17, 1], EH: [["eh"], 0.1, 0.9], ER: [["er"], 0.12, 0.9], EY: [["eh", "iy"], 0.14, 0.9], IH: [["ih"], 0.075, 0.7], IY: [["iy"], 0.11, 0.9], OW: [["ao", "uw"], 0.15, 1], OY: [["ao", "iy"], 0.18, 1], UH: [["uh"], 0.08, 0.8], UW: [["uw"], 0.12, 1],
@@ -60,7 +60,7 @@ export class Speaker {
       if (this.t >= 0 && !this.over) {
         on = 1; const lead = this.t + 0.045; let total = 0.12; // A mouth is in place a moment before its sound.
         for (const k of line.keys) { const far = Math.abs(lead - k.at); if (far > 0.32) continue; const w = k.firm * Math.exp(-Math.pow(far / (0.030 + k.long * 0.42), 1.7)); total += w; for (const s in k.mouth) aim[INDEX[s]!]! += k.mouth[s as keyof Look]! * w; } for (let i = 0; i < 16; i++) aim[i]! /= total;
-        while (this.stress < line.words.length && line.words[this.stress]!.at < this.t) { const w = line.words[this.stress++]!; if (w.stress >= 0 && (this.stress % 3 === 1 || line.words.length < 4)) { this.browsed = 1; face.stress(); } }
+        while (this.stress < line.words.length && line.words[this.stress]!.at < this.t) { const w = line.words[this.stress++]!; if (/^ha\b/i.test(line.text.slice(w.char))) face.show("laugh", 1.1, 0.8); if (w.stress >= 0 && (this.stress % 3 === 1 || line.words.length < 4)) { this.browsed = 1; face.stress(); } }
       }
       if (this.over || (this.t > line.end && (!this.utter || this.t > line.end + 3))) { this.stop(); }
     }

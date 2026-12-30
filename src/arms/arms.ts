@@ -38,6 +38,7 @@ export class Arms {
     this.field = new TownField(town); this.marks = new Marks(v, town); this.cases = new Cases(v, town); town.root.add(this.marks.mesh, this.cases.root); this.sparks.lit = (at) => (v.day.sunElevation > -1 && !town.cast(at, v.day.sunDirection, 120) ? 1 : 0); this.sparks.under = (at) => { const f = town.floor(at.x, at.z, at.y + 0.05, 6); return f ? f.y : -1e9; }; this.cases.onLand = (at, hard, mat, plastic) => this.say("case", at, { hard, floor: SOFT.has(footOf(mat)) ? "soft" : "hard", of: plastic ? "shell" : "brass" }); this.lobs = new Lobs(v, this.field, this.sparks, this.marks, this.cases, sound, (w, at, x) => this.say(w, at, x), town.root); this.range = new Range(v, town, this.field, this.sparks, this.cases, (w, at, x) => this.say(w, at, x)); this.lobs.onBlast = (at, load, reaches) => { if (load === "frag") this.range.blast(at, reaches); if (load !== "smoke") this.heard(at, 60); }; this.listen(v.renderer.domElement);
   }
   // ---- What the player asks ----
+  /** Whether it is they who hold something up and look along it: a face shows that. */ aims(p: Person): boolean { return this.id !== null && (this.ask.aim || this.pad.aim) && this.played === p; }
   private get played(): Person | null { const m = this.controls.mode; return this.people[m === "her" ? 0 : m === "him" ? 1 : -1] ?? null; }
   private listen(el: HTMLElement): void {
     const typing = (e: Event): boolean => (e.target as HTMLElement).matches?.("input,select,textarea") ?? false, held = (): boolean => document.pointerLockElement === el;

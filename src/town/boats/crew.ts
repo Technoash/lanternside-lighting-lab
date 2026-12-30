@@ -28,7 +28,7 @@ export type Phase = "ashore" | "coming" | "in" | "aboard" | "out";
 /** One seat, and whoever is in it. */
 export class Crew {
   /** What they stand on, if it moves: a landing that floats. */ stands: ((x: number, z: number, from: number) => number | null) | null = null;
-  phase: Phase = "ashore"; who: Person | null = null; u = 0; protected fit!: Fit; private readonly fits = new Map<string, Fit>(); private t = 0; private late = 0; private stood = 0; /** Where they stood, or are to stand; which side of the craft that is. */ readonly spot = vec(); protected side = 1;
+  phase: Phase = "ashore"; who: Person | null = null; u = 0; protected fit!: Fit; private readonly fits = new WeakMap<object, Fit>(); private t = 0; private late = 0; private stood = 0; /** Where they stood, or are to stand; which side of the craft that is. */ readonly spot = vec(); protected side = 1;
   readonly frame = new THREE.Matrix4(); private readonly now = pose(); private readonly was = pose(); private readonly out = pose(); protected readonly nod = new THREE.Vector2();
   // How a body gives: up off the seat and down into it, back and forth, side to side, round to where it is going.
   private high = NaN; private highV = 0; private readonly bob = new Ease(0, 22); private readonly pitch = new Ease(0, 7); private readonly roll = new Ease(0, 6); private readonly corner = new Ease(0, 5); private readonly glance = new Ease(0, 5); private readonly brace = new Ease(0, 5); private readonly reachy = new Ease(0, 5); /** The right hand on the throttle, not the wheel. */ private readonly throttle = new Ease(1, 6); private idle = 0;
@@ -42,7 +42,7 @@ export class Crew {
   protected place(): void { this.frame.compose(this.body.at, this.body.q, ONE); }
   protected world(p: readonly [number, number, number], out: V): V { return out.set(p[0], p[1], p[2]).applyMatrix4(this.frame); }
   /** Which side of the craft a place is on. */ private sideOf(p: V): number { const y = this.body.yaw; return (p.x - this.body.at.x) * Math.cos(y) - (p.z - this.body.at.z) * Math.sin(y) >= 0 ? 1 : -1; }
-  protected hold(p: Person): void { this.who = p; let f = this.fits.get(p.sex); if (!f) this.fits.set(p.sex, (f = new Fit(p))); this.fit = f; p.ride = this; this.high = NaN; this.t = 0; this.bent = false; }
+  protected hold(p: Person): void { this.who = p; const own = p.body.head.skeleton; let f = this.fits.get(own); if (!f) this.fits.set(own, (f = new Fit(p))); this.fit = f; p.ride = this; this.high = NaN; this.t = 0; this.bent = false; }
   /** Somebody comes to get in; `spot` is where they step from. In the water they come straight up over the side. */
   take(p: Person, spot: V): void { if (this.who) return; this.hold(p); this.spot.copy(spot); this.side = this.sideOf(spot); this.phase = "coming"; this.late = this.stood = this.stuck = 0; this.least = 9; if (p.walker.swim?.on) this.begin(); }
   protected begin(): void { const w = this.who!.walker, s = w.swim; if (s?.on) { const at = vec(w.at.x, s.y - s.rest, w.at.z), yaw = w.yaw; w.place(at, yaw); } this.side = this.sideOf(w.at); w.want.set(0, 0, 0); w.vel.set(0, 0, 0); this.phase = "in"; this.u = 0; }

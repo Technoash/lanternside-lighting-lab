@@ -5,6 +5,7 @@
 import { cellOf, GRID } from "../lighting/lights.js";
 import { DIM, PROBE_RAYS as RAYS } from "../lighting/probes.js";
 import { LEAF_ROUGH, SATIN_ROUGH, STREET_ROUGH, WATER_ROUGH } from "./surfaces.wgsl.js";
+import { EYE_AT } from "./folk.wgsl.js";
 import { seaLook } from "./sea.wgsl.js";
 import { RAYS_WGSL, SKY_VIEW_WGSL, SKY_WGSL, SURFACE_WGSL } from "./light.wgsl.js";
 
@@ -16,7 +17,7 @@ struct Pixel { at: vec2i, P: vec3f, N: vec3f, O: vec3f, view: vec3f, coat: Coat,
 const SKIN = 0.531;
 // Sun through what is thin (an ear, the edge of a nose), and only from behind: where skin merely turns from the sun the ray is out again at once, and that is no thin place. How thick it is along the way to the light is a ray's answer too.
 fn through(p: Pixel) -> vec3f {
-  let c = dot(p.N, F.keyDir.xyz); if (!p.skin || c > -0.12 || F.keyDir.y < 0.0) { return vec3f(0.0); } let h = trace(p.P - p.N * 0.0012, F.keyDir.xyz, 0.03); if (!h.found) { return vec3f(0.0); }
+  let c = dot(p.N, F.keyDir.xyz); if (!p.skin || c > -0.12 || F.keyDir.y < 0.0) { return vec3f(0.0); } let h = trace(p.P - p.N * 0.0012, F.keyDir.xyz, 0.03); /* A way out, not in: a chin is held a little back in the rays' copy (person.ts). */ if (!h.found || !back_) { return vec3f(0.0); }
   return F.keyColour.rgb * 0.40 * smoothstep(0.12, 0.55, -c) * exp(-h.t / vec3f(0.0048, 0.0016, 0.0009)) * transmitted(p.P + F.keyDir.xyz * (h.t + 0.004), F.keyDir.xyz, 3000.0);
 }
 /** Thin cotton with the sun behind it: some comes through the far side of the garment and this one, a little yellower. The ray starts past the wearer, whose stiff copy is no guide to where cloth hangs. */
@@ -44,7 +45,7 @@ fn pixelAt(at: vec2i) -> Pixel {
   p.skin = abs(p.coat.rough - SKIN) < 0.003; // Cloth on somebody has moved away from the stiff copy the rays know: start well clear of it.
   p.thin = abs(p.coat.rough - 0.98856) < 0.003; let worn = p.thin || abs(p.coat.rough - 0.98) < 0.003 || abs(p.coat.rough - ${SATIN_ROUGH}) < 0.003; /* Of somebody in the street the rays know a plainer shape, a centimetre and more off the drawn one, and in fewer moments: from too near, its flat faces lay on their clothes as hard black and white patches. */ let street = abs(p.coat.rough - ${STREET_ROUGH}) < 0.003; p.worn = worn || street; p.leaf = abs(p.coat.rough - ${LEAF_ROUGH}) < 0.003; p.water = abs(p.coat.rough - ${WATER_ROUGH}) < 0.003; // The rays know a body as stiff pieces, which stand proud of the skin where a joint bends: start clear of them. A face is one piece, and exact.
   if (worn) { leave = skirtOf(p.P, p.N); }
-  let close = select(0.024, 0.003, min(distance(p.P, (F.head[0] * vec4f(F.eyes[0].xyz, 1.0)).xyz), distance(p.P, (F.head[1] * vec4f(F.eyes[2].xyz, 1.0)).xyz)) < 0.17);
+  let close = select(0.024, 0.003, min(distance(p.P, (F.head[0] * vec4f(${EYE_AT("0", "0u")}, 1.0)).xyz), distance(p.P, (F.head[1] * vec4f(${EYE_AT("2", "1u")}, 1.0)).xyz)) < 0.17);
   p.O = p.P + p.N * (select(select(0.02, 0.045, p.worn), close, p.skin) + dist * 0.0011) - view * (select(0.004, 0.001, p.skin) + dist * 0.0006);
   // What is held up to the eye is traced as it is drawn, and is full of small things that shade each other.
   if (dist < 1.1 && !p.worn && !p.skin && !p.sea) { p.O = p.P + p.N * (0.0008 + dist * 0.0012) - view * 0.0004; }
@@ -103,7 +104,7 @@ fn sunkAt(P: vec3f, d: vec3f, floor_: f32) -> Beneath {
     if (q.w > z) {
       if (q.w - z > 0.05 + (s - was) * 1.2) { o.t = -1.0; return o; }
       var lo = was; var hi = s; for (var k = 0; k < 4; k++) { let m = (lo + hi) * 0.5; let r = F.stillVP * vec4f(P + d * m, 1.0); let e = clamp(vec2i((r.xy / r.w * 0.5 + 0.5) * F.size.xy), vec2i(0), vec2i(F.size.xy) - 1); if (r.w > viewDepthOf(textureLoad(sunkDepth, e, 0))) { hi = m; c = e; } else { lo = m; } }
-      let at = P + d * hi; if (at.y < floor_ + 0.12) { return o; } /* that is the bed */ for (var k = 0; k < 2; k++) { if (distance(at, (F.head[k] * vec4f(F.eyes[k * 2].xyz, 1.0)).xyz) < 0.21) { o.t = -1.0; return o; } } /* Hair is drawn later, and is not in that picture: the copy of a head has it. */
+      let at = P + d * hi; if (at.y < floor_ + 0.12) { return o; } /* that is the bed */ for (var k = 0; k < 2; k++) { if (distance(at, (F.head[k] * vec4f(${EYE_AT("k * 2", "u32(k)")}, 1.0)).xyz) < 0.21) { o.t = -1.0; return o; } } /* Hair is drawn later, and is not in that picture: the copy of a head has it. */
       let g = textureLoad(sunkColour, c, 0); o.t = max(hi, 1e-3); o.colour = g.rgb * g.rgb; o.normal = octDecode(textureLoad(sunkMotion, c, 0).xy); if (dot(o.normal, d) > 0.0) { o.normal = -o.normal; } return o;
     } was = s; s *= 1.5; }
   return o;

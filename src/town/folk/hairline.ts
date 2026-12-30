@@ -26,7 +26,7 @@ export function edged(f: File<BodyHead>, root: Float32Array, n: number, cropped:
   }
   return { long, more };
 }
-/** Is there hair growing under this point, which stands `off` from the skin? */
-export function haired(root: Float32Array, n: number): (P: ArrayLike<number>, i: number, off: number) => boolean {
-  const g = new Grid(root, Array.from({ length: n }, (_, i) => i)); return (P, i, off) => { let k = 0; const far = Math.min(0.0115, Math.hypot(0.0035, off + 0.0015)) ** 2; g.near(P[i * 3]!, P[i * 3 + 1]!, P[i * 3 + 2]!, (_, d2) => { if (d2 < far) k++; }); return k > 3 || off > 0.012; };
+/** Is there hair growing under this point, which stands `off` from the skin? High above it, `O` says which way down is: a fringe that juts out over a bare forehead throws blots on it. */
+export function haired(root: Float32Array, n: number): (P: ArrayLike<number>, i: number, off: number, O: ArrayLike<number>) => boolean {
+  const g = new Grid(root, Array.from({ length: n }, (_, i) => i)); return (P, i, off, O) => { let k = 0; const high = off > 0.009, drop = high ? off : 0, far = (high ? 0.007 : Math.min(0.0115, Math.hypot(0.0035, off + 0.0015))) ** 2; g.near(P[i * 3]! - O[i * 4]! * drop, P[i * 3 + 1]! - O[i * 4 + 1]! * drop, P[i * 3 + 2]! - O[i * 4 + 2]! * drop, (_, d2) => { if (d2 < far) k++; }); return k > 3; };
 }

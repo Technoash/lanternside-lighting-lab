@@ -33,7 +33,7 @@ export class Fit {
 export type Phase = "parked" | "coming" | "held" | "tuck" | "on" | "ride" | "off" | "leaving" | "tumble";
 /** One bicycle, and whoever has hold of it. */
 export class Ride {
-  readonly cycle = new Cycle(); phase: Phase = "parked"; who: Person | null = null; private fit!: Fit; private readonly fits = new Map<string, Fit>(); /** 0 beside it, 1 astride. */ u = 0; private t = 0;
+  readonly cycle = new Cycle(); phase: Phase = "parked"; who: Person | null = null; private fit!: Fit; private readonly fits = new WeakMap<object, Fit>(); /** 0 beside it, 1 astride. */ u = 0; private t = 0;
   // How it is shown, which is the riding and whatever is done to it by hand.
   readonly frame = new THREE.Matrix4(); readonly bars = new THREE.Matrix4(); private readonly fq = quat(); /** All the lean there is, left positive. */ lean = DIM.rest; readonly steer = new Ease(0.32, 9); /** How far up the seat tube the saddle is. */ readonly seat = new Ease(0.62, 7); /** 1 down, 0 folded up. */ readonly stand = new Ease(1, 14); readonly pedal: [number, number] = [0, 0]; private readonly prop = new Ease(DIM.rest, 8); /** Pulled brake levers, 0 to 1. */ squeeze = 0;
   private readonly sit = new Ease(0, 6.5); private readonly rise = new Ease(0, 7); private readonly left = new Ease(0, 8.5); private readonly grip = new Ease(0, 7); private readonly glance = new Ease(0, 5.5); private readonly corner = new Ease(0, 5); private readonly push = new Ease(0, 4); private readonly bob = new Ease(0, 16); /** The frame's nose, as somebody riding it follows it: their back gives to a kerb, and comes up after. */ private readonly tip = new Ease(0, 11); private readonly rock = new Ease(0, 12); private high = 0; private highV = 0;
@@ -46,7 +46,7 @@ export class Ride {
   private inside(p: V): { x: number; z: number } { const c = this.cycle, dx = p.x - c.at.x, dz = p.z - c.at.z, s = Math.sin(c.yaw), k = Math.cos(c.yaw); return { x: dx * k - dz * s, z: dx * s + dz * k }; }
   /** Somebody comes to take it. */
   take(p: Person, on = false): void {
-    if (this.who) return; this.soon = on; this.who = p; /* Hands and feet are wanted here: no folding of arms or changing legs of their own accord. */ p.walker.stance.ask("hang"); p.walker.stance.hush = true; let f = this.fits.get(p.sex); if (!f) this.fits.set(p.sex, (f = new Fit(p))); this.fit = f; this.cycle.who = p.sex === "f" ? 0 : 1; this.phase = "coming"; this.late = 0; this.leave = false; this.t = 0; // Round whichever end is nearer, if it stands between.
+    if (this.who) return; this.soon = on; this.who = p; /* Hands and feet are wanted here: no folding of arms or changing legs of their own accord. */ p.walker.stance.ask("hang"); p.walker.stance.hush = true; const own = p.body.head.skeleton; let f = this.fits.get(own); if (!f) this.fits.set(own, (f = new Fit(p))); this.fit = f; this.cycle.who = p.sex === "f" ? 0 : 1; this.phase = "coming"; this.late = 0; this.leave = false; this.t = 0; // Round whichever end is nearer, if it stands between.
     const { x, z } = this.inside(p.walker.at); this.route = []; if (x < 0.3 && Math.abs(z) < 1.25) this.route.push(this.local(-0.55, z > 0 ? 1.45 : -1.25)); if (x < 0.3) this.route.push(this.local(0.55, z > 0.1 ? 1.45 : -1.2)); this.route.push(this.local(BESIDE.x + 0.03, BESIDE.z)); p.ride = this;
   }
   /** The one key: on, off, and on its stand. */

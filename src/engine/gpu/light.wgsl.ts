@@ -212,7 +212,7 @@ fn ${any ? "transmitted" : "trace"}(origin: vec3f, dir: vec3f, tmax: f32) -> ${a
   if (!found) { return Hit(tmax, vec3f(0.0), vec3f(0.0), 0u, 0u, false); }
   let M = mat3x3f(instances[bestInst].xyz, instances[bestInst + 1u].xyz, instances[bestInst + 2u].xyz); // rows as columns: the transpose, which is what carries a normal back
   let n = normalize(M * normal); let kind = bestTri.y & 7u;
-  open_ = select(1.0, 0.12, dot(n, dir) > 0.0 && instances[bestInst + 3u].z > 0.0); loose_ = bestInst < MOVING; return Hit(best, select(n, -n, dot(n, dir) > 0.0), unpack565(select(bestTri.x, u32(instances[bestInst + 3u].y), kind == 4u)), kind, bestTri.z, true);`}
+  open_ = select(1.0, 0.12, dot(n, dir) > 0.0 && instances[bestInst + 3u].z > 0.0); loose_ = bestInst < MOVING; back_ = dot(n, dir) > 0.0; return Hit(best, select(n, -n, dot(n, dir) > 0.0), unpack565(select(bestTri.x, u32(instances[bestInst + 3u].y), kind == 4u)), kind, bestTri.z, true);`}
 }`;
 /** Needs \`nodes\`, \`tris\`, \`instances\`. Between marks, so that a card which gets this wrong can be given the plain one instead (gpu/device.ts). */
 export const traceWgsl = (steps = 384): string => /* wgsl */ `//<trace ${steps}>
@@ -228,7 +228,7 @@ fn boxEntry(n: vec4u, o: vec3f, inv: vec3f, tmax: f32) -> f32 {
 }
 /** Whose skirt this pixel is, or 0. The rays' stiff copy of a skirt, and the legs in it, say nothing true about light on the real one, which swings away from them. */
 var<private> leave: f32 = 0.0; ${OWN_NEAR}
-/** How open to the air what the last ray hit is: the lining of a skirt has the skirt round it, which no probe is near enough to know. */ var<private> open_: f32 = 1.0; /** Whether it is something that moves, and no part of the ground. */ var<private> loose_: bool = false;
+/** How open to the air what the last ray hit is: the lining of a skirt has the skirt round it, which no probe is near enough to know. */ var<private> open_: f32 = 1.0; /** Whether it was met from inside. */ var<private> back_: bool = false; /** Whether it is something that moves, and no part of the ground. */ var<private> loose_: bool = false;
 // One stack for every ray, outside the functions: a local one would be cleared for each ray fired.
 var<private> stack: array<u32, 64>;
 ${loop(false, steps)}
@@ -257,7 +257,7 @@ fn meets(at: u32, o: vec3f, d: vec3f) -> vec4f {
   if (abs(det) > 0.0) { let f = 1.0 / det; let s = o - a; let u = dot(s, p) * f; let q = cross(s, e1); let v = dot(d, q) * f; if (u >= 0.0 && v >= 0.0 && u + v <= 1.0) { r = vec4f(dot(e2, q) * f, u, v, det); } } return r;
 }
 var<private> leave: f32 = 0.0; ${OWN_NEAR}
-/** How open to the air what the last ray hit is: the lining of a skirt has the skirt round it, which no probe is near enough to know. */ var<private> open_: f32 = 1.0; /** Whether it is something that moves, and no part of the ground. */ var<private> loose_: bool = false;
+/** How open to the air what the last ray hit is: the lining of a skirt has the skirt round it, which no probe is near enough to know. */ var<private> open_: f32 = 1.0; /** Whether it was met from inside. */ var<private> back_: bool = false; /** Whether it is something that moves, and no part of the ground. */ var<private> loose_: bool = false;
 var<private> stack: array<u32, 64>;
 var<private> wStep: u32; var<private> wInto: u32; var<private> wLeaf: u32; var<private> wTest: u32;
 struct Walk { t: f32, found: bool, tri: u32, inst: u32, through: vec3f };
@@ -293,7 +293,7 @@ fn walk(origin: vec3f, dir: vec3f, tmax: f32, any: bool) -> Walk {
 fn transmitted(origin: vec3f, dir: vec3f, tmax: f32) -> vec3f { let w = walk(origin, dir, tmax, true); if (w.found) { return vec3f(0.0); } return w.through; }
 fn trace(origin: vec3f, dir: vec3f, tmax: f32) -> Hit {
   let w = walk(origin, dir, tmax, false); if (!w.found) { return Hit(tmax, vec3f(0.0), vec3f(0.0), 0u, 0u, false); }
-  let A = tris[w.tri]; let B = tris[w.tri + 1u]; let C = tris[w.tri + 2u]; let a = corner(A); let c = cross(corner(B) - a, corner(C) - a); let r0 = instances[w.inst].xyz; let r1 = instances[w.inst + 1u].xyz; let r2 = instances[w.inst + 2u].xyz; var n = normalize(r0 * c.x + r1 * c.y + r2 * c.z); loose_ = w.inst < MOVING; open_ = 1.0; if (dot(n, dir) > 0.0) { n = -n; if (instances[w.inst + 3u].z > 0.0) { open_ = 0.12; } }
+  let A = tris[w.tri]; let B = tris[w.tri + 1u]; let C = tris[w.tri + 2u]; let a = corner(A); let c = cross(corner(B) - a, corner(C) - a); let r0 = instances[w.inst].xyz; let r1 = instances[w.inst + 1u].xyz; let r2 = instances[w.inst + 2u].xyz; var n = normalize(r0 * c.x + r1 * c.y + r2 * c.z); loose_ = w.inst < MOVING; open_ = 1.0; back_ = dot(n, dir) > 0.0; if (back_) { n = -n; if (instances[w.inst + 3u].z > 0.0) { open_ = 0.12; } }
   let kind = (B.y / 65536u) % 8u; var colour = A.y / 65536u; if (kind == 4u) { colour = u32(instances[w.inst + 3u].y); } return Hit(w.t, n, unpack565(colour), kind, C.y / 65536u, true);
 }
 `;
