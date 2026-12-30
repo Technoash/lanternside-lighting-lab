@@ -1,0 +1,26 @@
+// What the processor does for a frame, and the worst frames in a minute: node scripts/worst.mjs <out folder> <name=address> ...   (a build with its names left in says more)
+//   HOUR (21.5) WEATHER (heavy) PLACE (High Street) WORLD (lanternside) SHOT=<scene> TOP (25) SECONDS (60)   ONLY=profile|play
+import { chromium } from "playwright"; import fs from "node:fs";
+const [, , OUT, ...V] = process.argv, E = process.env, top = Number(E.TOP ?? 25), at = (l, k) => [...l].sort((a, z) => a - z)[Math.min(l.length - 1, Math.floor(l.length * k))]; fs.mkdirSync(OUT, { recursive: true });
+const b = await chromium.launch({ channel: "chrome", headless: true, args: ["--enable-unsafe-webgpu", "--enable-gpu", "--use-angle=metal", "--ignore-gpu-blocklist"] });
+for (const v of V) {
+  const name = v.slice(0, v.indexOf("=")), p = await b.newPage({ viewport: { width: 1920, height: 1080 }, deviceScaleFactor: 1 }), c = await p.context().newCDPSession(p); p.setDefaultTimeout(240000); p.on("pageerror", (e) => console.log("PAGE", e.message));
+  await p.goto(`${v.slice(v.indexOf("=") + 1)}#${E.WORLD ?? "lanternside"}`); await p.waitForFunction(() => window.proto && document.getElementById("load").parentElement.hidden);
+  await p.evaluate(async ([hour, weather, place, shot]) => {
+    const q = proto, v = q.v, s = v.settings; q.pause(true); q.setScale(720); q.setHour(hour); q.setWeather(weather); if (place) await q.go(place); q.controls.mode = "her"; if (shot) { await q.visit(shot); await q.dressed(); q.pause(true); } for (let i = 0; i < 400 && !q.town.idle; i++) { q.town.stream(v.camera.position); await new Promise((f) => setTimeout(f, 20)); } if (!shot) { s.rain = weather === "heavy" ? 1 : 0; s.wet = weather === "dry" ? 0 : 1; }
+    window.many = async (n) => { const T = [], R = []; for (let i = 0; i < n; i++) { const a = performance.now(); q.rainOn(1 / 60); q.tick(1 / 60); const m = performance.now(); v.dt = 1 / 60; v.render(); T.push(m - a); R.push(performance.now() - m); await v.finish(); } return [T, R]; }; await many(90);
+  }, [Number(E.HOUR ?? 21.5), E.WEATHER ?? "heavy", E.SHOT ? "" : (E.PLACE ?? "High Street"), E.SHOT ?? ""]);
+  if (E.ONLY !== "play") {
+    const [T, R] = await p.evaluate(() => many(300)); console.log(`${name}: tick ${at(T, 0.5).toFixed(2)} (99%: ${at(T, 0.99).toFixed(2)}), sending ${at(R, 0.5).toFixed(2)} (99%: ${at(R, 0.99).toFixed(2)})`);
+    await c.send("Profiler.enable"); await c.send("Profiler.setSamplingInterval", { interval: 200 }); await c.send("Profiler.start"); await p.evaluate(() => many(400)); const { profile } = await c.send("Profiler.stop"); fs.writeFileSync(`${OUT}/${name}.cpuprofile`, JSON.stringify(profile));
+    const N = new Map(profile.nodes.map((n) => [n.id, n])), own = new Map(), all = new Map(), up = new Map(), called = (n) => `${n.callFrame.functionName || "(no name)"} ${n.callFrame.url.split("/").pop()}:${n.callFrame.lineNumber + 1}:${n.callFrame.columnNumber}`; for (const n of profile.nodes) for (const k of n.children ?? []) up.set(k, n.id);
+    profile.samples.forEach((id, i) => { const t = (profile.timeDeltas[i + 1] ?? 0) / 1000 / 400, seen = new Set(); own.set(called(N.get(id)), (own.get(called(N.get(id))) ?? 0) + t); for (let j = id; j; j = up.get(j)) { const k = called(N.get(j)); if (!seen.has(k)) { seen.add(k); all.set(k, (all.get(k) ?? 0) + t); } } });
+    for (const [what, m] of [["with all they call", all], ["themselves", own]]) { console.log(`${name}, ms a frame, ${what}:`); for (const [k, t] of [...m].sort((a, z) => z[1] - a[1]).slice(0, top)) console.log(`  ${t.toFixed(3)}  ${k}`); }
+    await c.send("HeapProfiler.enable"); await c.send("HeapProfiler.startSampling", { samplingInterval: 4096, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true }); await p.evaluate(() => many(300)); const { profile: h } = await c.send("HeapProfiler.stopSampling"), made = new Map(); let sum = 0; (function walk(n) { const k = called(n), z = n.selfSize / 300 / 1024; sum += z; made.set(k, (made.get(k) ?? 0) + z); n.children.forEach(walk); })(h.head);
+    console.log(`${name}, kB made a frame: ${sum.toFixed(0)}`); for (const [k, z] of [...made].sort((a, y) => y[1] - a[1]).slice(0, top)) console.log(`  ${z.toFixed(1)}  ${k}`);
+  }
+  if (E.ONLY !== "profile") { const l = await p.evaluate(async ([seconds, shot]) => { const q = proto, K = q.controls.keys, out = []; q.pause(false); const from = performance.now(); let was = from; await new Promise((f) => { const k = () => { const t = performance.now(); out.push(t - was); was = t; if (!shot) { /* Half of it on the move, a turn at a time. */ const s = Math.floor((t - from) / 5000); if (s % 2) K.add("KeyW"); else { K.delete("KeyW"); q.controls.yaw += 0.004; } } if (t - from < seconds * 1000) requestAnimationFrame(k); else f(); }; requestAnimationFrame(k); }); K.clear(); return out.slice(5); }, [Number(E.SECONDS ?? 60), E.SHOT ?? ""]);
+    console.log(`${name}, as played for ${E.SECONDS ?? 60} s: mean ${(l.reduce((a, x) => a + x, 0) / l.length).toFixed(1)} ms, 99% ${at(l, 0.99).toFixed(1)}, worst ${[...l].sort((a, z) => z - a).slice(0, 5).map((x) => x.toFixed(0)).join(" ")}; over 50 ms: ${l.filter((x) => x > 50).length} of ${l.length}`); }
+  await p.close();
+}
+await Promise.race([b.close(), new Promise((f) => setTimeout(f, 5000))]); process.exit(0);

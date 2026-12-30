@@ -95,36 +95,26 @@ export function relocate(nodes: Uint32Array, nodeBase: number, triBase: number):
 
 export interface Box { min: number[]; max: number[] }
 /** The top tree over instances' world boxes: a median split on the widest axis. Cheap enough to rebuild when tiles come and go. */
+/** Room to build one in, used again: what moves is put in a new one every frame. A part of the list is a stretch of `order`, and is put in order where it stands. */
+let order = new Int32Array(1024), spare = new Int32Array(1024), keyed = new Float64Array(1024); const lo = [0, 0, 0], hi = [0, 0, 0];
 export function buildTop(boxes: Box[], ids: number[], quant: Quant, nodeBase: number): Uint32Array {
-  const out: number[] = [];
-  let count = 0;
-  const q = (b: Box): number[] => [0, 1, 2].map((k) => {
-    const s = 65535 / quant.size[k]!;
-    const lo = Math.min(65535, Math.max(0, Math.floor((b.min[k]! - quant.min[k]!) * s - 0.5))), hi = Math.min(65535, Math.max(0, Math.ceil((b.max[k]! - quant.min[k]!) * s + 0.5)));
-    return (lo | (hi << 16)) >>> 0;
-  });
-  const union = (list: number[]): Box => {
-    const r = { min: [1e9, 1e9, 1e9], max: [-1e9, -1e9, -1e9] };
-    for (const i of list) for (let k = 0; k < 3; k++) { r.min[k] = Math.min(r.min[k]!, boxes[i]!.min[k]!); r.max[k] = Math.max(r.max[k]!, boxes[i]!.max[k]!); }
-    return r;
-  };
-  const link = (list: number[]): number => (list.length === 1 ? (LEAF | (1 << 26) | list[0]!) >>> 0 : visit(list));
-  const visit = (list: number[]): number => {
-    const me = count++;
+  const put = (to: Uint32Array, o: number): void => { for (let k = 0; k < 3; k++) { const s = 65535 / quant.size[k]!, a = Math.min(65535, Math.max(0, Math.floor((lo[k]! - quant.min[k]!) * s - 0.5))), b = Math.min(65535, Math.max(0, Math.ceil((hi[k]! - quant.min[k]!) * s + 0.5))); to[o + k] = (a | (b << 16)) >>> 0; } };
+  const union = (from: number, to: number): void => { for (let k = 0; k < 3; k++) { let a = 1e9, b = -1e9; for (let i = from; i < to; i++) { const x = boxes[order[i]!]!; a = Math.min(a, x.min[k]!); b = Math.max(b, x.max[k]!); } lo[k] = a; hi[k] = b; } };
+  const n = ids.length; if (n === 0) return new Uint32Array([65535, 65535, 65535, LEAF, 65535, 65535, 65535, LEAF]);
+  if (order.length < n) { order = new Int32Array(n * 2); spare = new Int32Array(n * 2); } if (keyed.length < boxes.length) keyed = new Float64Array(boxes.length * 2); for (let i = 0; i < n; i++) order[i] = ids[i]!;
+  if (n === 1) { union(0, 1); const one = new Uint32Array(8); put(one, 0); one[3] = (LEAF | (1 << 26) | ids[0]!) >>> 0; one[4] = one[5] = one[6] = 65535; one[7] = LEAF; return one; }
+  const out = new Uint32Array((n - 1) * 8); let count = 0;
+  const visit = (from: number, to: number): number => {
+    const me = count++; union(from, to); const x = hi[0]! - lo[0]!, y = hi[1]! - lo[1]!, z = hi[2]! - lo[2]!, a = x >= y && x >= z ? 0 : y >= z ? 1 : 2;
     // Tiles are far bigger than props: peel the big boxes off first, so a prop never widens under one.
-    const b = union(list), ext = [0, 1, 2].map((k) => b.max[k]! - b.min[k]!), a = ext.indexOf(Math.max(...ext));
-    const mid = (i: number): number => boxes[i]!.min[a]! + boxes[i]!.max[a]!;
-    const width = (i: number): number => Math.max(boxes[i]!.max[0]! - boxes[i]!.min[0]!, boxes[i]!.max[2]! - boxes[i]!.min[2]!);
-    const big = list.filter((i) => width(i) > 60), small = list.filter((i) => width(i) <= 60);
-    let L: number[], R: number[];
-    if (big.length && small.length) [L, R] = [big, small];
-    else { const s = [...list].sort((i, j) => mid(i) - mid(j)); const h = s.length >> 1; L = s.slice(0, h); R = s.slice(h); }
-    out.length = Math.max(out.length, count * 8);
-    [L, R].forEach((l, i) => { const bx = q(union(l)), k = link(l); out[me * 8 + i * 4] = bx[0]!; out[me * 8 + i * 4 + 1] = bx[1]!; out[me * 8 + i * 4 + 2] = bx[2]!; out[me * 8 + i * 4 + 3] = k & LEAF ? k : k + nodeBase; });
+    let big = 0, small = 0; for (let i = from; i < to; i++) { const b = boxes[order[i]!]!; if (Math.max(b.max[0]! - b.min[0]!, b.max[2]! - b.min[2]!) > 60) { order[from + big] = order[i]!; big++; } else spare[small++] = order[i]!; } for (let i = 0; i < small; i++) order[from + big + i] = spare[i]!;
+    let half = from + big; if (!big || !small) {
+      half = from + ((to - from) >> 1); for (let i = from; i < to; i++) { const b = boxes[order[i]!]!; keyed[order[i]!] = b.min[a]! + b.max[a]!; }
+      // Merged from pairs up: equals stay in the order they came in.
+      for (let w = 1; w < to - from; w *= 2) { for (let l = from; l < to; l += 2 * w) { const m = Math.min(to, l + w), r = Math.min(to, l + 2 * w); let i = l, j = m; for (let k = l; k < r; k++) spare[k] = i < m && (j >= r || keyed[order[i]!]! <= keyed[order[j]!]!) ? order[i++]! : order[j++]!; } for (let i = from; i < to; i++) order[i] = spare[i]!; }
+    }
+    for (let c = 0; c < 2; c++) { const f = c ? half : from, t = c ? to : half, o = me * 8 + c * 4; union(f, t); put(out, o); out[o + 3] = t - f === 1 ? (LEAF | (1 << 26) | order[f]!) >>> 0 : visit(f, t) + nodeBase; }
     return me;
   };
-  if (ids.length === 0) return new Uint32Array([65535, 65535, 65535, LEAF, 65535, 65535, 65535, LEAF]);
-  if (ids.length === 1) return new Uint32Array([...q(boxes[ids[0]!]!), (LEAF | (1 << 26) | ids[0]!) >>> 0, 65535, 65535, 65535, LEAF]);
-  visit(ids);
-  return Uint32Array.from(out);
+  visit(0, n); return out;
 }

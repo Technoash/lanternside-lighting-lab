@@ -36,7 +36,9 @@ export class Town {
   nameAt(x: number, z: number): string { const g = this.grid, i = Math.min(g.nx - 1, Math.max(0, Math.floor((x - g.x0) / g.size))), j = Math.min(g.nz - 1, Math.max(0, Math.floor((z - g.z0) / g.size))); return this.manifest.grid ? `${i}_${j}` : `${String.fromCharCode(65 + i)}${j + 1}`; }
   /** What is written on the signs. Only WebGPU can set it. */ readonly signs = new Signs(); readonly lettering = new THREE.Group();
   readonly root = new THREE.Group(); readonly glass = new THREE.Group();
-  readonly tiles = new Map<string, Loaded>();
+  readonly tiles = new Map<string, Loaded>(); /** Those with something to walk into, in the same order: every ray on the processor goes through them. */ private solid: { c: NonNullable<Loaded["collision"]>; panes: MeshBVH | null }[] = [];
+  private counted(): void { this.solid = []; for (const t of this.tiles.values()) if (t.collision) this.solid.push({ c: t.collision, panes: t.collision.panes }); }
+  /** Whether a box is further off along one side than a ray is long. */ private static beyond(b: THREE.Box3, o: THREE.Vector3, far: number): boolean { const f = far + 0.01; return b.min.x - o.x > f || o.x - b.max.x > f || b.min.z - o.z > f || o.z - b.max.z > f || b.min.y - o.y > f || o.y - b.max.y > f; }
   private readonly pending = new Set<string>(); private readonly workers: Worker[]; private next = 0; private readonly waiting = new Map<number, { done: (b: Built[]) => void; fail: (e: Error) => void }>(); private busy = 0;
   private readonly materials = new Map<string, { rays: THREE.Material; maps: THREE.Material }>(); readonly drawn = new Set<THREE.Mesh>();
   /** Where people can sit. */ readonly places: Place[] = []; protos: Proto[] = []; private readonly extras = new Map<string, ExtraBox[]>();
@@ -122,7 +124,7 @@ export class Town {
       if (b!.collision) { const c = b!.collision, g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(c.positions, 3)); g.setIndex(new THREE.BufferAttribute(c.index, 1)); const bvh = MeshBVH.deserialize({ roots: c.roots, index: c.index, indirectBuffer: c.order } as never, g, { setIndex: false } as never); const glass = b!.parts.filter((p) => isClearGlass(p.mat) && p.index.length); let panes: MeshBVH | null = null;
         if (glass.length) { const at = new Float32Array(glass.reduce((n, p) => n + p.index.length, 0) * 3); let i = 0; for (const p of glass) { const u = new Uint16Array(p.vertices.buffer, p.vertices.byteOffset); for (const v of p.index) for (let k = 0; k < 3; k++) at[i++] = b!.quant.min[k]! + (u[v * 8 + k]! / 65535) * b!.quant.size[k]!; } const pg = new THREE.BufferGeometry(); pg.setAttribute("position", new THREE.BufferAttribute(at, 3)); panes = new MeshBVH(pg); }
         collision = { bvh, panes, made: c.made, box: new THREE.Box3(new THREE.Vector3(...b!.quant.min), new THREE.Vector3(...b!.quant.min.map((v, k) => v + b!.quant.size[k]!))) }; }
-      this.tiles.set(spec.name, { spec, group, placed, collision, interiors, triangles }); this.root.add(group);
+      this.tiles.set(spec.name, { spec, group, placed, collision, interiors, triangles }); this.counted(); this.root.add(group);
       this.rays.setStatic(spec.name, [...(placed ? [{ structure: placed, matrix: new THREE.Matrix4() }] : []), ...this.protos.flatMap((p) => (p.placed ? p.at.filter((a) => a.tile === spec.name).map((a) => ({ structure: p.placed!, matrix: a.m })) : []))]);
       this.onChange(b!.quant.min, b!.quant.min.map((v, k) => v + b!.quant.size[k]!));
     } finally { this.pending.delete(spec.name); }
@@ -130,7 +132,7 @@ export class Town {
   private drop(name: string): void {
     const t = this.tiles.get(name); if (!t) return; this.root.remove(t.group); t.group.traverse((o) => { if (o instanceof THREE.Mesh) { this.drawn.delete(o); o.geometry.dispose(); } });
     for (const g of [...this.glass.children]) if (g.userData.tile === name) { this.glass.remove(g); (g as THREE.Mesh).geometry.dispose(); }
-    for (const m of this.lettering.children.filter((c) => c.userData.tile === name)) { this.lettering.remove(m); this.drawn.delete(m as THREE.Mesh); (m as THREE.Mesh).geometry.dispose(); } if (t.placed) this.rays.release(t.placed); this.rays.setStatic(name, null); this.tiles.delete(name);
+    for (const m of this.lettering.children.filter((c) => c.userData.tile === name)) { this.lettering.remove(m); this.drawn.delete(m as THREE.Mesh); (m as THREE.Mesh).geometry.dispose(); } if (t.placed) this.rays.release(t.placed); this.rays.setStatic(name, null); this.tiles.delete(name); this.counted();
   }
   private distance(s: TileSpec, p: THREE.Vector3): number { const dx = Math.max(s.min[0]! - p.x, 0, p.x - s.min[0]! - s.size[0]!), dz = Math.max(s.min[2]! - p.z, 0, p.z - s.min[2]! - s.size[2]!); return Math.hypot(dx, dz); }
   /** Ask for what is near, let go of what is far. */
@@ -158,11 +160,11 @@ export class Town {
     if (eye.distanceTo(this.at) < Math.max(4, eye.y * 0.04)) return; this.at.copy(eye); /* From the air a tree is seen from further off: no wall hides it. */ const up = Math.min(1, Math.max(0, (eye.y - 40) / 260)), more = 1 + 3 * up * up * (3 - 2 * up);
     for (const p of this.protos) for (const s of p.sets) { let n = 0; const to = s.to > 55 && p.radius > 0.9 ? s.to * more : s.to, from2 = s.from * s.from, to2 = to * to; for (const a of p.wild.length && s.from === 0 ? [...p.at, ...p.wild] : p.at) { if (n >= s.meshes[0]!.instanceMatrix.count) break; const d = a.p.distanceToSquared(eye); if (d < from2 || d >= ("tile" in a ? to2 : 4e4 /* one far off in the open shows that the plainer shape's crown floats over its trunk */)) continue; for (const mesh of s.meshes) mesh.setMatrixAt(n, this.m.multiplyMatrices(a.m, mesh.userData.fit as THREE.Matrix4)); n++; } for (const mesh of s.meshes) { mesh.count = n; mesh.visible = n > 0; mesh.instanceMatrix.needsUpdate = true; } }
   }
-  private readonly ray = new THREE.Ray();
+  private readonly ray = new THREE.Ray(); private readonly met = new THREE.Vector3();
   /** The nearest thing along a ray, through three-mesh-bvh on the CPU, and the material it is made of (surfaces.ts says what that means underfoot). */
   cast(o: THREE.Vector3, d: THREE.Vector3, far: number): { distance: number; normal: THREE.Vector3; mat: string } | null {
-    let best: { distance: number; normal: THREE.Vector3; mat: string } | null = null; const hit = new THREE.Vector3();
-    for (const t of this.tiles.values()) { if (!t.collision) continue; this.ray.set(o, d); if (!t.collision.box.containsPoint(o) && (!this.ray.intersectBox(t.collision.box, hit) || hit.distanceTo(o) > far)) continue; const h = t.collision.bvh.raycastFirst(this.ray, THREE.DoubleSide); if (h && h.distance < far && (!best || h.distance < best.distance)) best = { distance: h.distance, normal: h.face!.normal.clone(), mat: t.collision.made.find((m) => h.faceIndex! < m.end)?.mat ?? "" }; }
+    let best: { distance: number; normal: THREE.Vector3; mat: string } | null = null; const hit = this.met;
+    for (const { c } of this.solid) { if (Town.beyond(c.box, o, far)) continue; this.ray.set(o, d); if (!c.box.containsPoint(o) && (!this.ray.intersectBox(c.box, hit) || hit.distanceTo(o) > far)) continue; const h = c.bvh.raycastFirst(this.ray, THREE.DoubleSide); if (h && h.distance < far && (!best || h.distance < best.distance)) best = { distance: h.distance, normal: h.face!.normal.clone(), mat: c.made.find((m) => h.faceIndex! < m.end)?.mat ?? "" }; }
     return best;
   }
   /** What there is to wade and swim in. */ waters: Waters | null = null;
@@ -172,7 +174,7 @@ export class Town {
   private readonly o = new THREE.Vector3();
   get props(): Proto[] { return this.protos; } /** The same town for hands and feet: every surface as it is drawn. */ readonly touch = new Touch(this);
   pane(o: THREE.Vector3, d: THREE.Vector3, far: number): { distance: number; normal: THREE.Vector3 } | null { let best: { distance: number; normal: THREE.Vector3 } | null = null;
-    for (const t of this.tiles.values()) { const g = t.collision?.panes; if (!g) continue; this.ray.set(o, d); if (!t.collision!.box.containsPoint(o) && !this.ray.intersectsBox(t.collision!.box)) continue; const h = g.raycastFirst(this.ray, THREE.DoubleSide); if (h && h.distance < far && (!best || h.distance < best.distance)) best = { distance: h.distance, normal: h.face!.normal.clone() }; } return best;
+    for (const { c, panes: g } of this.solid) { if (!g || Town.beyond(c.box, o, far)) continue; this.ray.set(o, d); if (!c.box.containsPoint(o) && !this.ray.intersectsBox(c.box)) continue; const h = g.raycastFirst(this.ray, THREE.DoubleSide); if (h && h.distance < far && (!best || h.distance < best.distance)) best = { distance: h.distance, normal: h.face!.normal.clone() }; } return best;
   }
   /** Has the ground here come, if there is any? */
   here(x: number, z: number): boolean { const n = this.nameAt(x, z); return this.tiles.has(n) || !(this.names ??= new Set(this.manifest.tiles.map((t) => t.name))).has(n); } private names: Set<string> | undefined;
@@ -191,7 +193,7 @@ export class Town {
   }
   private readonly nearest = { point: new THREE.Vector3(), distance: 0, faceIndex: 0 };
   /** The nearest point of the town within `r` of a place, or null. A railing is mostly gaps: rays go between its bars, and this does not. */
-  near(o: THREE.Vector3, r: number, out: THREE.Vector3): THREE.Vector3 | null { let far = r, met = false; for (const t of this.tiles.values()) { const c = t.collision; if (!c || c.box.distanceToPoint(o) > far) continue; for (const g of [c.bvh, c.panes]) { const h = g?.closestPointToPoint(o, this.nearest, 0, far); if (h && h.distance < far) { far = h.distance; out.copy(h.point); met = true; } } } return met ? out : null; }
+  near(o: THREE.Vector3, r: number, out: THREE.Vector3): THREE.Vector3 | null { let far = r, met = false; for (const { c } of this.solid) { if (c.box.distanceToPoint(o) > far) continue; for (const g of [c.bvh, c.panes]) { const h = g?.closestPointToPoint(o, this.nearest, 0, far); if (h && h.distance < far) { far = h.distance; out.copy(h.point); met = true; } } } return met ? out : null; }
   /** How far to a wall or a window, and nothing that could be moved. */
   wall(o: THREE.Vector3, d: THREE.Vector3, far: number): number | null { return (this.cast(o, d, far) ?? this.pane(o, d, far))?.distance ?? null; }
   /** The nearest thing a body can't pass: the town, its glass, street furniture, cars, and people other than `me`. For a camera, only what is standing still and is wider than a post, or each one going by would push it about. */

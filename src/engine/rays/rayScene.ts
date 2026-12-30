@@ -87,14 +87,15 @@ export class RayScene {
     this.nodes.write(1, n); this.instances.write(MAX_MOVERS / INSTANCES_PER_ROW, data); this.staticBox = list.length ? around(list.map((g) => g.box)) : { min: [...this.world.min], max: [...this.world.min] };
   }
   private readonly moverRow = new Float32Array(MAX_MOVERS * 16);
+  /** Used again every frame, and by nobody outside updateMovers. */ private readonly boxes: Box[] = []; private readonly moverBoxes: Box[] = []; private readonly moverIds: number[] = []; private readonly all: Box = { min: [0, 0, 0], max: [0, 0, 0] };
   private readonly rootRow = new Uint32Array(WIDTH * 4);
   /** What moves, whole, every frame. */
   updateMovers(list: Instance[]): void {
-    const boxes = list.slice(0, MAX_MOVERS).map((it, i) => writeInstance(this.moverRow, i, it));
-    const all = boxes.reduce<Box>((a, b) => ({ min: a.min.map((v, k) => Math.min(v, b.min[k]!)), max: a.max.map((v, k) => Math.max(v, b.max[k]!)) }), { min: [1e9, 1e9, 1e9], max: [-1e9, -1e9, -1e9] });
+    const n = Math.min(list.length, MAX_MOVERS), boxes = this.moverBoxes; boxes.length = this.moverIds.length = n; const all = emptied(this.all);
+    for (let i = 0; i < n; i++) { const b = (boxes[i] = writeInstance(this.moverRow, i, list[i]!, (this.boxes[i] ??= { min: [0, 0, 0], max: [0, 0, 0] }))); this.moverIds[i] = i; for (let k = 0; k < 3; k++) { all.min[k] = Math.min(all.min[k]!, b.min[k]!); all.max[k] = Math.max(all.max[k]!, b.max[k]!); } }
     // The root's two children are the static tree and the movers'.
     const pair = buildTop([this.staticBox, boxes.length ? all : { min: [...this.world.min], max: [...this.world.min] }], [0, 1], this.world, 0);
-    const movers = buildTop(boxes, boxes.map((_, i) => i), this.world, 1);
+    const movers = buildTop(boxes, this.moverIds, this.world, 1);
     const row = this.rootRow; row.fill(0); row.set(pair.subarray(0, 8)); 
     // buildTop sorts by axis: put each child's box with its own tree again.
     for (let c = 0; c < 2; c++) { const which = row[c * 4 + 3]! & 0x03ffffff; row[c * 4 + 3] = which === 0 ? NODES_PER_ROW : 1; }
@@ -109,14 +110,16 @@ export function offsetTriangles(n: Uint32Array, count: number, base: number): vo
   for (let i = 3; i < count * 8; i += 4) { const l = n[i]!; if (l & 0x80000000 && (l >>> 26) & 31) n[i] = ((l & 0xfc000000) | ((l & 0x03ffffff) * 3 + base)) >>> 0; }
 }
 const M = new THREE.Matrix4(), C = new THREE.Vector3();
-export function writeInstance(out: Float32Array, i: number, it: Instance): Box {
+function emptied(b: Box): Box { for (let k = 0; k < 3; k++) { b.min[k] = 1e9; b.max[k] = -1e9; } return b; }
+/** `into`: a box to use again for the answer. */
+export function writeInstance(out: Float32Array, i: number, it: Instance, into: Box = { min: [0, 0, 0], max: [0, 0, 0] }): Box {
   const { min, size } = it.structure.quant, e = M.copy(it.matrix).invert().elements, o = i * 16;
   for (let r = 0; r < 3; r++) { const s = 65535 / size[r]!; out[o + r * 4] = e[r]! * s; out[o + r * 4 + 1] = e[4 + r]! * s; out[o + r * 4 + 2] = e[8 + r]! * s; out[o + r * 4 + 3] = (e[12 + r]! - min[r]!) * s; }
   out[o + 12] = it.structure.root; out[o + 13] = it.colour ?? 0; out[o + 14] = it.within ?? 0;
-  const b: Box = { min: [1e9, 1e9, 1e9], max: [-1e9, -1e9, -1e9] };
+  const b = emptied(into);
   for (let c = 0; c < 8; c++) {
     C.set(min[0]! + (c & 1 ? size[0]! : 0), min[1]! + (c & 2 ? size[1]! : 0), min[2]! + (c & 4 ? size[2]! : 0)).applyMatrix4(it.matrix);
-    C.toArray().forEach((v, k) => { b.min[k] = Math.min(b.min[k]!, v); b.max[k] = Math.max(b.max[k]!, v); });
+    for (let k = 0; k < 3; k++) { const v = C.getComponent(k); b.min[k] = Math.min(b.min[k]!, v); b.max[k] = Math.max(b.max[k]!, v); }
   }
   return b;
 }
