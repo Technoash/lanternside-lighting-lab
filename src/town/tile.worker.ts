@@ -22,12 +22,14 @@ async function cacheGet<T>(key: string): Promise<T | undefined> {
 }
 async function cachePut(key: string, value: unknown): Promise<void> { const d = await open(); if (!d) return; try { d.transaction("s", "readwrite").objectStore("s").put(value, key); } catch { /* full or refused: the next visit builds again */ } }
 
-function decode(bytes: Uint8Array, spec: PackSpec): Part[] {
+/** A made world (`closed`) has no beach: what its buildings call sand is the sandstone they are trimmed with, their stairs too. */
+const STONE = "stone.cut";
+function decode(bytes: Uint8Array, spec: PackSpec, made = false): Part[] {
   return spec.meshes.map((m) => {
     const vertices = new Uint8Array(m.v[2] * STRIDE), index = new Uint32Array(m.i[2]);
     MeshoptDecoder.decodeVertexBuffer(vertices, m.v[2], STRIDE, bytes.subarray(m.v[0], m.v[0] + m.v[1]));
     MeshoptDecoder.decodeIndexBuffer(new Uint8Array(index.buffer), m.i[2], 4, bytes.subarray(m.i[0], m.i[0] + m.i[1]));
-    return { mat: m.mat, layer: m.layer, vertices, index };
+    return { mat: made && m.mat === "sand" ? STONE : m.mat, layer: m.layer, vertices, index };
   });
 }
 /** Along the end of the town the ground may stand up in a bank, to be met by land beyond. Out at sea there is none, and it would be a wall in the water: there it stays as low as the bed just inside it. */
@@ -104,7 +106,7 @@ self.onmessage = async (e: MessageEvent<Request>) => {
     const kept = packs.length ? await cacheGet<(Kept | null)[]>(cacheKey) : undefined;
     const keep: (Kept | null)[] = [], out: Built[] = [];
     packs.forEach(({ spec, rays, leafy }, k) => {
-      const parts = decode(bytes, spec); if (ends) drowned(parts, spec, ends);
+      const parts = decode(bytes, spec, closed); if (ends) drowned(parts, spec, ends);
       // Before anything else is made of it, and only for the town itself: a prop has no ground.
       const sewn = collide && rays && !closed ? (kept?.[k]?.hems ?? hems(parts, spec, cell)) : []; hemmed(parts, sewn);
       const own = extra?.length ? addBoxes(parts, spec, extra) : { min: spec.min, size: spec.size }, quant = leafy ? (feathered(parts, own), leafOut(parts, own, leafy === "far")) : own;

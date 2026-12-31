@@ -1,0 +1,4 @@
+// What a foot hears and a print shows, by the name of what is trodden on: stone with sand in its name is stone.
+import assert from "node:assert/strict"; import { test } from "node:test"; import { specOf } from "../src/town/materials.js"; import { footOf, tyreOf } from "../src/town/surfaces.js";
+test("cut sandstone is stone underfoot; a beach is sand", () => { for (const m of ["stone.cut", "sandstone", "facade.sandstone", "sandblasted_stone"]) { assert.equal(footOf(m), "rock", m); assert.equal(tyreOf(m), "concrete", m); } for (const m of ["sand", "open-space.sand", "beach"]) { assert.equal(footOf(m), "sand", m); assert.equal(tyreOf(m), "sand", m); } });
+test("and it is drawn as stone: not with sand's grain", () => { assert.notDeepEqual(specOf("stone.cut"), specOf("sand")); assert.ok(specOf("stone.cut").metres >= 3); });

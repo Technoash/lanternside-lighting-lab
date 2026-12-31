@@ -16,12 +16,12 @@ export const GRIP: Record<Tyre, Grip> = {
   mud: { mu: 0.38, slide: 0.36, drag: 0.09, rough: 0.6, loose: 0.7, squeal: 0 }, snow: { mu: 0.24, slide: 0.18, drag: 0.02, rough: 0.3, loose: 0.4, squeal: 0 },
 };
 const FEET: readonly (readonly [RegExp, Foot])[] = [
-  [/ctiles|ceiling/, "plaster"], [/slate|tile|ceramic/, "ceramic"], [/leaves|foliage|hedge|frond/, "foliage"], [/bark/, "bark"], [/brick/, "brick"], [/grass|lawn|verge|turf|land/, "grass"], [/gravel|shingle/, "gravel"], [/sand|beach/, "sand"], [/soil|dirt|earth/, "dirt"], [/mud/, "mud"], [/snow/, "snow"], [/asphalt|tarmac|lines|marking/, "asphalt"],
+  [/ctiles|ceiling/, "plaster"], [/slate|tile|ceramic/, "ceramic"], [/leaves|foliage|hedge|frond/, "foliage"], [/bark/, "bark"], [/brick/, "brick"], [/grass|lawn|verge|turf|land/, "grass"], [/gravel|shingle/, "gravel"], [/sand(?!stone|blast)|beach/, "sand"], [/soil|dirt|earth/, "dirt"], [/mud/, "mud"], [/snow/, "snow"], [/asphalt|tarmac|lines|marking/, "asphalt"],
   [/setts|cobble|rock|stone/, "rock"], [/carpet|(^|_)rug/, "carpet"], [/cloth|fabric/, "cloth"], [/wood|timber|deck|plank/, "wood"], [/corrugated|sheeting|paint/, "paintedmetal"], [/metal|steel|grat|beacon/, "metal"], [/glass|window|lens|glow/, "glass"], [/water/, "water"], [/plaster|cladding|signage/, "plaster"], [/concrete|paving|slab|flag|kerb|roof|mall\.flat/, "concrete"],
 ];
 /** First match wins, as in the game: see PATTERNS in its own list. */
 const TYRES: readonly (readonly [RegExp, Tyre])[] = [
-  [/kerb|curb/, "kerb"], [/sett|cobble|brick/, "setts"], [/flag|paving|slab|slate|tile|roof|ceramic|plaster/, "flags"], [/(worn|patch|old).*(asphalt|tarmac)/, "asphaltWorn"], [/asphalt|tarmac|road$|lines|marking/, "asphalt"], [/gravel|shingle/, "gravel"], [/sand|beach/, "sand"], [/concrete|rock|stone/, "concrete"], [/mud|water/, "mud"],
+  [/kerb|curb/, "kerb"], [/sett|cobble|brick/, "setts"], [/flag|paving|slab|slate|tile|roof|ceramic|plaster/, "flags"], [/(worn|patch|old).*(asphalt|tarmac)/, "asphaltWorn"], [/asphalt|tarmac|road$|lines|marking/, "asphalt"], [/gravel|shingle/, "gravel"], [/sand(?!stone|blast)|beach/, "sand"], [/concrete|rock|stone/, "concrete"], [/mud|water/, "mud"],
   [/grass|lawn|verge|turf|land|foliage|frond|leaves|hedge|cloth|fabric/, "grass"], [/dirt|earth|soil|bark/, "dirt"], [/snow/, "snow"], [/wood|timber|deck|plank/, "decking"], [/metal|steel|corrugated|sheeting|grat|beacon/, "metal"], [/glass|window|lens|glow|cladding|ceiling|signage|mall\.flat/, "flags"], [/paint/, "asphalt"],
 ];
 /** Most telling first: the last two words after any family's name, all of what follows it, then the whole. */
