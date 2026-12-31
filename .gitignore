@@ -17,3 +17,6 @@ public/v3-market/
 public/v3-baths/
 public/v3-parking/
 public/v3-train/
+runs/
+lab/mine/
+lab/panel.json

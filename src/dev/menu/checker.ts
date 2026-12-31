@@ -1,0 +1,12 @@
+// Asks the worker that checks scripts. It is started the first time something is to be checked, and handed the types of this very game.
+import type { Compiled, Fault } from "../../../tools/lab/core.mjs"; import { asks } from "../../../tools/lab/core.mjs"; import type { Lab } from "../open.js"; import type { Text } from "./keeper.js";
+export class Checking {
+  private w: Worker | null = null; private n = 1; private readonly waiting = new Map<number, { ok: (r: never) => void; no: (e: Error) => void }>();
+  constructor(private readonly lab: Lab) {}
+  private ask<T>(a: object): Promise<T> { if (!this.w) { this.w = new Worker(new URL("./check.worker.ts", import.meta.url), { type: "module" }); this.w.onmessage = (e: MessageEvent<{ id: number; r?: unknown; bad?: string }>) => { const w = this.waiting.get(e.data.id); this.waiting.delete(e.data.id); if (e.data.bad !== undefined) w?.no(new Error(e.data.bad)); else w?.ok(e.data.r as never); }; this.w.onerror = (e) => { for (const w of this.waiting.values()) w.no(new Error(`the type check broke: ${(e as ErrorEvent).message ?? "no reason given"}`)); this.waiting.clear(); this.w = null; }; void this.ask({ do: "types", text: this.lab.types() }); } const id = this.n++; return new Promise((ok, no) => { this.waiting.set(id, { ok: ok as never, no }); this.w!.postMessage({ id, ...a }); }); }
+  /** Everything a script needs, by name, from those there are. One's own go before the lab's. */
+  static together(main: string, text: string, all: readonly Text[]): Record<string, string> { const o: Record<string, string> = { [main]: text }, add = (t: string): void => { for (const n of asks(t)) if (o[n] === undefined) { const hit = all.find((s) => s.name === `${n}.ts` && s.whose === "yours") ?? all.find((s) => s.name === `${n}.ts` && s.whose === "shared") ?? all.find((s) => s.name === `${n}.ts`); if (hit) { o[n] = hit.text; add(hit.text); } } }; add(text); return o; }
+  sources(main: string, texts: Record<string, string>): Promise<Compiled> { return this.ask({ do: "sources", main, texts }); } condition(src: string, event?: string): Promise<Fault[]> { return this.ask({ do: "condition", src, ...(event && { event }) }); }
+  /** Only the lab's own rules: the editor finds the rest itself. */ rules(name: string, texts: Record<string, string>): Promise<Fault[]> { return this.ask({ do: "rules", name, texts }); } tidy(text: string): Promise<string> { return this.ask({ do: "tidy", text }); }
+  close(): void { this.w?.terminate(); this.w = null; }
+}

@@ -1,6 +1,6 @@
 // The person maker: a panel to make somebody else of either of the two, and a small way in for scripts (proto.maker).
 // Whoever is saved stays in this browser; nothing is sent anywhere, and the text of a person holds no name.
-import type { GpuFrame } from "../engine/gpu/gpuFrame.js";
+import type { Card } from "../engine/gpu/none.js";
 import { FOLK_ROWS } from "../engine/gpu/folk.wgsl.js";
 import { CONTROLS, copy, fresh, GROUPS, plain, put, read, surprise, write, type Folk } from "../town/folk/describe.js";
 import { built } from "../town/folk/build.js";
@@ -15,7 +15,7 @@ const LATER: Record<string, string> = { "Hair colour": "Its cut is chosen above.
 export class Maker {
   readonly folk: Folk[] = [fresh("f"), fresh("m")]; private readonly past: string[][] = [[], []]; private readonly boxes: HTMLElement[] = []; private busy = false; private next: { k: number; seen: boolean } | null = null; private later = 0;
   readonly read = read; readonly write = write; readonly surprise = surprise; readonly fresh = fresh;
-  constructor(private readonly people: Person[], private readonly gpu: GpuFrame, /** The bodies and the hair, sent to the card again. */ private readonly send: () => Promise<void>, private readonly note: (t: string) => void, private readonly view: (k: number, from: "front" | "side") => void, private readonly smile: (k: number) => void) {}
+  constructor(private readonly people: Person[], private readonly gpu: Card, /** The bodies and the hair, sent to the card again. */ private readonly send: () => Promise<void>, private readonly note: (t: string) => void, private readonly view: (k: number, from: "front" | "side") => void, private readonly smile: (k: number) => void) {}
   /** Make one of the two into somebody. `seen`: by the rays too, which takes longer; without it only for the next moment. */
   async be(k: number, f: Folk, seen = true): Promise<void> {
     const p = this.people[k]!; if (f.sex !== p.sex) throw new Error("that person is made from the other body"); this.folk[k] = f; const by = (p.by ??= await Shaper.load(SHAPES)); by.from = BUILDS; if (built(f)) await by.builds();

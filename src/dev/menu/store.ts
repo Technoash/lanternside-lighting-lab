@@ -1,0 +1,22 @@
+// What the menu remembers: whether it is open, what is pinned and where, and layouts by name. Kept in the browser, so it is there again tomorrow.
+export interface Pin { id: string; /** Which view it is, of those in views.ts. */ view: string; /** What that view shows. */ at: Record<string, unknown>; x: number; y: number; w: number; h: number; /** How solid it is, 0.2 to 1. */ solid?: number }
+export interface Picked { x: number; y: number; hit: Record<string, unknown> }
+export interface State { open: boolean; /** Everything is out of sight, pins too. */ hidden: boolean; page: string; /** The one thing that is looked at: `lifts.th_a`. */ thing: string | null; /** Which script is open on the Scripts page, and which in the editor. */ script: string; edit: string; words: string; pins: Pin[]; layouts: Record<string, Pin[]>; layout: string; box: { x: number; y: number; w: number; h: number }; picked: Picked | null; held: boolean; stop: Record<string, unknown> | null; driving: string; says: string; lines: { q: string; a: string; ok: boolean }[] }
+const KEPT = ["page", "pins", "layouts", "layout", "box"] as const, KEY = "lab.menu";
+export class Store {
+  state: State = { open: false, hidden: false, page: "now", thing: null, script: "", edit: "", words: "", pins: [], layouts: {}, layout: "", box: { x: -1, y: 12, w: 520, h: 620 }, picked: null, held: false, stop: null, driving: "", says: "", lines: [] }; private readonly ears = new Set<() => void>(); private n = 1; private hush: ReturnType<typeof setTimeout> | null = null;
+  constructor() { try { const s = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<State>; for (const k of KEPT) if (s[k] !== undefined && typeof s[k] === typeof this.state[k]) (this.state as unknown as Record<string, unknown>)[k] = s[k]; } catch { /* Nothing kept, or it can't be read: begin anew. */ } this.n = 1 + Math.max(0, ...this.state.pins.map((p) => Number(p.id.slice(1)) || 0)); }
+  hear = (f: () => void): (() => void) => { this.ears.add(f); return () => void this.ears.delete(f); }; get = (): State => this.state;
+  set(s: Partial<State>): void { let same = true; for (const [k, v] of Object.entries(s)) if ((this.state as unknown as Record<string, unknown>)[k] !== v) same = false; if (same) return; this.state = { ...this.state, ...s }; if (KEPT.some((k) => k in s)) try { localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(KEPT.map((k) => [k, this.state[k]])))); } catch { /* A private window keeps nothing. */ } for (const f of [...this.ears]) f(); }
+  /** A short line at the foot of the menu. */ say(says: string): void { this.set({ says }); if (this.hush) clearTimeout(this.hush); this.hush = setTimeout(() => this.set({ says: "" }), 5000); (this.hush as unknown as { unref?: () => void }).unref?.(); }
+  /** Put something on the screen, where there is room. The same thing twice is one pin. */
+  pin(view: string, at: Record<string, unknown>, w: number, h: number): Pin {
+    const had = this.state.pins.find((p) => p.view === view && JSON.stringify(p.at) === JSON.stringify(at)); if (had) { this.say("That is on the screen already"); return had; }
+    const { pins, box, open } = this.state, W = innerWidth, H = innerHeight, bx = box.x < 0 ? W - box.w - 12 : box.x, over = (x: number, y: number): boolean => [...pins, ...(open ? [{ ...box, x: bx }] : [])].some((q) => x < q.x + q.w + 6 && q.x < x + w + 6 && y < q.y + q.h + 6 && q.y < y + h + 6); let x = 90, y = 12; found: for (x = 90; x < W - w - 8; x += 24) for (y = 12; y < H - h - 8; y += 24) if (!over(x, y)) break found; if (x >= W - w - 8) { x = 90 + (pins.length % 8) * 22; y = 12 + (pins.length % 8) * 22; }
+    const p: Pin = { id: `p${this.n++}`, view, at, x, y, w, h }; this.set({ pins: [...pins, p] }); return p;
+  }
+  change(id: string, to: Partial<Pin>): void { this.set({ pins: this.state.pins.map((p) => (p.id === id ? { ...p, ...to } : p)) }); }
+  drop(id: string): void { this.set({ pins: this.state.pins.filter((p) => p.id !== id) }); }
+  has(view: string, at: Record<string, unknown>): Pin | undefined { const k = JSON.stringify(at); return this.state.pins.find((p) => p.view === view && JSON.stringify(p.at) === k); }
+  keep(name: string): void { this.set({ layouts: { ...this.state.layouts, [name]: this.state.pins }, layout: name }); } load(name: string): void { const l = this.state.layouts[name]; if (l) this.set({ pins: l.map((p) => ({ ...p })), layout: name }); this.n = 1 + Math.max(this.n, ...this.state.pins.map((p) => Number(p.id.slice(1)) || 0)); }
+}

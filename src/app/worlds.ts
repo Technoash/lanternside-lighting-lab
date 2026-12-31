@@ -1,3 +1,4 @@
+import { host } from "../dev/host.js";
 import type { Hold } from "../town/stance.js";
 import type { Sit } from "./seated.js";
 // The towns the lab can stand in, and where to stand in each. Which one is loaded is in the address (#its id).
@@ -30,5 +31,7 @@ const SCENES: World = { id: "scenes", name: "Scenes", folder: "scenes", people: 
   "Back of a car": { eye: [598.80, 1.16, 130.74], yaw: 1.80, pitch: -0.12, lens: 18, hour: 11, weather: "dry", clouds: 0.5, wind: 0.5, people: [[597.94, 131.0, 3.14], [592.4, 126.6, 0.6]], sit: [{ car: [-0.36, 1.0], lean: 0.22, ahead: 0.50, turn: -0.14, look: -0.55, slump: 0.3, side: -0.03, step: 0.09, hands: [0.5, 0.66] }, null], wear: ["wear-breeze.3.2", "wear-warm.1.2"], groom: ["ponytail", "crop"], shoes: ["sandals", "shoes"], car: [598.3, 130, 598.3, 140] },
   "White room": { eye: [459.9, 1.45, 42.1], yaw: 0.02, pitch: -0.12, lens: 26, hour: 9.6, weather: "dry", clouds: 0.9, wind: 0.4, people: [[459.52, 38.27, 0.12], [460.12, 38.27, -0.1]], sit: [{ soft: 0.03, lean: 0.24, ahead: 0.52, turn: 0.32, look: 0.55, slump: 0.3, side: 0.04, step: 0.12, hands: [0.5, 0.72] }, { soft: 0.03, lean: 0.3, ahead: 0.60, apart: 0.17, turn: -0.10, look: -0.5, slump: 0.42, side: -0.07, step: -0.17, knees: 0.5, hands: [0.48, 0.74] }], wear: ["wear-stroll.1.0", "wear-weekday.0.1"], groom: ["bun", "crop"], shoes: ["sandals", "clogs"] },
 } };
-export const WORLDS: World[] = [...(MINE.length && !location.hash.includes("lanternside") ? MINE : SAMPLE), SCENES];
+/** Found on this machine by whoever started the game (dev/host.ts): made worlds say for themselves where everything stands. */
+const FOUND: World[] = (host?.worlds ?? []).map((f) => ({ id: f, name: f, folder: f, people: [], car: [0, 0, 0, 1], rooms: {}, streets: {}, air: [0, 60, 0, 0, -0.4], sea: 1500, tests: [] }));
+export const WORLDS: World[] = [...(MINE.length && !location.hash.includes("lanternside") ? MINE : SAMPLE), SCENES, ...FOUND.filter((w) => ![...MINE, ...SAMPLE, SCENES].some((x) => x.id === w.id))];
 export const world = (): World => WORLDS.find((w) => w.id === location.hash.slice(1).split("&")[0]) ?? WORLDS[0]!;
