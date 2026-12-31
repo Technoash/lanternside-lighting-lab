@@ -11,14 +11,16 @@
 /**
  * The share of a building's panes lit at each hour, relative to the share at
  * 21:00 (which is its occupancy, G): one row per class, 25 values for 00..24.
+ * Between the morning and the evening a row is level: a share that wavers has windows
+ * go on and off all day, for no reason anybody could see.
  * Measured against nothing but a city at night; tuned by eye.
  */
 // prettier-ignore
 const PROFILES = {
   //            0     1     2     3     4     5     6     7     8     9    10    11    12    13    14    15    16    17    18    19    20    21    22    23    24
-  home:       [0.5,  0.3,  0.15, 0.07, 0.06, 0.09, 0.28, 0.45, 0.3,  0.12, 0.1,  0.1,  0.12, 0.12, 0.1,  0.12, 0.18, 0.32, 0.55, 0.82, 0.96, 1,    0.92, 0.72, 0.5],
+  home:       [0.5,  0.3,  0.15, 0.07, 0.06, 0.09, 0.28, 0.45, 0.25, 0.1,  0.1,  0.1,  0.1,  0.1,  0.1,  0.1,  0.1,  0.14, 0.5,  0.82, 0.96, 1,    0.92, 0.72, 0.5],
   commerce:   [0.25, 0.25, 0.25, 0.25, 0.25, 0.25, 0.3,  0.6,  0.95, 1,    1,    1,    1,    1,    1,    1,    1,    1,    1,    1,    1,    1,    0.6,  0.35, 0.25],
-  office:     [0.25, 0.22, 0.2,  0.2,  0.2,  0.25, 0.6,  1.6,  2.7,  3,    3,    3,    2.9,  3,    3,    3,    3,    2.8,  2.2,  1.4,  1.1,  1,    0.75, 0.4,  0.25],
+  office:     [0.25, 0.22, 0.2,  0.2,  0.2,  0.25, 0.6,  1.6,  2.7,  3,    3,    3,    3,    3,    3,    3,    3,    2.8,  2.2,  1.4,  1.1,  1,    0.75, 0.4,  0.25],
 } as const;
 
 export type OccupancyClass = keyof typeof PROFILES | "vacant";
@@ -87,6 +89,8 @@ export function glowKindOf(b: number): GlowKind {
 
 /** Street lamps switch on between these sun elevations, in degrees, by their random: a few minutes of a dusk. */
 export const STREET_ON: readonly [number, number] = [-1, 3];
+/** A room with a window wants its lamps once the sun is as low as this, degrees: some rooms sooner than others. */
+export const ROOM_ON: readonly [number, number] = [6, 12];
 /** Elevation over which a lamp warms up once switched, degrees: a sodium lamp's few minutes. */
 export const WARM_UP = 0.8;
 
@@ -115,9 +119,13 @@ export function lampLevel(kind: GlowKind, random: number, sunElevation: number, 
   switch (kind) {
     case "shade":
     case "down": {
-      // A home: on from late afternoon (16:00 to 17:30) to bedtime (22:30 to 00:30) and from 06:30 to 08:30; by day in half the rooms; in one of twelve all night.
-      const evening = late > 4 + 1.5 * fract(random * 9.7) && late < 10.5 + 2 * fract(random * 3.7), morning = hour > 6.5 && hour < 8.5;
-      return evening || morning || (hour >= 8.5 && late <= 5.5 ? random < 0.5 : fract(random * 23.3) < 0.08) ? 1 : 0;
+      // A home. Everybody is up between 06:30 and a bedtime of their own (22:30 to 00:30); in one of twelve a lamp burns all night.
+      // Below half (roomlamps.ts) daylight does not get into the room, so it wants its lamps for as long as they are up.
+      // From half on it has a window: its lamps are for when the sun is too low for it, once in the morning and once in the
+      // evening, and not between.
+      const up = (hour >= 6.5 && hour < 12) || late < 10.5 + 2 * fract(random * 3.7);
+      const own = fract(random * 2), dim = random < 0.5 || sunElevation < ROOM_ON[0] + (ROOM_ON[1] - ROOM_ON[0]) * own;
+      return (up ? dim : fract(random * 23.3) < 0.08) ? 1 : 0;
     }
     default: // The other lamps of lamps.ts
     case "street":

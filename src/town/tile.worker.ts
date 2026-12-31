@@ -5,6 +5,7 @@ import { MeshoptDecoder } from "meshoptimizer";
 import { buildStructure, pack565, type Quant, type Structure } from "../engine/rays/format.js";
 import { hemmed, hems, type Hem } from "./hems.js";
 import { feathered, leafOut, regrow, squared, thinned } from "./leaves.js";
+import { relight, reprop } from "./roomlamps.js";
 import { CLASS, isClearGlass, isDecal, isWorn, specOf } from "./materials.js";
 import { GOODS } from "../engine/gpu/goods.js";
 import { GOODS_LIT, GOODS_PRINT, LIT_DATA, SIGN_LIT } from "../engine/gpu/goods.wgsl.js";
@@ -95,18 +96,20 @@ function unpacked(p: Part): NonNullable<Part["shown"]> {
   let leafUv: Float32Array | null = null; if (specOf(p.mat).class === CLASS.leaf) { leafUv = new Float32Array(n * 2); for (let v = 0; v < n; v++) { leafUv[v * 2] = i16[v * 8 + 6]! / 1024; leafUv[v * 2 + 1] = i16[v * 8 + 7]! / 1024; } }
   return { normal, tint, leafUv, min, max };
 }
+/** What the lamps are told, in a few letters: what is kept is of them too. */
+const told = (lamps: Request["lamps"], reds: number[]): string => { if (!lamps?.length && !reds.some(Boolean)) return ""; let h = 7; for (const l of [...(lamps ?? []), reds]) for (const v of l) h = (Math.imul(h, 31) + Math.round(v * 100)) | 0; return `:lamps${h >>> 0}`; };
 type Kept = { structure: Structure; roots: ArrayBuffer[]; order: Uint32Array; hems: Hem[] };
 self.onmessage = async (e: MessageEvent<Request>) => {
-  const { id, url, key, packs, extra, collide, ends, cell, closed } = e.data;
+  const { id, url, key, packs, extra, collide, ends, cell, closed, lamps } = e.data;
   try {
     await MeshoptDecoder.ready;
     const res = await fetch(url); if (!res.ok) throw new Error(`${url}: ${res.status}`);
     const bytes = new Uint8Array(await res.arrayBuffer());
-    const cacheKey = `${FORMAT}:${key}:${extra ? JSON.stringify(extra) : ""}`;
+    const cacheKey = `${FORMAT}:${key}:${extra ? JSON.stringify(extra) : ""}${told(lamps, packs.map((p) => p.red ?? 0))}`;
     const kept = packs.length ? await cacheGet<(Kept | null)[]>(cacheKey) : undefined;
     const keep: (Kept | null)[] = [], out: Built[] = [];
-    packs.forEach(({ spec, rays, leafy }, k) => {
-      const parts = decode(bytes, spec, closed); if (ends) drowned(parts, spec, ends);
+    packs.forEach(({ spec, rays, leafy, red }, k) => {
+      const parts = decode(bytes, spec, closed); if (lamps) relight(parts, spec, lamps); if (red !== undefined) reprop(parts, red); if (ends) drowned(parts, spec, ends);
       // Before anything else is made of it, and only for the town itself: a prop has no ground.
       const sewn = collide && rays && !closed ? (kept?.[k]?.hems ?? hems(parts, spec, cell)) : []; hemmed(parts, sewn);
       const own = extra?.length ? addBoxes(parts, spec, extra) : { min: spec.min, size: spec.size }, quant = leafy ? (feathered(parts, own), leafOut(parts, own, leafy === "far")) : own;
