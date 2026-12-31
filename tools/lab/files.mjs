@@ -29,7 +29,17 @@ export class Files {
   /** Keep a script of one's own. `seen`: when the version it was made from was written, so that nobody's newer one is lost. */
   keep(name, text, seen) { if (!SCRIPT.test(name)) throw new Refused(`a script can't be called ${name}`); if (Buffer.byteLength(text) > 1e6) throw new Refused("a script can't be larger than 1 MB"); within(path.join(this.root, "lab"), this.mine); const to = path.join(this.mine, name); let had = null; try { had = fs.lstatSync(to); } catch { /* New. */ } if (had && !had.isFile()) throw new Refused("that name is taken by something that isn't a script"); if (had && seen !== undefined && Math.abs(had.mtimeMs - seen) > 1) return { ok: false, newer: fs.readFileSync(to, "utf8"), changed: had.mtimeMs }; fs.writeFileSync(`${to}.part`, text); fs.renameSync(`${to}.part`, to); return { ok: true, changed: fs.statSync(to).mtimeMs }; }
   /** A recording by its name: the newest of that name. */
-  recording(name) { const r = this.list().find((x) => x.recording === name || x.id === name); if (!r) throw new Refused(`there is no recording called ${name}`); return JSON.parse(this.read(r.id, "data/recording.json").toString()); }
+  recording(name) { const r = this.list().find((x) => x.recording === name || x.id === name), t = r ? null : this.test(name); if (t) return t; if (!r) throw new Refused(`there is no recording called ${name}`); return JSON.parse(this.read(r.id, "data/recording.json").toString()); }
+  /** What was reported from play, newest first. */
+  reports() { return this.list().filter((r) => r.report); }
+  /** Keep a report, with a name of its own. */
+  async report(rec, about = {}) { const n = 1 + Math.max(0, ...this.reports().map((r) => Number(/^report(\d+)$/.exec(r.recording)?.[1] ?? 0))), name = `report${n}`, id = this.begin(rec.note ? `${name}-${rec.note}` : name, { recording: name, report: { note: rec.note, place: rec.place, ...(rec.fault && { fault: rec.fault.says }) }, world: rec.world, code: rec.code, star: true, ...about }); await this.save(id, "data/recording.json", JSON.stringify(rec)); this.note(id, { state: "done" }); return { name, id }; }
+  // Reports kept as tests: played again whenever somebody asks, and the fault must not come. Those of a world that stays out of the repository stay out of it too.
+  get kept() { return path.join(this.root, "lab/tests"); }
+  tests() { const of = (dir) => { try { return fs.readdirSync(dir).filter((n) => /^[a-z0-9-]+\.json$/.test(n)).map((n) => ({ name: n.slice(0, -5), file: path.join(dir, n) })); } catch { return []; } }; return [...of(this.kept), ...of(path.join(this.kept, "private"))]; }
+  test(name) { const t = this.tests().find((x) => x.name === name); return t ? JSON.parse(fs.readFileSync(t.file, "utf8")) : null; }
+  own(world) { try { return new RegExp(`id:\\s*["'\`]${world}["'\`]`).test(fs.readFileSync(path.join(this.root, "src/app/worlds.private.ts"), "utf8")); } catch { return false; } }
+  keepTest(name, rec) { const n = slug(name), dir = this.own(rec.world) ? path.join(this.kept, "private") : this.kept, to = path.join(dir, `${n}.json`); within(path.join(this.root, "lab"), dir); fs.writeFileSync(`${to}.part`, JSON.stringify(rec)); fs.renameSync(`${to}.part`, to); return { name: n, file: path.relative(this.root, to) }; }
   /** The folders under public/ that hold a world. */
   worlds() { const dir = path.join(this.root, "public"); return fs.readdirSync(dir).filter((n) => fs.existsSync(path.join(dir, n, "town.json"))).sort(); }
 }
