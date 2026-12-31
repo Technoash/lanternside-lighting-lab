@@ -10,7 +10,7 @@ const WIDTH = ATLAS_WIDTH;
 const TOP_ROWS = 14;
 const NODES_PER_ROW = WIDTH / 2;
 const INSTANCES_PER_ROW = 256;
-/** Two rows of them. */ export const MAX_MOVERS = INSTANCES_PER_ROW * 2;
+/** Four rows of them: a street with lifts, moving stairs, cars and a crowd in it comes to some 700. Their tree has the first row of nodes, which would hold twice as many. */ export const MAX_MOVERS = INSTANCES_PER_ROW * 4;
 const TRI_ROWS = 3784;
 const NODE_ROWS = 904; // scripts/room.ts counts what they must hold
 export interface Placed { root: number; quant: Quant; nodeRow: number; nodeRows: number; triRow: number; triRows: number; triangles: number }
@@ -33,7 +33,7 @@ export class RayScene {
     this.world = { min: world.min, size: world.max.map((v, k) => v - world.min[k]!) };
     this.nodes = new RawTexture(renderer, "rgba32ui", WIDTH, NODE_ROWS);
     this.tris = new RawTexture(renderer, "rgba16ui", WIDTH, TRI_ROWS);
-    this.instances = new RawTexture(renderer, "rgba32f", INSTANCES_PER_ROW * 4, 64);
+    this.instances = new RawTexture(renderer, "rgba32f", INSTANCES_PER_ROW * 4, 66);
     const s = this.world.size.map((v) => 65535 / v);
     this.uniforms = {
       bvhNodes: { value: this.nodes.texture }, bvhTris: { value: this.tris.texture }, bvhInstances: { value: this.instances.texture },

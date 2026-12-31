@@ -499,7 +499,7 @@ export class Crowd {
       this.pose(p, dt);
     }
   }
-  /** What the rays should know of them: the nearest, in the shape of this moment. */
-  instances(eye: THREE.Vector3, most: number): Instance[] { if (!this.on) return []; return this.people.filter((p) => p.live && p.at.distanceTo(eye) < 70).sort((a, b) => a.at.distanceTo(eye) - b.at.distanceTo(eye)).slice(0, most).flatMap((p) => { const k0 = p.still ? p.manner.stand[p.how % p.manner.stand.length]! : p.walk, k = p.weigh.u > 0.5 ? p.cast.other?.get(k0)?.reel ?? k0 : k0, up = p.place && p.up > 0.5 ? p.cast.rise : null, r = up ? up.to.walk.rays[0] : k.rays[Math.floor(((p.t / k.seconds) % 1) * k.rays.length)]; if (r && up) return [{ structure: r, matrix: new THREE.Matrix4().makeTranslation(0, 0, up.ahead).premultiply(p.root.matrixWorld) }]; return r ? [{ structure: r, matrix: p.root.matrixWorld }, ...(p.bag?.rays ? [{ structure: p.bag.rays, matrix: p.bag.mesh.matrixWorld }] : [])] : []; }); }
+  /** What the rays should know of them: everybody within 70 metres, in the shape of this moment. */
+  instances(eye: THREE.Vector3): Instance[] { if (!this.on) return []; return this.people.filter((p) => p.live && p.at.distanceTo(eye) < 70).flatMap((p) => { const k0 = p.still ? p.manner.stand[p.how % p.manner.stand.length]! : p.walk, k = p.weigh.u > 0.5 ? p.cast.other?.get(k0)?.reel ?? k0 : k0, up = p.place && p.up > 0.5 ? p.cast.rise : null, r = up ? up.to.walk.rays[0] : k.rays[Math.floor(((p.t / k.seconds) % 1) * k.rays.length)]; if (r && up) return [{ structure: r, matrix: new THREE.Matrix4().makeTranslation(0, 0, up.ahead).premultiply(p.root.matrixWorld) }]; return r ? [{ structure: r, matrix: p.root.matrixWorld }, ...(p.bag?.rays ? [{ structure: p.bag.rays, matrix: p.bag.mesh.matrixWorld }] : [])] : []; }); }
   get live(): number { return this.people.filter((p) => p.live).length; }
 }

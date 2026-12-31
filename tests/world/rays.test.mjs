@@ -1,0 +1,6 @@
+// At every place of a world the rays have both people whole and everybody of the crowd that is near.
+import test from "node:test"; import assert from "node:assert/strict"; import { away, play, world } from "./world.mjs";
+if (!away()) { const { G, run, act } = await play(), C = G.crowd; await act("people.her.play"); let most = 0;
+  const places = Object.keys(G.places).filter((n) => !/^(The people|Her, close|Him, close|The car|Over the town)$/.test(n) && !/beach|sea|boat|ski|canoe/i.test(n)), every = Math.max(1, Math.floor(places.length / 7));
+  for (const name of places.filter((_, i) => i % every === 0)) test(`${world}, ${name}`, async () => { await act("world.go", { place: name }); await act("people.her.play"); await run(4); const eye = G.v.camera.position, by = Object.fromEntries(G.moving.rows.map((r) => [r.kind, r])), near = C.people.filter((p) => p.live && p.at.distanceTo(eye) < 69).length; most = Math.max(most, G.moving.rows.reduce((n, r) => n + r.asked, 0)); assert.equal(by.people.kept, by.people.asked, `${by.people.kept} of the ${by.people.asked} parts of the two people`); assert.ok(by.crowd.kept >= near, `${by.crowd.kept} pieces of the ${near} passers-by`); });
+  test(`${world}: nothing was left out`, () => { assert.ok(most <= G.moving.most, `${most} asked for, room for ${G.moving.most}`); }); }
