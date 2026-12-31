@@ -186,7 +186,7 @@ class Voice {
   stop(): void { this.out.gain.setTargetAtTime(0, this.ctx.currentTime, 0.05); }
 }
 
-/** From how far a button can be pressed, and how near the line of sight has to pass it; from how far a landing's plate answers somebody who only stands before the doors. */ const ARM = 1.45, AIM = 0.075, REACH = 1.8;
+/** From how far a button can be pressed, and how near the line of sight has to pass it; from how far a landing's plate answers somebody who only stands before the doors. */ const ARM = 1.45, AIM = 0.075, /** and how much further by for every metre the eye is behind them */ FAR_AIM = 0.09, REACH = 1.8;
 /** How bright a lamp's line in brushed steel is, against the light the lamp throws about. */ const LINE = 1.05;
 export class Lifts implements Mountable {
   readonly what = "lift"; readonly list: Lift[] = []; readonly world: LiftWorld; readonly root = new THREE.Group(); /** Something worth telling the player. */ say: (t: string) => void = () => {}; private said = ""; private clock = 0; private aim: Press | null = null; private first = true;
@@ -234,10 +234,10 @@ export class Lifts implements Mountable {
   /** The lamps of the nearest car, each its own pool of light, and one light each for the next two. */
   beams(eye: THREE.Vector3): DynamicLight[] { return this.list.map((l) => ({ l, d: l.out([0, 1, 0], A).distanceTo(eye) })).filter((x) => x.d < 40).sort((a, b) => a.d - b.d).slice(0, 3).flatMap((x, i) => x.l.shine(i ? 1 : 4)); }
   /** The button looked at from where somebody stands: the one the middle of the picture passes nearest, within reach of their arm. */
-  private looked(from: THREE.Vector3): Press | null {
-    const cam = this.viewer.camera, o = cam.position, d = cam.getWorldDirection(B); let best: Press | null = null, least = AIM;
-    for (const l of this.list) { if (Math.abs(l.at.x - from.x) + Math.abs(l.at.z - from.z) > 12) continue; for (const p of l.presses) { const at = l.where(p, A), reach = Math.hypot(at.x - from.x, at.z - from.z); if (reach > ARM || at.y < from.y + 0.3 || at.y > from.y + 2.1) continue; const n = l.facing(p, C); if (n.dot(D.copy(o).sub(at).normalize()) < 0.05) continue; const t = A.sub(o).dot(d); if (t < 0.1) continue; const off = A.addScaledVector(d, -t).length() - p.spec.size * 0.4; if (off < least) { least = off; best = p; } } }
-    return best;
+  private meant: Press | null = null; private looked(from: THREE.Vector3): Press | null {
+    const cam = this.viewer.camera, o = cam.position, d = cam.getWorldDirection(B); let best: Press | null = null, least = 9;
+    for (const l of this.list) { if (Math.abs(l.at.x - from.x) + Math.abs(l.at.z - from.z) > 12) continue; for (const p of l.presses) { const at = l.where(p, A), reach = Math.hypot(at.x - from.x, at.z - from.z); if (reach > ARM || at.y < from.y + 0.3 || at.y > from.y + 2.1) continue; const n = l.facing(p, C); if (n.dot(D.copy(o).sub(at).normalize()) < 0.05) continue; const t = A.sub(o).dot(d); if (t < 0.1) continue; /* Seen from behind somebody's shoulder a button is a third the size, so the line may pass it by further; the nearest is still the one. The one that is meant already stays it until another is nearer by a finger's breadth, so that it does not flit between two. */ const off = A.addScaledVector(d, -t).length() - p.spec.size * 0.4 - (p === this.meant ? 0.01 : 0); if (off < least && off < AIM + FAR_AIM * Math.max(0, t - ARM)) { least = off; best = p; } } }
+    this.meant = best; return best;
   }
   /** With nothing looked at: a landing's own button, for somebody who has walked up to it and faces it. */
   private beside(from: THREE.Vector3, yaw: number): Press | null { let best: Press | null = null, least = 1.1; for (const l of this.list) for (const p of l.presses) { if (p.stop < 0) continue; const at = l.where(p, A), dx = at.x - from.x, dz = at.z - from.z, far = Math.hypot(dx, dz); if (far < least && Math.abs(at.y - from.y - 1.1) < 0.6 && (dx * Math.sin(yaw) + dz * Math.cos(yaw)) / Math.max(far, 0.01) > 0.5) { least = far; best = p; } } return best; }
