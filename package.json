@@ -8,6 +8,7 @@
     "lab": "node tools/lab/lab.mjs",
     "build": "vite build",
     "test:dev": "node --enable-source-maps --test --test-concurrency=1 \"tests/dev/*.test.mjs\"",
+    "test:pace": "node --enable-source-maps --test --test-concurrency=1 \"tests/pace/*.test.mjs\"",
     "test:tracks": "node --experimental-strip-types --test tests/tracks.test.ts",
     "test:surfaces": "node --experimental-strip-types --test tests/surfaces.test.ts",
     "keys": "node --experimental-strip-types scripts/keys-doc.mjs",

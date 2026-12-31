@@ -13,6 +13,7 @@ import type { Person } from "../town/person.js";
 import type { Mode, Town } from "../town/town.js";
 import type { EscalatorSpec } from "../town/types.js";
 import type { Mountable } from "./mounts.js";
+import { past } from "./pace.js";
 
 type Pair = Record<Mode, THREE.MeshStandardMaterial>;
 const A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3(), M = new THREE.Matrix4();
@@ -28,7 +29,7 @@ class Copies {
   private make(mat: string, decal: boolean): THREE.MeshStandardMaterial { const s = specOf(mat), m = new THREE.MeshStandardMaterial({ color: new THREE.Color().setRGB(...s.colour), roughness: s.roughness, metalness: s.metalness }); patchSurface(m, { ...s, class: 0 }, null, this.viewer.surface); if (decal) { m.polygonOffset = true; m.polygonOffsetFactor = m.polygonOffsetUnits = -2; } return m; }
   begin(): void { this.used = 0; }
   put(now: THREE.Matrix4, was: THREE.Matrix4): void {
-    let c = this.all[this.used++]; if (!c) { const prev = { value: new THREE.Matrix4() }; this.all.push((c = { prev, meshes: this.parts.map((p) => { const rays = this.make(p.mat, p.decal); patchGbuffer(rays, this.viewer.surface, prev); const pair: Pair = { rays, maps: p.maps }, m = new THREE.Mesh(p.geometry, pair[this.viewer.settings.mode]); m.userData.pair = pair; m.matrixAutoUpdate = false; m.receiveShadow = true; m.castShadow = false; this.root.add(m); return m; }) })); }
+    let c = this.all[this.used++]; if (!c) { const prev = { value: new THREE.Matrix4() }; this.all.push((c = { prev, meshes: this.parts.map((p) => { const rays = this.make(p.mat, p.decal); patchGbuffer(rays, this.viewer.surface, prev); /* Told anew each time by its number, not by its place in this list. */ past.leave(prev); const pair: Pair = { rays, maps: p.maps }, m = new THREE.Mesh(p.geometry, pair[this.viewer.settings.mode]); m.userData.pair = pair; m.matrixAutoUpdate = false; m.receiveShadow = true; m.castShadow = false; this.root.add(m); return m; }) })); }
     c.prev.value.copy(was); for (const m of c.meshes) { m.matrixWorld.copy(now); m.matrix.copy(now); m.visible = true; }
   }
   end(): void { for (let i = this.used; i < this.all.length; i++) for (const m of this.all[i]!.meshes) m.visible = false; }
@@ -39,7 +40,7 @@ function dash(): THREE.BufferGeometry { const g = new THREE.BufferGeometry(), x 
 /** A place on one of them: `turn` is how far it is tipped along the climb. */
 const placeOn = (e: Escalator, x: number, y: number, s: number, to: THREE.Matrix4, c = 1, n = 0): THREE.Matrix4 => to.set(1, 0, 0, x, 0, c, n, y, 0, -n, c, -s, 0, 0, 0, 1).premultiply(e.stands);
 class Escalator {
-  readonly stands: THREE.Matrix4; readonly steps: Steps; belt: Belt; v = 0; readonly forms: Copies[]; /** Seconds until it starts again, once asked to. */ wait = 0; /** The way it goes when it goes. */ way: number; voice: Voice | null = null;
+  readonly stands: THREE.Matrix4; readonly steps: Steps; belt: Belt; v = 0; readonly forms: Copies[]; /** Seconds until it starts again, once asked to. */ wait = 0; /** The way it goes when it goes. */ way: number; voice: Voice | null = null; /** How far it had gone at the last picture. */ pictured = 0;
   constructor(readonly spec: EscalatorSpec, town: Town, frames: Frames, copies: (name: string) => Copies) {
     this.stands = new THREE.Matrix4().makeRotationY(spec.yaw).setPosition(spec.at[0]!, spec.at[1]!, spec.at[2]!); this.belt = belt(spec.run, spec.way); this.way = spec.way || 1;
     this.forms = [spec.step.close, spec.step.near, spec.step.mid, spec.step.far].map(copies); const shape = town.shape(spec.solid); if (!shape) throw new Error(`escalator ${spec.id}: the world has no shape called ${spec.solid}`);
@@ -76,7 +77,7 @@ export class Escalators implements Mountable {
   after(eye: THREE.Vector3): void {
     for (const c of this.shapes.values()) c.begin(); this.marks.begin(); let n = 0; const seen = (this.seen = []) as Escalators["seen"];
     for (const e of this.list) {
-      const far = e.far(eye); this.hear(e, far); if (far > SEEN) continue; const { run, step, rail } = e.spec, { dist, before } = e.steps;
+      if (past.fresh) e.pictured = e.steps.before; const far = e.far(eye); this.hear(e, far); if (far > SEEN) continue; const { run, step, rail } = e.spec, { dist } = e.steps, before = e.pictured;
       for (const s of stepsShown(run, dist)) {
         const now = (this.spare[n++] ??= new THREE.Matrix4()); placeOn(e, 0, s.y, s.s, now); const d = A.setFromMatrixPosition(now).distanceTo(eye), form = e.forms[d < step.swap[0]! ? 0 : d < step.swap[1]! ? 1 : d < step.swap[2]! ? 2 : 3]!;
         // Where this same step was, by its number; one that has just come out from under a comb was as far back as the others.
