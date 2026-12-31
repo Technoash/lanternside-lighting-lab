@@ -136,6 +136,7 @@ export class Town {
     for (const m of this.lettering.children.filter((c) => c.userData.tile === name)) { this.lettering.remove(m); this.drawn.delete(m as THREE.Mesh); (m as THREE.Mesh).geometry.dispose(); } if (t.placed) this.rays.release(t.placed); this.rays.setStatic(name, null); this.tiles.delete(name); this.counted();
   }
   private distance(s: TileSpec, p: THREE.Vector3): number { const dx = Math.max(s.min[0]! - p.x, 0, p.x - s.min[0]! - s.size[0]!), dz = Math.max(s.min[2]! - p.z, 0, p.z - s.min[2]! - s.size[2]!); return Math.hypot(dx, dz); }
+  /** Is every tile so near there? */ near_(p: THREE.Vector3, far: number): boolean { return this.manifest.tiles.every((t) => this.distance(t, p) > far || this.tiles.has(t.name)); }
   /** Ask for what is near, let go of what is far. */
   stream(eye: THREE.Vector3): void {
     // Seen from the air every tile counts, so what has been loaded stays, up to a number; then the furthest goes.
