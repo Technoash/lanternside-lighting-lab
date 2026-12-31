@@ -11,7 +11,7 @@ import { GOODS_LIT, GOODS_PRINT, LIT_DATA, SIGN_LIT } from "../engine/gpu/goods.
 import type { Built, ExtraBox, PackSpec, Part, Request } from "./types.js";
 
 const STRIDE = 16;
-const FORMAT = 20;
+const FORMAT = 21;
 let db: Promise<IDBDatabase | null> | undefined;
 const open = (): Promise<IDBDatabase | null> => (db ??= new Promise((done) => {
   try { const r = indexedDB.open("merrowport-rays", 1); r.onupgradeneeded = () => r.result.createObjectStore("s"); r.onsuccess = () => done(r.result); r.onerror = () => done(null); r.onblocked = () => done(null); } catch { done(null); }

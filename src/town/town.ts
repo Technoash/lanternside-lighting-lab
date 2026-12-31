@@ -5,6 +5,7 @@ import { Wayside } from "./wayside.js";
 import { Country } from "./country.js";
 import * as THREE from "three";
 import { MeshBVH } from "three-mesh-bvh";
+import { needOf } from "../engine/rays/fit.js";
 import type { Placed, RayScene } from "../engine/rays/rayScene.js";
 import { patchGbuffer, patchSurface, type SurfaceUniforms } from "../engine/render/surface.js";
 import { detailTexture } from "./details.js";
@@ -27,7 +28,7 @@ export interface Proto { name: string; /** Where wayside.ts has put more of them
 /** Lanternside's tiles, 100 m, lettered from its west edge; another world says its own in its manifest. */
 const GRID = { x0: -400, z0: -400, size: 100, nx: 8, nz: 8 };
 
-/** Tiles held at once: more than either of these towns has, and as many as the rays' tables have room for. */
+/** Tiles held at once: more than any of these towns has. The rays' tables are made to hold the largest so many. */
 const KEPT = 72;
 /** A place on the side of a wall or a railing, and which way it faces. */
 export interface Side { x: number; z: number; nx: number; nz: number }
@@ -49,7 +50,7 @@ export class Town {
   constructor(readonly manifest: Manifest, private readonly rays: RayScene, private readonly u: SurfaceUniforms, private readonly glassMaterial: THREE.Material, private readonly anisotropy: number, makeWorker: () => Worker, private readonly folder = "town") {
     this.grid = manifest.grid ?? GRID; for (const [x, y, z, high, face] of manifest.seats ?? []) this.places.push({ x: x!, y: y!, z: z!, high: high!, face: face!, back: true, taken: false, mate: null });
     this.workers = Array.from({ length: Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 2)) }, () => { const w = makeWorker(); w.onmessage = (e) => { const j = this.waiting.get(e.data.id)!; this.waiting.delete(e.data.id); this.busy--; if (e.data.error) j.fail(new Error(e.data.error)); else j.done(e.data.built); }; w.onerror = (e) => { for (const j of this.waiting.values()) j.fail(new Error(e.message || "a loader script could not start")); this.waiting.clear(); }; return w; });
-    this.root.matrixAutoUpdate = false; this.root.add(this.lettering);
+    this.root.matrixAutoUpdate = false; this.root.add(this.lettering); rays.reserve(needOf(manifest, KEPT + 5 /* and those on their way */));
   }
   private words(g: THREE.BufferGeometry, name: string): void { const pair = this.material("letters"), m = new THREE.Mesh(g, pair[this.mode]); m.userData.pair = pair; m.userData.tile = name; m.matrixAutoUpdate = false; this.drawn.add(m); this.lettering.add(m); }
   /** Street names on their plates: the road each stands nearest. */
@@ -93,7 +94,7 @@ export class Town {
     this.plates();
     const list = this.manifest.protos, leafy = (p: { name: string }, l: "near" | "far"): { leafy?: "near" | "far" } => (/hedge/.test(p.name) ? {} : { leafy: l }) /* a clipped hedge keeps its flat sides */, near = list.map((p) => ({ spec: p.near, rays: true, ...leafy(p, "near") })), far = list.flatMap((p) => (p.far ? [{ spec: p.far, rays: false, ...leafy(p, "far") }] : []));
     const built = await this.ask({ url: this.url(this.manifest.props.file), key: this.manifest.props.hash, packs: [...near, ...far], collide: false }); let f = near.length;
-    const traced = built.slice(0, near.length).filter((b) => b.structure), slots = this.rays.placeAll(traced.map((b) => ({ structure: b.structure!, quant: b.quant })));
+    const traced = built.slice(0, near.length).filter((b) => b.structure), slots = this.rays.placeAll(traced.map((b) => ({ structure: b.structure!, quant: b.quant })), "the town's trees and furniture");
     list.forEach((spec, i) => {
       { const k = spec.at[0]?.[4] ?? 1, shapes = shapesOf(spec.name, built[i]!.parts, built[i]!.quant, k); for (const [x, y, z, yaw, s] of spec.at) this.solids.add(shapes, spec.near.meshes[0]!.mat, x!, y!, z!, yaw!, s ?? 1); if (/bench/.test(spec.name)) { const seat = seatOf(built[i]!.parts, built[i]!.quant, 1); if (seat) for (const [x, y, z, yaw, s] of spec.at) this.places.push(...placesOf(seat, x!, y!, z!, yaw!, s ?? 1)); } }
       const b = built[i]!, back = spec.far ? built[f++]! : null, at = spec.at.map(([x, y, z, yaw, s]) => ({ m: new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw!), new THREE.Vector3(s, s, s)), p: new THREE.Vector3(x, y, z), tile: this.nameAt(x!, z!) }));
@@ -120,7 +121,7 @@ export class Town {
       for (const p of b!.parts) { triangles += p.index.length / 3; if (isClearGlass(p.mat)) { const m = this.mesh(p, b!.quant, { rays: this.glassMaterial, maps: this.glassMaterial }); this.drawn.delete(m); this.glass.add(m); m.userData.tile = spec.name; continue; } const m = this.mesh(p, b!.quant, isDecal(p.layer) ? this.decal(p.mat) : this.material(p.mat)); if (isDecal(p.layer)) { m.castShadow = false; m.renderOrder = 1; } if (p.layer === "interior") interiors.push(m); group.add(m); }
       const old = this.tiles.get(spec.name); if (old) this.drop(spec.name);
       const boards = b!.parts.filter((p) => p.mat === "signage.face" || p.mat === "glow").flatMap((p) => boardsIn(p.vertices, p.mat === "glow" ? p.index.filter((_, i) => lampOf(p.vertices[p.index[i - (i % 3)]! * 16 + 10]! / 255) === "board") : p.index, b!.quant.min, b!.quant.size)).filter((x) => x.w > 0.9); const set = boards.map((board) => { const words = Signs.shop(board.at, this.manifest.buildings); return { board, words, face: Signs.face(words) }; }).sort((a, c) => c.board.w * c.board.h - a.board.w * a.board.h), kept: typeof set = []; for (const s of set) if (!kept.some((k) => k.words === s.words && k.board.n.dot(s.board.n) > 0.5 && k.board.at.distanceTo(s.board.at) < 14)) kept.push(s); if (kept.length) this.words(this.signs.letter(kept), spec.name);
-      const placed = b!.structure ? this.rays.place(b!.structure, b!.quant) : null; this.built.ms += b!.ms; this.built.tiles++; if (b!.cached) this.built.cached++;
+      const placed = b!.structure ? this.rays.place(b!.structure, b!.quant, spec.name) : null; this.built.ms += b!.ms; this.built.tiles++; if (b!.cached) this.built.cached++;
       let collision: Loaded["collision"] = null;
       if (b!.collision) { const c = b!.collision, g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(c.positions, 3)); g.setIndex(new THREE.BufferAttribute(c.index, 1)); const bvh = MeshBVH.deserialize({ roots: c.roots, index: c.index, indirectBuffer: c.order } as never, g, { setIndex: false } as never); const glass = b!.parts.filter((p) => isClearGlass(p.mat) && p.index.length); let panes: MeshBVH | null = null;
         if (glass.length) { const at = new Float32Array(glass.reduce((n, p) => n + p.index.length, 0) * 3); let i = 0; for (const p of glass) { const u = new Uint16Array(p.vertices.buffer, p.vertices.byteOffset); for (const v of p.index) for (let k = 0; k < 3; k++) at[i++] = b!.quant.min[k]! + (u[v * 8 + k]! / 65535) * b!.quant.size[k]!; } const pg = new THREE.BufferGeometry(); pg.setAttribute("position", new THREE.BufferAttribute(at, 3)); panes = new MeshBVH(pg); }

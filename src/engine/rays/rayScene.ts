@@ -3,24 +3,24 @@
 // node 0, so the shader never knows which is which.
 import * as THREE from "three";
 import { ATLAS_WIDTH, buildTop, relocate, type Box, type Quant, type Structure } from "./format.js";
+import { fit, INSTANCES_PER_ROW, NODES_PER_ROW, type Card, type Need } from "./fit.js";
 import { RawTexture, RowAllocator } from "./raw.js";
 
 const WIDTH = ATLAS_WIDTH;
-/** Node rows: 0 holds the root and the movers' tree, the next few the static tree, then the atlas. */
-const TOP_ROWS = 14;
-const NODES_PER_ROW = WIDTH / 2;
-const INSTANCES_PER_ROW = 256;
+/** Node rows: 0 holds the root and the movers' tree, the next few the static tree, then the atlas. How many of each there are is worked out for the town (fit.ts); these are for as long as there is none. */
+const START = { tri: 3784, node: 904, top: 14, instance: 66 };
 /** Two rows of them. */ export const MAX_MOVERS = INSTANCES_PER_ROW * 2;
-const TRI_ROWS = 3784;
-const NODE_ROWS = 904; // scripts/room.ts counts what they must hold
 export interface Placed { root: number; quant: Quant; nodeRow: number; nodeRows: number; triRow: number; triRows: number; triangles: number }
 export interface Instance { structure: Placed; matrix: THREE.Matrix4; colour?: number; /** Whose skirt, or leg inside one, this is: 1 for the first person. That cloth's own rays pass it by (`leave` in gpu/light.wgsl.ts). */ within?: number }
 
 export class RayScene {
-  readonly nodes: RawTexture; readonly tris: RawTexture; readonly instances: RawTexture;
+  nodes!: RawTexture; tris!: RawTexture; instances!: RawTexture;
   readonly uniforms: Record<string, THREE.IUniform>;
-  private readonly nodeRows = new RowAllocator(1 + TOP_ROWS, NODE_ROWS - 1 - TOP_ROWS);
-  private readonly triRows = new RowAllocator(0, TRI_ROWS);
+  private nodeRows!: RowAllocator; private triRows!: RowAllocator; private topRows = 0;
+  /** What found no room, in words, each once: it is drawn, and no light or reflection knows of it. */ readonly lost: string[] = [];
+  /** Who is told of it. */ tell: (m: string) => void = (m) => console.warn(m);
+  private lose(m: string): void { if (!this.lost.includes(m)) { this.lost.push(m); this.tell(`[rays] ${m}`); } }
+  /** How many triangles there is room for. */ get room(): number { return Math.floor((this.tris.height * WIDTH) / 3); }
   private readonly groups = new Map<string, { count: number; data: Float32Array; box: Box; tree: Uint32Array }>();
   private staticBox: Box = { min: [0, 0, 0], max: [0, 0, 0] };
   private dirty = true;
@@ -29,29 +29,40 @@ export class RayScene {
   revision = 0;
   triangles = 0; nodeCount = 0; staticInstances = 0;
 
-  constructor(renderer: THREE.WebGLRenderer, world: Box) {
+  constructor(private readonly renderer: THREE.WebGLRenderer, world: Box) {
     this.world = { min: world.min, size: world.max.map((v, k) => v - world.min[k]!) };
-    this.nodes = new RawTexture(renderer, "rgba32ui", WIDTH, NODE_ROWS);
-    this.tris = new RawTexture(renderer, "rgba16ui", WIDTH, TRI_ROWS);
-    this.instances = new RawTexture(renderer, "rgba32f", INSTANCES_PER_ROW * 4, 64);
+    this.make(START);
     const s = this.world.size.map((v) => 65535 / v);
     this.uniforms = {
       bvhNodes: { value: this.nodes.texture }, bvhTris: { value: this.tris.texture }, bvhInstances: { value: this.instances.texture },
       topScale: { value: new THREE.Vector3(...s) }, topOffset: { value: new THREE.Vector3(...this.world.min.map((m, k) => -m * s[k]!)) },
     };
-    this.nodes.write(0, new Uint32Array(WIDTH * 4));
-    this.updateMovers([]);
+    this.empty();
+  }
+  private make(f: typeof START): void {
+    const r = this.renderer; this.topRows = f.top; this.nodeRows = new RowAllocator(1 + f.top, f.node - 1 - f.top); this.triRows = new RowAllocator(0, f.tri);
+    this.nodes = new RawTexture(r, "rgba32ui", WIDTH, f.node); this.tris = new RawTexture(r, "rgba16ui", WIDTH, f.tri); this.instances = new RawTexture(r, "rgba32f", INSTANCES_PER_ROW * 4, f.instance);
+  }
+  private empty(): void { this.nodes.write(0, new Uint32Array(WIDTH * 4)); this.updateMovers([]); }
+  /** What this card can take. A real one has textures of 2,048 at the least: less is no answer, and there is no card. */
+  private card(): Card { const gl = this.renderer.getContext(), side = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)), l = RawTexture.device?.limits; return { side: side >= 2048 ? side : 16384, bytes: l ? Math.min(l.maxStorageBufferBindingSize, l.maxBufferSize) : Infinity }; }
+  /** Tables as large as this town needs. Asked for before anything is placed: what is in them already would be lost. */
+  reserve(need: Need): void {
+    if (this.nodeCount || this.groups.size) throw new Error("the rays' tables already have something in them");
+    const f = fit(need, this.card(), MAX_MOVERS); for (const s of f.short) this.lose(s);
+    for (const t of [this.nodes, this.tris, this.instances]) t.free(); this.make(f); this.empty();
+    this.uniforms.bvhNodes!.value = this.nodes.texture; this.uniforms.bvhTris!.value = this.tris.texture; this.uniforms.bvhInstances!.value = this.instances.texture;
   }
   get gpuBytes(): number { return this.nodes.bytes + this.tris.bytes + this.instances.bytes; }
 
   /** One structure in rows of its own, so it can be given back alone: a tile. */
-  place(s: Structure, quant: Quant): Placed | null { return this.placeAll([{ structure: s, quant }])?.[0] ?? null; }
+  place(s: Structure, quant: Quant, what?: string): Placed | null { return this.placeAll([{ structure: s, quant }], what)?.[0] ?? null; }
   /** Many small structures end to end in one run of rows: prop prototypes and car parts, which stay for good. */
-  placeAll(list: { structure: Structure; quant: Quant }[]): Placed[] | null {
+  placeAll(list: { structure: Structure; quant: Quant }[], what = "something"): Placed[] | null {
     const nodeCount = list.reduce((n, l) => n + l.structure.nodeCount, 0), triCount = list.reduce((n, l) => n + l.structure.triCount, 0);
     const nodeRows = Math.ceil(nodeCount / NODES_PER_ROW), triRows = Math.ceil((triCount * 3) / WIDTH);
     const nodeRow = this.nodeRows.take(nodeRows), triRow = this.triRows.take(triRows);
-    if (nodeRow < 0 || triRow < 0) { if (nodeRow >= 0) this.nodeRows.give(nodeRow, nodeRows); if (triRow >= 0) this.triRows.give(triRow, triRows); console.warn(`[rays] the atlas is full (${nodeRows} node rows, ${triRows} triangle rows wanted)`); return null; }
+    if (nodeRow < 0 || triRow < 0) { if (nodeRow >= 0) this.nodeRows.give(nodeRow, nodeRows); if (triRow >= 0) this.triRows.give(triRow, triRows); this.lose(`no room for ${what} (${triCount.toLocaleString("en")} triangles): it has no shadows, bounced light or reflections`); return null; }
     // A triangle's three texels may wrap across rows; the shader addresses texels, not triangles.
     const n = new Uint32Array(nodeRows * WIDTH * 4), t = new Uint16Array(triRows * WIDTH * 4), out: Placed[] = [];
     let nodeAt = 0, triAt = 0;
@@ -78,10 +89,11 @@ export class RayScene {
   update(): void {
     if (!this.dirty) return;
     this.dirty = false; this.revision++;
-    const list = [...this.groups.values()], total = list.reduce((n, g) => n + g.count, 0); this.staticInstances = total;
-    const data = new Float32Array(Math.max(1, Math.ceil(total / INSTANCES_PER_ROW)) * INSTANCES_PER_ROW * 16), n = new Uint32Array(TOP_ROWS * WIDTH * 4);
+    // Groups are taken whole while there is room for their things and their part of the tree.
+    const list: { count: number; data: Float32Array; box: Box; tree: Uint32Array }[] = [], most = this.instances.height * INSTANCES_PER_ROW - MAX_MOVERS, nodes = this.topRows * NODES_PER_ROW; let total = 0, used = 0;
+    for (const [name, g] of this.groups) { const t = g.tree.length / 8; if (total + g.count > most || used + t + list.length + 1 > nodes) { this.lose(`no room for the ${g.count.toLocaleString("en")} things of ${name}: they have no shadows, bounced light or reflections`); continue; } list.push(g); total += g.count; used += t; } this.staticInstances = total;
+    const data = new Float32Array(Math.max(1, Math.ceil(total / INSTANCES_PER_ROW)) * INSTANCES_PER_ROW * 16), n = new Uint32Array(this.topRows * WIDTH * 4);
     const top = buildTop(list.map((g) => g.box), list.map((_, i) => i), this.world, NODES_PER_ROW), at: number[] = []; let node = top.length / 8, first = 0;
-    if (top.length + list.reduce((k, g) => k + g.tree.length, 0) > n.length) throw new Error("top tree outgrew its rows: raise TOP_ROWS");
     for (const g of list) { at.push(NODES_PER_ROW + node); const o = node * 8; n.set(g.tree, o); for (let i = 3; i < g.tree.length; i += 4) { const l = g.tree[i]!; n[o + i] = (l & 0x80000000 ? ((l >>> 26) & 31 ? l + MAX_MOVERS + first : l) /* ids start after the movers' rows */ : l + NODES_PER_ROW + node) >>> 0; } data.set(g.data, first * 16); node += g.tree.length / 8; first += g.count; }
     for (let i = 3; i < top.length; i += 4) { const l = top[i]!; if (l & 0x80000000 && (l >>> 26) & 31) top[i] = at[l & 0x03ffffff]!; } n.set(top);
     this.nodes.write(1, n); this.instances.write(MAX_MOVERS / INSTANCES_PER_ROW, data); this.staticBox = list.length ? around(list.map((g) => g.box)) : { min: [...this.world.min], max: [...this.world.min] };

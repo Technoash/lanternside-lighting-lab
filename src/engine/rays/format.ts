@@ -15,6 +15,8 @@ import { MeshBVH, SAH } from "three-mesh-bvh";
 import * as THREE from "three";
 
 export const LEAF = 0x80000000;
+/** How many triangles one leaf's link can count, and how many of the atlas's texels it can tell apart. */
+export const LEAF_MOST = 31, LINK_TEXELS = 2 ** 26;
 export const ATLAS_WIDTH = 4096;
 export interface Quant { min: number[]; size: number[] }
 export interface Structure { nodes: Uint32Array; tris: Uint16Array; nodeCount: number; triCount: number }
@@ -67,19 +69,24 @@ function packTree(roots: ArrayBuffer[], quant: Quant): { nodes: Uint32Array; nod
   const measure = (o: number): number => { const n = isLeaf(o) ? u16[o * 2 + 14]! : measure(o + 8) + measure(u32[o + 6]!); size.set(o, n); return n; };
   measure(0);
   const small = (o: number): boolean => isLeaf(o) || size.get(o)! <= TOGETHER;
-  const leafLink = (o: number): number => { const [at, n] = span(o); return (LEAF | (n << 26) | at) >>> 0; };
-  if (small(0)) return { nodes: new Uint32Array([...box(0), leafLink(0), 65535, 65535, 65535, LEAF]), nodeCount: 1 };
+  /** A leaf of more than a link can count: many triangles in one place, which nothing tells apart. Halved until each part can be. */
+  const crowded = (at: number, n: number, b: number[]): number => {
+    if (n <= LEAF_MOST) return (LEAF | (n << 26) | at) >>> 0;
+    const me = count++, half = n >> 1; out.length = Math.max(out.length, count * 8);
+    [[at, half], [at + half, n - half]].forEach(([from, some], i) => { const link = crowded(from!, some!, b); for (let k = 0; k < 3; k++) out[me * 8 + i * 4 + k] = b[k]!; out[me * 8 + i * 4 + 3] = link; });
+    return me;
+  };
   const visit = (o: number): number => {
     const me = count++;
     out.length = Math.max(out.length, count * 8);
     const kids = [o + 8, u32[o + 6]!];
     kids.forEach((c, i) => {
-      const b = box(c), link = small(c) ? leafLink(c) : visit(c);
+      const b = box(c), link = small(c) ? crowded(...span(c), b) : visit(c);
       out[me * 8 + i * 4] = b[0]!; out[me * 8 + i * 4 + 1] = b[1]!; out[me * 8 + i * 4 + 2] = b[2]!; out[me * 8 + i * 4 + 3] = link;
     });
     return me;
   };
-  visit(0);
+  if (small(0)) { count = 1; const b = box(0), link = crowded(...span(0), b); out.splice(0, 8, ...b, link, 65535, 65535, 65535, LEAF); } else visit(0);
   return { nodes: Uint32Array.from(out), nodeCount: count };
 }
 
