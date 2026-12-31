@@ -4,7 +4,7 @@ import { Fowl, type Air } from "./bird.js";
 import { Four, HOLDS, type Happening, type HoldName } from "./four.js";
 import { Heart, natureOf, type Feeling, type Nature } from "./heart.js"; import { clamp, copy, dice, gap, set, v3, wrap, type V3 } from "./math.js";
 import type { Kind } from "./kinds.js";
-export interface Mover { at: { x: number; y: number; z: number }; vel: { x: number; z: number }; /** A person's left hand, if it is known where that is: a lead goes to it. */ hand?: { x: number; y: number; z: number } | undefined; r: number; what: "person" | "player" | "car" | "animal"; id: number; /** If it is an animal. */ kin?: Kin; /** And the animal itself, for the others to see how it feels and what it does. */ animal?: Animal }
+export interface Mover { at: { x: number; y: number; z: number }; vel: { x: number; z: number }; /** A person's left hand, if it is known where that is: a lead goes to it. */ hand?: { x: number; y: number; z: number } | undefined; r: number; what: "person" | "player" | "car" | "animal"; id: number; /** If it is an animal. */ kin?: Kin; /** On the way to a lift or a moving stair, on it, or in a shop: nobody takes a dog there. */ rides?: boolean; /** Told whether they have a dog, and how far behind it is, metres. */ dog?: (far: number | null) => void; /** And the animal itself, for the others to see how it feels and what it does. */ animal?: Animal }
 export type Kin = "dog" | "cat" | "bird";
 /** What an animal can find out about where it is. The town gives it (places.ts); a test can give another. */
 export interface Country extends Air { movers: readonly Mover[]; /** Out of whatever stands there: moved by this much, or null. */ /** How high the ground is a step or so on, if feet could take it. */ tread?(x: number, y: number, z: number, d: number): number; out(x: number, y: number, z: number, r: number, high: number): { x: number; z: number } | null; /** How far a body may go this way before something stops it, up to `far`. */ way(x: number, y: number, z: number, yaw: number, far: number, r: number): number; /** In a room, where this one does not go. */ barred?(x: number, y: number, z: number): boolean; wind(p: V3, o: V3): V3; rain: number; /** Is there a roof over it? */ dry(x: number, y: number, z: number): boolean; hour: number; time: number }
@@ -31,6 +31,7 @@ export class Animal {
   stop(): void { this.to = null; this.follow = null; this.aloft = null; this.blocked = 0; }
   /** Keep beside somebody who moves: a dog to its owner's left, a duckling behind its mother. */
   heel(who: { at: V3 | { x: number; y: number; z: number }; vel: { x: number; z: number } } | null, side = 0.55, back = 0): void { this.to = null; this.follow = who ? { ...who, side, back } : null; if (who) this.held = "stand"; }
+  /** Whoever it follows goes this way now. */ paced(vel: { x: number; z: number }): void { if (this.follow) this.follow.vel = vel; }
   /** Look at a place, or at nothing in particular. */ look(p: Point | null): void { this.seen = p ? set(this.seen ?? v3(), p[0], p[1], p[2]) : null; }
   /** Turn to face that way, where it stands. */ facing(yaw: number): void { this.faceTo = yaw; }
   private faceTo: number | null = null;
