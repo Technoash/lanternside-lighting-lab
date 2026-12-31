@@ -7,16 +7,16 @@ import { pack565 } from "../engine/rays/format.js";
 import { AJAR, type Cockpit, HINGE, LID_HINGE, makeCar, RAISED, RIM, WHEELS, type CarPart } from "../town/car.js";
 import { CLASS, specOf } from "../town/materials.js";
 import { GRIP, tyreOf, type Tyre } from "../town/surfaces.js";
-import type { Mode, Town } from "../town/town.js";
+import type { Block, Mode, Town } from "../town/town.js";
 const DOWN = new THREE.Vector3(0, -1, 0), T = new THREE.Vector3(), O = new THREE.Vector3();
 interface Mover { mesh: THREE.Object3D; prev: THREE.IUniform<THREE.Matrix4>; meshes: THREE.Mesh[] }
 const lineAt = (l: number[][], s: number): { p: THREE.Vector3; h: number; end: boolean } => { for (let i = 1; i < l.length; i++) { const a = l[i - 1]!, b = l[i]!, d = Math.hypot(b[0]! - a[0]!, b[1]! - a[1]!); if (s <= d) { const t = s / d; return { p: new THREE.Vector3(a[0]! + (b[0]! - a[0]!) * t, 0, a[1]! + (b[1]! - a[1]!) * t), h: Math.atan2(-(b[0]! - a[0]!), -(b[1]! - a[1]!)), end: false }; } s -= d; } const e = l[l.length - 1]!; return { p: new THREE.Vector3(e[0]!, 0, e[1]!), h: 0, end: true }; };
 
 export class Car {
   readonly root = new THREE.Group(); protected readonly movers: Mover[] = []; private readonly wheels: THREE.Group[] = []; heading = 0; speed = 0; private steer = 0; private slip = 0; private roll = 0; readonly up = new THREE.Vector3(0, 1, 0); /** Its lamps are switched on; `lit` is how far up they have come. */ lights = false; lit = 0; /** When its driver thinks it is dark, in degrees of sun either side of the usual: a street never lights up all at once. */ readonly dusk = (Math.random() + Math.random() - 1) * 3.2; protected readonly skin: THREE.MeshStandardMaterial[] = []; /** All that is painted as its inside, and what of that is too small to be seen from far off. */ protected readonly room: THREE.MeshStandardMaterial[] = []; protected readonly small: THREE.Mesh[] = []; /** What its dials say besides: how hard the engine turns, 0 to 1, and the hour. */ revs = 0; static hour = 12; /** How far the front wheels are turned. */ get steered(): number { return this.steer; } /** What the middle of the car stands on. */ on: Tyre = "asphalt"; /** Slowing down. */ braking = false;
-  readonly shell: { body: CarPart[]; glass: readonly number[] };
+  readonly shell: NonNullable<Block["shell"]>;
   constructor(private readonly viewer: Viewer, parts: ReturnType<typeof makeCar>, private readonly rays: { body: Placed; wheel: Placed; door?: Placed; steering?: Placed; lid?: Placed }, readonly paint: THREE.Color) {
-    this.shell = { body: parts.body, glass: parts.glass };
+    this.shell = { body: parts.body, glass: parts.glass, leaves: [...(parts.door ? [{ body: parts.door.parts, on: this.leaf }] : []), ...(parts.lid ? [{ body: parts.lid.parts, on: this.lid_ }] : [])] };
     const mover = (list: CarPart[], parent: THREE.Object3D): void => {
       const prev = { value: new THREE.Matrix4() }, meshes = list.filter((p) => p.mat !== "car.shine" && p.mat !== "car.lamp" /* light for the rays alone */).map((p) => {
         const s = specOf(p.mat), make = (): THREE.MeshStandardMaterial => { const m = new THREE.MeshStandardMaterial({ color: s.class === CLASS.painted ? paint : new THREE.Color().setRGB(...((p.trim ?? s.colour) as [number, number, number])), roughness: s.roughness, metalness: s.metalness }); patchSurface(m, { ...s, class: 0, car: p.trim ? [0, 0, 0.7, 12] : parts.glass }, null, viewer.surface); return m; }, pair = { rays: make(), maps: make() };
