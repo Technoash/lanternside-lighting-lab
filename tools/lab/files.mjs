@@ -32,6 +32,8 @@ export class Files {
   recording(name) { const r = this.list().find((x) => x.recording === name || x.id === name), t = r ? null : this.test(name); if (t) return t; if (!r) throw new Refused(`there is no recording called ${name}`); return JSON.parse(this.read(r.id, "data/recording.json").toString()); }
   /** A bench kept under a name: the newest of it. */
   bench(name) { const r = this.list().find((x) => x.bench === name || x.id === name); if (!r || !r.files.some((f) => f.file === "data/bench.json")) throw new Refused(`no bench is kept as ${name}`); return JSON.parse(this.read(r.id, "data/bench.json").toString()); }
+  /** A survey of a plot, kept under a name. */
+  survey(name) { const r = this.list().find((x) => x.survey === name || x.id === name); return r ? JSON.parse(this.read(r.id, "data/survey.json").toString()) : null; }
   /** Frame times kept under a name: the newest of it. */
   frames(name) { const r = this.list().find((x) => x.frames === name || x.id === name); if (!r) throw new Refused(`no frame times are kept as ${name}`); return JSON.parse(this.read(r.id, "data/frames.json").toString()); }
   /** What was reported from play, newest first. */

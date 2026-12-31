@@ -1,5 +1,5 @@
 // The hidden menu: a window over the game, and the pins that stay when it closes. It is fetched the first time somebody opens it, so whoever only plays never pays for it.
-import { begin, Reporter } from "./report.js"; import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react"; import { createRoot, type Root } from "react-dom/client"; import { flushSync } from "react-dom"; import { Command } from "cmdk"; import { Rnd } from "react-rnd";
+import { Layers } from "./show.js"; import { begin, Reporter } from "./report.js"; import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react"; import { createRoot, type Root } from "react-dom/client"; import { flushSync } from "react-dom"; import { Command } from "cmdk"; import { Rnd } from "react-rnd";
 import { Bridge } from "../bridge.js"; import type { Lab } from "../open.js"; import { Desk } from "./desk.js"; import { type Kit, Icon, Now, Safe, Tool, Tools, useAsk, useKit, useLive, useMenu } from "./kit.js"; import { Live } from "./live.js"; import { pages, Shown, Thing } from "./pages.js"; import { chart, pin } from "./rows.js"; import { box, Sketch } from "./sketch.js"; import { type Picked, Store } from "./store.js"; import { Pins } from "./views.js"; import { plainly, said } from "./words.js"; import "./menu.css";
 /** Search over every value, action and event. */
 function Find() {
@@ -40,7 +40,7 @@ function Over() {
   return away ? <button type="button" className="lm-return" onClick={() => lab.shooter.end()}><Icon name="back" />Give the camera back</button> : null;
 }
 /** Left out of a build that others can open, with everything it needs. */ const Editor = import.meta.env.DEV ? lazy(() => import("./editor.js")) : null;
-function All() { const hidden = useMenu((s) => s.hidden), edit = useMenu((s) => s.edit); return hidden ? <Reporter /> : <><Reporter /><Over /><Pins /><Window />{Editor && edit && <Safe of={edit}><Suspense fallback={<div className="lm-stop lm-low">Opening the editor…</div>}><Editor /></Suspense></Safe>}<Stopped /><Asked /></>; }
+function All() { const hidden = useMenu((s) => s.hidden), edit = useMenu((s) => s.edit); return hidden ? <Reporter /> : <><Reporter /><Layers /><Over /><Pins /><Window />{Editor && edit && <Safe of={edit}><Suspense fallback={<div className="lm-stop lm-low">Opening the editor…</div>}><Editor /></Suspense></Safe>}<Stopped /><Asked /></>; }
 export interface Menu { kit: Kit; /** Write a fault down. */ report(): void; toggle(): void; hide(): void; escape(): boolean; root: HTMLElement; close(): void }
 /** What of the game's own is under the pointer: somebody or something that moves first, the town behind it. */
 async function under(kit: Kit, x: number, y: number): Promise<Picked> {

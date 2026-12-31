@@ -2,6 +2,7 @@
   "my-world": {
     "in": "../my-town",
     "run": ["node", "build.mjs", "--lab", "{lab}", "--plot", "{plot}"],
-    "roll": { "file": "lots.json", "at": "lots.{plot}.seed" }
+    "roll": { "file": "lots.json", "at": "lots.{plot}.seed" },
+    "more": { "show": ["node", "levels.mjs", "show"], "check": ["node", "levels.mjs", "check"] }
   }
 }
