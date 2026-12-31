@@ -8,7 +8,7 @@ export async function begin(kit: Kit): Promise<void> { const { lab, store, desk 
 const over = ({ lab, store }: Kit): void => { const r = store.state.report; store.set({ report: null }); if (r && !r.was) lab.clock.paused = false; };
 const listed = async (kit: Kit): Promise<Listed[]> => (kit.desk ? ((await kit.desk.keeper.runs()) as Listed[]).filter((r) => r.report) : []);
 /** Where it was kept: its name, or a file to take away where there is no server of the lab's own. */
-async function keep(kit: Kit, rec: Report, picture: Blob | null): Promise<string> {
+export async function keep(kit: Kit, rec: Report, picture: Blob | null): Promise<string> {
   const k = kit.desk?.keeper; if (k && (await k.there())) { const n = 1 + Math.max(0, ...(await listed(kit)).map((r) => Number(/^report(\d+)$/.exec(r.recording ?? "")?.[1] ?? 0))), name = `report${n}`, id = await k.begin(rec.note ? `${name}-${rec.note}` : name, { recording: name, report: { note: rec.note, place: rec.place, ...(rec.fault && { fault: rec.fault.says }) }, world: rec.world, code: rec.code, star: true, state: "done" }); await k.put(id, "data/recording.json", new Blob([JSON.stringify(rec)])); if (picture) await k.put(id, "shots/now.png", picture); return name; }
   const a = document.createElement("a"), url = URL.createObjectURL(new Blob([JSON.stringify(rec)], { type: "application/json" })); a.href = url; a.download = `lab-report-${rec.made.slice(0, 16).replace(/[:T]/g, "-")}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 5000); return "";
 }

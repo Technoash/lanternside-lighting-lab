@@ -30,6 +30,10 @@ export class Files {
   keep(name, text, seen) { if (!SCRIPT.test(name)) throw new Refused(`a script can't be called ${name}`); if (Buffer.byteLength(text) > 1e6) throw new Refused("a script can't be larger than 1 MB"); within(path.join(this.root, "lab"), this.mine); const to = path.join(this.mine, name); let had = null; try { had = fs.lstatSync(to); } catch { /* New. */ } if (had && !had.isFile()) throw new Refused("that name is taken by something that isn't a script"); if (had && seen !== undefined && Math.abs(had.mtimeMs - seen) > 1) return { ok: false, newer: fs.readFileSync(to, "utf8"), changed: had.mtimeMs }; fs.writeFileSync(`${to}.part`, text); fs.renameSync(`${to}.part`, to); return { ok: true, changed: fs.statSync(to).mtimeMs }; }
   /** A recording by its name: the newest of that name. */
   recording(name) { const r = this.list().find((x) => x.recording === name || x.id === name), t = r ? null : this.test(name); if (t) return t; if (!r) throw new Refused(`there is no recording called ${name}`); return JSON.parse(this.read(r.id, "data/recording.json").toString()); }
+  /** A bench kept under a name: the newest of it. */
+  bench(name) { const r = this.list().find((x) => x.bench === name || x.id === name); if (!r || !r.files.some((f) => f.file === "data/bench.json")) throw new Refused(`no bench is kept as ${name}`); return JSON.parse(this.read(r.id, "data/bench.json").toString()); }
+  /** Frame times kept under a name: the newest of it. */
+  frames(name) { const r = this.list().find((x) => x.frames === name || x.id === name); if (!r) throw new Refused(`no frame times are kept as ${name}`); return JSON.parse(this.read(r.id, "data/frames.json").toString()); }
   /** What was reported from play, newest first. */
   reports() { return this.list().filter((r) => r.report); }
   /** Keep a report, with a name of its own. */
