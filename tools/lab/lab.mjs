@@ -1,71 +1,33 @@
 #!/usr/bin/env node
-// The lab command: starts games with nothing drawn and no browser, and asks them things in short words.
+// The lab command: the whole game with nothing drawn and no browser, asked things in short words.
+//   npm run lab -- keep --world <name>                     keeps a game ready in the background, and a spare: after that,
+//   npm run lab -- "goto lifts.main; jump"                 asks it, and answers at once
+//   npm run lab -- fresh                                   the same game from its first moment, with the newest code
+//   npm run lab -- each "run stairs" "run drive"           each in a game of its own, side by side
+//   npm run lab -- stop                                    ends them. They end by themselves after two hours of quiet (--idle <minutes>)
+//   npm run lab -- --world <name>                          a game of its own: words are read a line at a time, until `stop`
+//   npm run lab -- --do "jump; get people.me"              those words in a fresh game, then it ends
 //   --crowd no leaves the street empty, and the game is up in half the time
-//   npm run lab -- --world <name>                          words are read a line at a time, until `stop`
-//   npm run lab -- --world <name> --draws                  in a hidden Chrome on this computer's graphics card, for pictures and films
+//   --draws    in a hidden Chrome on this computer's graphics card, for pictures and films
 //   --moves learned turns the new movement on, as ?moves=learned does in the address
-//   npm run lab -- --do "jump; get people.me"    those words, then it ends
 // Answers are plain text in a terminal, and one line of JSON each when something else reads them (or with --json).
-import { fork, execFileSync } from "node:child_process"; import fs from "node:fs"; import path from "node:path"; import readline from "node:readline"; import { fileURLToPath } from "node:url";
-import { build } from "./build.mjs"; import { Checker, format, trace } from "./check.mjs"; import { Films } from "./film.mjs"; import { Files } from "./files.mjs"; import { Rebuild } from "./rebuild.mjs"; import { ask, HELP, plain, split, VERBS, Wrong } from "./words.mjs";
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.."), args = {}; { const a = process.argv.slice(2); for (let i = 0; i < a.length; i++) { if (!a[i].startsWith("--")) { console.error(`lab doesn't take ${a[i]}: see the top of tools/lab/lab.mjs`); process.exit(64); } const [k, v] = a[i].slice(2).split("="); args[k] = v ?? (k === "json" || k === "help" || k === "draws" ? true : a[++i]); } }
-const json = args.json === true || !process.stdout.isTTY && args.plain !== "yes", print = (a) => process.stdout.write(`${json ? JSON.stringify(a) : plain(a)}\n`), hint = (s) => { if (!json) process.stderr.write(`${s}\n`); };
-const files = new Files(root), worlds = () => files.worlds().map((n) => (n === "town" ? "lanternside" : n)).sort(), code = () => { try { const g = (...a) => execFileSync("git", a, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(); return g("rev-parse", "--short", "HEAD") + (g("status", "--porcelain") ? "+" : ""); } catch { return ""; } };
+import path from "node:path"; import readline from "node:readline"; import { fileURLToPath } from "node:url"; import { Games, lines } from "./games.mjs"; import { begin, reach } from "./keeper.mjs"; import { HELP, plain } from "./words.mjs";
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.."), args = {}, a = process.argv.slice(2), BARE = new Set(["json", "help", "draws", "own"]), take = (l) => { for (let i = 0; i < l.length; i++) { if (!l[i].startsWith("--")) { console.error(`lab doesn't take ${l[i]} there: see the top of tools/lab/lab.mjs`); process.exit(64); } const [k, v] = l[i].slice(2).split("="); args[k] = v ?? (BARE.has(k) ? true : l[++i]); } };
+/** Words come first, and then all of it is one command; or --json and --plain before them. */ let words = null; while (a[0] === "--json" || a[0]?.startsWith("--plain")) take([a.shift()].flatMap((x) => (x === "--plain" ? [x, a.shift()] : [x]))); if (a[0] === "keep") take(a.slice(1)); else if (a.length && !a[0].startsWith("--")) words = a; else take(a);
+const json = args.json === true || !process.stdout.isTTY && args.plain !== "yes", print = (x) => process.stdout.write(`${json ? JSON.stringify(x) : plain(x)}\n`), hint = (s) => { if (!json) process.stderr.write(`${s}\n`); };
 if (args.help) { for (const [g, l] of Object.entries(HELP)) { console.log(`\n${g}`); for (const [w, s] of Object.entries(l)) console.log(`  ${w.padEnd(52)} ${s}`); } process.exit(0); }
-class Running {
-  constructor(name, world, seed, crowd, draws = false, moves = "") { this.moves = moves; this.crowd = crowd; this.draws = draws; this.name = name; this.world = world; this.seed = seed; this.waiting = new Map(); this.next = 1; this.said = []; this.began = Date.now(); this.state = "starting"; }
-  async start(dir, version) {
-    if (!worlds().includes(this.world)) throw new Wrong(`${this.world} isn't on this machine`, worlds()); this.child = fork(path.join(root, `tools/lab/host-${this.draws ? "chrome" : "node"}.mjs`), [JSON.stringify({ root, dir, size: args.size, moves: this.moves, world: this.world, seed: this.seed, code: version, crowd: this.crowd, worlds: worlds().filter((w) => w !== "lanternside") })], { execArgv: ["--enable-source-maps", "--max-old-space-size=8192"], stdio: ["ignore", "ignore", "inherit", "ipc"] });
-    return new Promise((ok, no) => { this.child.on("message", (m) => { if (m.loading) hint(`${this.name}: ${m.loading}`); else if (m.says) { this.said.push(m.says); if (this.said.length > 200) this.said.shift(); } else if (m.ready) { this.state = "ready"; this.memory = m.memory; ok({ ok: true, game: this.name, world: this.world, seed: this.seed, took: m.took, memory: `${m.memory} MB`, step: 0, time: 0, paused: true }); } else if (m.failed) no(new Error(m.failed)); else if (m.id) { this.waiting.get(m.id)?.(m.answer); this.waiting.delete(m.id); } }); this.child.on("exit", (c) => { const was = this.state; this.state = "ended"; for (const f of this.waiting.values()) f({ ok: false, code: "ended", says: `the game ended${c ? ` with an error (${c})` : ""}`, step: 0, time: 0 }); this.waiting.clear(); games.delete(this.name); if (was === "starting") no(new Error("the game ended before it was up")); }); });
-  }
-  ask(a) { const id = this.next++; return new Promise((r) => { this.waiting.set(id, r); this.child.send({ id, ask: a }); }); }
-  stop() { this.child.kill(); }
+let bad = 0; const failed = (e) => { bad++; print({ ok: false, code: e.code ?? "failed", says: e.message, ...(e.near?.length && { near: e.near }), step: 0, time: 0 }); };
+/** Lines from a prompt, until somebody ends it. */ const listen = async (say) => { const rl = readline.createInterface({ input: process.stdin, output: json ? undefined : process.stdout, prompt: "lab> " }); if (!json) rl.prompt(); for await (const line of rl) { if (await say(line)) break; if (!json) rl.prompt(); } rl.close(); };
+if (a[0] === "keep") { try { print(await begin(root, args, hint)); hint("npm run lab -- <words> asks it now, and npm run lab -- stop ends it"); } catch (e) { failed(e); } process.exit(bad ? 1 : 0); }
+const kept = words || !args.own ? await reach(root) : null;
+if (words || (kept && !a.length)) {
+  if (!kept) { failed(Object.assign(new Error("no game is kept: npm run lab -- keep starts one, or --do \"…\" uses one of its own"), { code: "not_kept" })); process.exit(1); }
+  const say = async (line) => { if (["exit", "quit"].includes(line.trim())) return true; try { const r = await kept.say(line, hint); if (r) { print(r); if (!r.ok) bad++; } return Boolean(r?.stop); } catch (e) { failed(e); return true; } };
+  if (words) for (const l of words.length === 1 ? lines(words[0]) : [words.map((w) => (/[\s;"']/.test(w) || w === "" ? (w.includes('"') ? `'${w}'` : `"${w}"`) : w)).join(" ")]) { if (await say(l)) break; } else { hint("in the kept games: exit leaves them as they are, stop ends them"); await listen(say); }
+  kept.end(); process.exit(bad ? 2 : 0);
 }
-const games = new Map(); let dir = null, current = null; const start = async (name, world, seed, crowd = args.crowd !== "no", draws = Boolean(args.draws) && args.draws !== "no", moves = typeof args.moves === "string" ? args.moves : "") => { if (games.has(name)) throw new Wrong(`there is already a game called ${name}`); if (!draws) dir ??= await build(root); const g = new Running(name, world, seed, crowd, draws, moves); games.set(name, g); try { const r = await g.start(dir, code()); current = name; return r; } catch (e) { games.delete(name); throw e; } };
-/** Start a game again and ask it the same things up to a moment: it is there again, step for step. */
-const anew = async (g, t) => { const { name, world, seed, crowd, draws, moves } = g; hint(`${name}: starting again, to go back to step ${t.to}`); g.stop(); await new Promise((r) => g.child.once("exit", r)); await start(name, world, seed, crowd, draws, moves); const again = games.get(name); let at = 0; for (const { step, ask: a } of t.told) { if (step > at) await again.ask({ do: "run", steps: step - at }); const r = await again.ask(a); at = r.step; } if (t.to > at) await again.ask({ do: "run", steps: t.to - at }); return [again, await again.ask({ do: "print" })]; };
-/** One line of words: which game, and what of it. */
-async function hear(line) {
-  const w = split(line); if (!w.length || w[0].startsWith("#")) return; const opts = (from) => { const o = {}; for (let i = from; i < w.length; i++) if (w[i].startsWith("--")) o[w[i].slice(2)] = w[++i]; return o; };
-  switch (w[0]) {
-    case "start": { const n = w[1] && !w[1].startsWith("--") ? w[1] : `game${games.size + 1}`, o = opts(1); if (VERBS.includes(n)) throw new Wrong(`${n} is a command, so it can't name a game`); return start(n, o.world ?? args.world ?? "lanternside", Number(o.seed ?? args.seed ?? 1), (o.crowd ?? args.crowd) !== "no", (o.draws ?? args.draws ?? "no") !== "no", o.moves ?? args.moves ?? ""); }
-    case "games": return { ok: true, ...base, games: [...games.values()].map((g) => ({ name: g.name, world: g.world, seed: g.seed, state: g.state, memory: g.memory, now: g.name === current })) };
-    case "worlds": return { ok: true, ...base, worlds: worlds() };
-    case "stop": case "exit": case "quit": { if (w[1]) { const g = games.get(w[1]); if (!g) throw new Wrong(`there is no game called ${w[1]}`, [...games.keys()]); g.stop(); return { ok: true, ...base, stopped_game: w[1] }; } for (const g of games.values()) g.stop(); setTimeout(() => process.exit(0), 100); return { ok: true, ...base, stopped_game: [...games.keys()].join(", ") }; }
-    case "help": { const l = Object.values(HELP).flatMap((g) => Object.entries(g)).filter(([k]) => k.split(" ")[0] === w[1]); if (l.length) { const g = games.get(current), more = g && ["camera"].includes(w[1]) ? await g.ask(ask(w)) : {}; return { ...base, ...(more.ok && more), ok: true, commands: Object.fromEntries(l) }; } } if (w.length === 1) return { ok: true, ...base, help: Object.fromEntries(Object.values(HELP).flatMap((g) => Object.entries(g))) };
-  }
-  const named = games.has(w[0]) ? w.shift() : null; if (named && !w.length) { current = named; return { ok: true, ...base, now: named }; } const g = games.get(named ?? current); if (!g) throw new Wrong(VERBS.includes(w[0]) ? "no game is running: start one first" : `there is no command or game called ${w[0]}`, [...games.keys(), ...VERBS.filter((k) => k.startsWith(w[0].slice(0, 3)))].slice(0, 6));
-  if (w[0] === "back") { const t = await g.ask({ do: "told", name: w[1] }); if (!t.ok) return t; const [, p] = await anew(g, t); return { ...p, back: w[1], same: p.print === t.print }; }
-  if (w[0] === "replay" && w.includes("--anew")) { const r = files.recording(w[1]); if (!r.before) throw new Wrong(`${w[1]} doesn't know what came before it: record it again`); const [again] = await anew(g, r.before); return again.ask({ do: "replay", recording: r }); }
-  return { ...(games.size > 1 && { game: g.name }), ...(await own(g, w)) };
-}
-const again = new Rebuild(root); let checker = null; const typed = async (g) => { checker ??= await Checker.open(root); g.types ??= (await g.ask({ do: "types" })).types; checker.types(g.types); return checker; }, base = { step: 0, time: 0 }, wrong = (faults, what) => ({ ok: false, code: "type_check", says: `${what} didn't pass its type check, so it didn't run`, faults, ...base });
-/** What the command does itself, with what it knows of files and types; all else goes to the game as it is. */
-async function own(g, w) {
-  const file = (n) => { if (!n) throw new Wrong(`${w[0]} needs a script`, files.scripts().map((s) => s.name).slice(0, 8)); const p = files.find(n); if (!p) throw new Wrong(`there is no script called ${n}`, files.scripts().map((s) => s.name).slice(0, 8)); return p; };
-  switch (w[0]) {
-    case "run": case "check-script": {
-      const p = file(w[1]), c = await typed(g), s = c.script(p); if (!s.ok) return wrong(s.faults, path.basename(p)); if (w[0] === "check-script") return { ok: true, ...base, checked: path.basename(p) };
-      const asked = {}, more = {}; for (let i = 2; i < w.length; i++) { if (!w[i].startsWith("--")) throw new Wrong(`${w[i]}: a script's questions are answered with --word value`); const [k, v] = w[i].slice(2).split(/=(.*)/s); if (k === "no-wait") { more.wait = false; continue; } if (k === "film") { more.film = true; continue; } if (more.film && ["size", "rate", "with"].includes(k)) { const x = v ?? w[++i]; more[k] = k === "rate" ? Number(x) : k === "with" ? x.split(",") : x; continue; } const val = v ?? (w[i + 1] && !w[i + 1].startsWith("--") ? w[++i] : true); if (k === "pace" || k === "fps") more[k] = Number(val); else asked[k] = val; }
-      const about = await g.ask({ do: "opened", js: s.js, others: s.others }); if (!about.ok) return about; const id = files.begin(path.basename(p), { script: path.basename(p), title: about.name, world: g.world, seed: g.seed, code: code(), asked }); await files.save(id, "script.ts", s.text); hint(`runs/${id}`); const r = await g.ask({ do: "script", js: s.js, others: s.others, asked, id, ...more }); if (!r.ok) files.note(id, { state: "failed", error: r.says }); { const t = trace(r.error?.at, s.maps); if (t) r.error = { says: r.error.says, at: `${t.file}:${t.line}:${t.column}` }; } return { ...r, folder: `runs/${id}` };
-    }
-    case "format": { const p = file(w[1]), was = fs.readFileSync(p, "utf8"), now = await format(root, was); if (now !== was) fs.writeFileSync(p, now); return { ok: true, ...base, tidied: path.basename(p), changed: now !== was }; }
-    case "scripts": { const r = await g.ask({ do: "scripts" }); return { ...r, scripts: files.scripts().filter((s) => s.whose !== "shared").map((s) => ({ name: s.name.replace(/\.ts$/, ""), whose: s.whose, does: /about:\s*"([^"]+)"/.exec(s.text)?.[1] ?? "" })) }; }
-    case "rolls": case "rebuild": case "reroll": {
-      const a = ask(w); let plot; if (a.plot !== undefined) { const p = await g.ask({ do: "plots", name: a.plot }); if (!p.ok) return p; plot = p.plot; } if (w[0] === "rolls") return { ok: true, ...base, ...(plot && { seed: again.seed(g.world, plot) }), rolls: again.rolls(g.world, plot).slice(0, 30).map(({ world: _, ...r }) => r) };
-      let last = ""; const look = setInterval(() => { const n = again.state(); if (n?.line && n.line !== last) hint(`${n.so_far} s  ${(last = n.line)}`); }, 500); let r; try { r = await again.make({ world: g.world, plot, ...(a.seed !== undefined && { seed: a.seed }) }); } finally { clearInterval(look); } if (!r.ok) return { ok: false, ...base, code: "refused", says: `${plot} stays as it was: ${r.says}` }; return { ...(await g.ask({ do: "swap" })), plot, seed: r.seed, was: r.was, built: `${r.so_far} s, ${r.says}` };
-    }
-    case "film": { const a = ask(w); if (!g.draws) throw new Wrong("nothing is drawn in this game, so there is no film: start the command with --draws"); const id = files.begin(a.name, { world: g.world, seed: g.seed, code: code() }); hint(`runs/${id}`); const r = await g.ask({ ...a, id }); files.note(id, { state: r.ok ? "done" : "failed", ...(!r.ok && { error: r.says }) }); return { ...r, folder: `runs/${id}` }; }
-    case "compare": { const id = files.begin("compare", { of: [w[1], w[2]] }); try { const r = await new Films(files).beside(w[1] ?? "", w[2] ?? "", id); files.note(id, { state: "done" }); return { ok: true, ...base, ...r, folder: `runs/${id}` }; } catch (e) { files.note(id, { state: "failed", error: e.message }); throw e; } }
-    case "runs": return { ok: true, ...base, runs: files.list().slice(0, 20).map((r) => ({ run: r.id, state: r.state, world: r.world, faults: r.faults ?? 0, files: r.files.length, star: Boolean(r.star) })) };
-    case "star": files.star(w[1] ?? "", true); return { ok: true, ...base, kept: w[1] };
-    case "record": { const r = await g.ask(ask(w)); if (!r.ok || !r.recording) return r; const n = typeof (w.indexOf("--end") >= 0 && w[w.indexOf("--end") + 1]) === "string" ? w[w.indexOf("--end") + 1] : "recording", id = files.begin(n, { recording: n, world: g.world, seed: g.seed, code: code(), state: "done" }); files.note(id, { state: "done" }); await files.save(id, "data/recording.json", JSON.stringify(r.recording)); delete r.recording; return { ...r, folder: `runs/${id}` }; }
-    case "replay": return g.ask({ do: "replay", ...(w[1] && { recording: files.recording(w[1]) }) });
-  }
-  const a = ask(w); for (const [k, src, event] of [["until", a.do === "run" && a.until], ["when", a.when], ["if", a.do !== "list" && a.if, a.on]]) if (src) { const bad = (await typed(g)).condition(String(src), event); if (bad.length) return wrong(bad, `the condition of --${k}`); void k; } return g.ask(a);
-}
-let bad = 0; const say = async (line) => { try { const a = await hear(line); if (a) { print(a); if (!a.ok) bad++; } } catch (e) { bad++; print({ ok: false, code: e.code ?? "failed", says: e.message, ...(e.near?.length && { near: e.near }), step: 0, time: 0 }); } };
-process.on("SIGINT", () => { for (const g of games.values()) g.stop(); process.exit(130); });
-await say(`start ${args.name ?? "lab"} --world ${args.world ?? "lanternside"} --seed ${args.seed ?? 1}`); if (!games.size) process.exit(1);
-if (args.do) { let q = "", part = "", parts = []; for (const c of args.do) { if (q) { if (c === q) q = ""; part += c; } else if (c === "'" || c === '"') { q = c; part += c; } else if (c === ";") { parts.push(part); part = ""; } else part += c; } parts.push(part); for (const p of parts) await say(p.trim()); await hear("stop"); process.exitCode = bad ? 2 : 0; }
-else { const rl = readline.createInterface({ input: process.stdin, output: json ? undefined : process.stdout, prompt: "lab> " }); if (!json) rl.prompt(); for await (const line of rl) { await say(line); if (!json) rl.prompt(); } await hear("stop"); }
+kept?.end(); const games = new Games(root, args, hint), to = { current: null, hint }; process.on("SIGINT", async () => { await games.end(); process.exit(130); });
+const say = async (line) => { if (["exit", "quit"].includes(line.trim())) return true; try { const r = await games.hear(line, to); if (r) { print(r); if (!r.ok) bad++; } return Boolean(r?.stop); } catch (e) { failed(e); return false; } };
+await say(`start ${args.name ?? "lab"}`); if (!games.games.size) process.exit(1);
+if (args.do) { for (const l of lines(args.do)) if (await say(l)) break; } else await listen(say);
+await games.end(); process.exit(args.do && bad ? 2 : 0);
