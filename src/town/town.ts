@@ -196,7 +196,7 @@ export class Town {
   apart(p: THREE.Vector3, v: THREE.Vector3, dt: number, me: unknown): Side | null {
     let side: Side | null = null;
     const most = (Math.hypot(v.x, v.z) + 1.5) * dt, off = (x: number, z: number, deep: number): void => { let k = Math.min(deep, most); const into = v.x * x + v.z * z; /* Not into a wall on the other side. */ for (const up of [0.5, 1.2]) k = Math.min(k, Math.max(0, (this.wall(OUT.set(p.x, p.y + up, p.z), WAY.set(x, 0, z), k + 0.22) ?? 9) - 0.22)); p.x += x * k; p.z += z * k; if (into < 0) { v.x -= x * into; v.z -= z * into; } };
-    for (const q of this.solids.near(p.x, p.z, REACH)) { if (q.top < p.y + 0.26 || q.y > p.y + 1.6) continue; const deep = REACH - Solids.gap(q, p.x, p.z); if (deep <= 0) continue; const n = Solids.out(q, p.x, p.z, this.o); off(n.x, n.z, deep); }
+    for (const q of this.solids.near(p.x, p.z, REACH)) { if (q.top < p.y + 0.26 || q.y > p.y + 1.6) continue; let deep = REACH - Solids.gap(q, p.x, p.z); if (deep <= 0) continue; const n = Solids.out(q, p.x, p.z, this.o); /* Past the side of what comes no higher than the thighs only the legs have to go: between a couch and its table there is no more room than that. */ if (q.top < p.y + LOW) { const l = Math.hypot(v.x, v.z), to = l > 0.1 ? Math.abs(v.x * n.x + v.z * n.z) / l : 0; deep -= (REACH - LEGS) * (1 - THREE.MathUtils.smoothstep(to, 0.5, 0.95)); if (deep <= 0) continue; } off(n.x, n.z, deep); }
     // Bars, which rays go between: as far off as from a wall. High enough that no step of a stair is in the way.
     for (const up of [0.72, 1.05]) { const q = this.near(OUT.set(p.x, p.y + up, p.z), 0.34, this.o); if (!q) continue; const x = p.x - q.x, z = p.z - q.z, l = Math.hypot(x, z); if (l > 0.02 && Math.abs(q.y - p.y - up) < l) { side ??= { x: q.x, z: q.z, nx: x / l, nz: z / l }; if (l < 0.28) off(x / l, z / l, 0.28 - l); } }
     for (const b of this.bodies) { if (b.who === me || Math.abs(b.at.y - p.y) > 1.6) continue; const x = p.x - b.at.x, z = p.z - b.at.z, l = Math.hypot(x, z), deep = b.r + 0.3 - l; if (deep > 0 && l > 1e-4) off(x / l, z / l, deep); }
@@ -240,7 +240,7 @@ export class Town {
     for (const b of this.bodies) { if (!b.stays || y < b.at.y - 0.1 || y > b.at.y + 2.05) continue; const r = b.r + 0.30, px = o.x - b.at.x, pz = o.z - b.at.z, e = (px * d.x + pz * d.z) / l, c = px * px + pz * pz - r * r, h = e * e - c; if (c <= 0 || h <= 0 || e >= 0) continue; const s = Math.sqrt(h); if (far * l > -e - s && far * l < -e + s) best = Math.min(best, (-e - s) / l); } return best;
   }
 }
-/** From the middle of somebody walking to the side of a thing. */ const REACH = 0.28;
+/** From the middle of somebody walking to the side of a thing. */ const REACH = 0.28; /** The same for legs alone, past the side of a low thing; and how high over the floor that comes. */ const LEGS = 0.17, LOW = 0.7;
 const DOWN = new THREE.Vector3(0, -1, 0), OUT = new THREE.Vector3(), WAY = new THREE.Vector3();
 /** Somebody afoot, as a post as thick as they are. */
 export interface Body { at: THREE.Vector3; r: number; who: unknown; /** Not one going by: somebody who stands where they were left, for a camera to keep out of. */ stays?: true; /** On a bench: nobody who could make way. */ sits?: boolean; /** The left hand, for whoever has something in it. */ hand?: THREE.Vector3; /** Something hit them, going this way. */ struck?: (m: { way: THREE.Vector3; gave: number }) => "hit"; /** A loud noise from there. */ hear?: (from: THREE.Vector3, far: number) => void }
