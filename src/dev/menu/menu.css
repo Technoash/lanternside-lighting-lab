@@ -2,8 +2,8 @@
 .labmenu{position:fixed;inset:0;pointer-events:none;z-index:20;font-size:14px;line-height:1.4;font-variant-numeric:tabular-nums}
 .labmenu :is(.lm-window,.lm-pin,.lm-stop,.lm-asked,.lm-return){pointer-events:auto}
 .labmenu h2,.labmenu h3,.labmenu p,.labmenu dl,.labmenu dd,.labmenu pre{margin:0}
-.labmenu :is(button,select,input[type=text]){min-height:28px;padding:3px 9px;border-radius:5px;font-size:13px}
-.labmenu :is(select,input[type=text]){background:#ffffff12;border:1px solid var(--line)}
+.labmenu :is(button,select,input:where([type=text])){min-height:28px;padding:3px 9px;border-radius:5px;font-size:13px}
+.labmenu :is(select,input:where([type=text])){background:#ffffff12;border:1px solid var(--line)}
 .labmenu option{color:#111}
 .labmenu :is(button,input,select,summary,tr,a):focus-visible{outline:2px solid var(--hot);outline-offset:1px}
 .labmenu ::placeholder{color:#b9bcc0a6}
@@ -31,7 +31,7 @@
 .lm-body nav{flex:none;width:112px;overflow:auto;padding:8px 0 8px 8px;display:flex;flex-direction:column;gap:1px;scrollbar-width:none}
 .labmenu .lm-body nav button{border:0;background:none;text-align:left;color:var(--soft);min-height:30px;border-radius:5px 0 0 5px}.labmenu .lm-body nav button:hover{color:var(--ink);background:#ffffff12}.labmenu .lm-body nav button[aria-current]{color:var(--ink);background:#ffffff1c;box-shadow:inset 3px 0 var(--hot)}
 .lm-body main{flex:1;overflow:auto;padding:4px 14px 20px;scrollbar-width:thin;border-left:1px solid var(--line)}
-.lm-says{min-height:26px;padding:4px 14px;font-size:13px;color:var(--soft);border-top:1px solid var(--line);overflow-wrap:anywhere}
+.lm-says:empty{display:none}.lm-says{min-height:26px;padding:4px 14px;font-size:13px;color:var(--soft);border-top:1px solid var(--line);overflow-wrap:anywhere}
 
 .lm-part{padding:10px 0 6px}.lm-part+.lm-part{border-top:1px solid var(--line)}
 .lm-part h3{display:flex;align-items:center;gap:4px;font-size:15px;font-weight:600;margin-bottom:4px}.lm-part h3>span:first-child{margin-right:auto;overflow-wrap:anywhere}
@@ -50,13 +50,13 @@
 .labmenu .lm-link{border:0;background:none;padding:3px 0;color:var(--soft);text-decoration:underline;text-underline-offset:3px}
 .lm-path{position:relative;flex:1 1 200px}.lm-guess{position:absolute;z-index:3;left:0;right:0;top:100%;display:grid;background:#1c2026;border:1px solid var(--line);border-radius:6px;padding:3px}.labmenu .lm-guess button{border:0;background:none;text-align:left}
 .lm-help{display:grid;grid-template-columns:max-content 1fr;gap:3px 14px;font-size:13px}.lm-help dt{font-weight:600}.lm-help dd{color:var(--soft)}
-.lm-hit summary{display:flex;gap:8px;align-items:baseline;cursor:pointer;padding:6px 0;list-style:none}.lm-hit summary::before{content:"▸";color:var(--soft)}.lm-hit[open] summary::before{content:"▾"}.lm-hit summary b{font-weight:600;flex:1}.lm-back{height:120px;margin:4px 0}
+.lm-hit summary{display:flex;gap:8px;align-items:baseline;cursor:pointer;padding:6px 0;list-style:none}.lm-hit summary::before{content:"▸";color:var(--soft)}.lm-hit[open] summary::before{content:"▾"}.lm-hit summary b{font-weight:600;flex:1}.lm-back{height:120px;margin:4px 0;display:flex}
 .lm-said{max-height:340px;overflow:auto;user-select:text}.lm-said>div{padding:3px 0}.lm-said b{font:600 12.5px/1.4 ui-monospace,Menlo,Consolas,monospace}.lm-said pre{font:12px/1.45 ui-monospace,Menlo,Consolas,monospace;color:var(--soft);white-space:pre-wrap;overflow-wrap:anywhere}.lm-said pre[data-ok=false]{color:#ff9a86}
 
 .lm-table .lm-bar{display:flex;align-items:center;gap:8px;padding:4px 0;color:var(--soft);font-size:13px}.lm-table .lm-bar>input{flex:1}.lm-table label{display:flex;align-items:center;gap:5px;white-space:nowrap}.lm-of{margin-left:auto!important;white-space:nowrap}
 .lm-cols{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:4px 10px;padding:6px 0;font-size:13px}
 .lm-scroll{overflow:auto;scrollbar-width:thin}
-.labmenu table{border-collapse:collapse;width:100%;font-size:12.5px}.labmenu th{text-align:left;font-weight:600;color:var(--soft);white-space:nowrap;padding:0 12px 3px 0;position:sticky;top:0;background:#171a1f}.labmenu th button{border:0;background:none;padding:2px 0;min-height:24px;font-weight:600;color:inherit;font-size:12.5px}.labmenu td{padding:3px 12px 3px 0;border-top:1px solid #ffffff12;white-space:nowrap;max-width:230px;overflow:hidden;text-overflow:ellipsis}.lm-table tbody tr{cursor:pointer}.lm-table tbody tr:hover{background:#ffffff14}
+.labmenu table{border-collapse:collapse;width:100%;font-size:12.5px}.labmenu th{text-align:left;font-weight:600;color:var(--soft);white-space:nowrap;padding:0 12px 3px 0;position:sticky;top:0;background:#171a1f}.labmenu th :is(button,span){display:inline-flex;align-items:center;border:0;background:none;padding:0;min-height:24px;font-weight:600;color:inherit;font-size:12.5px}.labmenu td{padding:3px 12px 3px 0;border-top:1px solid #ffffff12;white-space:nowrap;max-width:230px;overflow:hidden;text-overflow:ellipsis}.lm-table tbody tr{cursor:pointer}.lm-table tbody tr:hover{background:#ffffff14}
 .lm-bars td{position:relative}.lm-bars td:first-child{width:60%}.lm-bars i{position:absolute;left:0;bottom:1px;height:3px;background:#338ced;border-radius:0 2px 2px 0}
 
 .lm-pin{display:flex!important;flex-direction:column;overflow:hidden}

@@ -19,6 +19,7 @@ export default script({
     keep(() => ({ height: her.at.y - lift.at.y, speed: lift.speed }));
     let falls = 0;
     let through = 0;
+    let waited = 0;
     for (let i = 0; i < asked.jumps; i++) {
       // Round the car, from the middle out to the edge and back, each at a later moment of the ride.
       const turn = i * 2.4;
@@ -33,7 +34,18 @@ export default script({
       await seconds(0.3);
       const missed = her.floorsMissed;
       void lift.go({ floor: to }).catch((e: Error) => log("the lift:", e.message));
-      await until(() => Math.abs(lift.speed) > 0.05, { within: 30 });
+      // Close to the doors she keeps them open, as anybody would, and the lift waits.
+      const off = await until(() => Math.abs(lift.speed) > 0.05, { within: 30 }).then(
+        () => true,
+        () => false,
+      );
+      if (!off) {
+        waited++;
+        await her.put({ at: { x: lift.at.x, y: lift.at.y, z: lift.at.z } });
+        await until(() => Math.abs(lift.speed) > 0.05, { within: 60 });
+        await until(() => lift.speed === 0, { within: 120 });
+        continue;
+      }
       await seconds(moment);
       await her.jump();
       await seconds(1);
@@ -45,7 +57,7 @@ export default script({
       await until(() => lift.speed === 0, { within: 120 });
     }
     log(
-      `${asked.jumps} jumps in ${lift.title}, ${falls} falls, and ${through} times the floor went through her and she stayed on it`,
+      `${asked.jumps - waited} jumps in ${lift.title}, ${falls} falls, and ${through} times the floor went through her and she stayed on it`,
     );
   },
 });

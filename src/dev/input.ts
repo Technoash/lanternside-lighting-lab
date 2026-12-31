@@ -15,12 +15,12 @@ export class ScriptPad {
   private set(name: PadButton, v: number): void { const b = this.raw.buttons[BUTTONS.indexOf(name as never)]!; b.value = v; b.pressed = v > 0.5; }
   private stick(i: 0 | 2): { set(x: number, y: number): void; moveTo(to: readonly [number, number], how: { over: number }): Promise<void> } {
     const a = this.raw.axes, put = (x: number, y: number): void => { a[i] = lim(x); a[i + 1] = -lim(y); }, let_ = (): void => { a[i] = a[i + 1] = 0; };
-    return { set: (x, y) => { this.touch(let_); put(x, y); }, moveTo: async ([x, y], { over }) => { this.touch(let_); const n = Math.max(1, Math.round(over * 60)), x0 = a[i]!, y0 = -a[i + 1]!; for (let k = 1; k <= n; k++) { put(x0 + ((x - x0) * k) / n, y0 + ((y - y0) * k) / n); await this.steps.step(); } } };
+    return { set: (x, y) => { this.touch(let_); put(x, y); }, moveTo: async ([x, y], { over }) => { this.touch(let_); const n = this.steps.count(over), x0 = a[i]!, y0 = -a[i + 1]!; for (let k = 1; k <= n; k++) { put(x0 + ((x - x0) * k) / n, y0 + ((y - y0) * k) / n); await this.steps.step(); } } };
   }
   readonly leftStick = this.stick(0); readonly rightStick = this.stick(2);
   get leftTrigger(): number { return this.raw.buttons[6]!.value; } set leftTrigger(v: number) { this.touch(() => this.set("lt", 0)); this.set("lt", lim(v, 0)); }
   get rightTrigger(): number { return this.raw.buttons[7]!.value; } set rightTrigger(v: number) { this.touch(() => this.set("rt", 0)); this.set("rt", lim(v, 0)); }
-  private button(n: PadButton): { down: boolean; hold(s: number): Promise<void> } { const pad = this; return { get down(): boolean { return pad.raw.buttons[BUTTONS.indexOf(n as never)]!.pressed; }, set down(on: boolean) { pad.touch(() => pad.set(n, 0)); pad.set(n, on ? 1 : 0); }, async hold(s: number): Promise<void> { this.down = true; await pad.steps.step(Math.max(1, Math.round(s * 60))); pad.set(n, 0); await pad.steps.step(); } }; }
+  private button(n: PadButton): { down: boolean; hold(s: number): Promise<void> } { const pad = this; return { get down(): boolean { return pad.raw.buttons[BUTTONS.indexOf(n as never)]!.pressed; }, set down(on: boolean) { pad.touch(() => pad.set(n, 0)); pad.set(n, on ? 1 : 0); }, async hold(s: number): Promise<void> { this.down = true; await pad.steps.step(pad.steps.count(s)); pad.set(n, 0); await pad.steps.step(); } }; }
   still(): void { this.raw.axes.fill(0); for (const b of this.raw.buttons) { b.pressed = false; b.value = 0; } }
 }
 const keyOf = (code: string): string => (/^Key(.)$/.exec(code)?.[1] ?? /^Digit(.)$/.exec(code)?.[1] ?? { Space: " ", Escape: "Escape" }[code] ?? code).toLowerCase();

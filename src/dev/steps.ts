@@ -7,7 +7,7 @@ export interface Branch { fn: () => unknown; parent: Branch | null; kids: Branch
 /** How long a wait lasts before it fails, in seconds of game time, unless it says. */ const LONG = 60;
 export class Steps {
   /** Every script running: each is the root of its own branches. */ readonly roots: Branch[] = []; /** Whose turn it is. */ now: Branch | null = null; /** Real time a script may take between two steps before it is said to hang, in ms. */ limit = 5000; private outside = 0;
-  constructor(private readonly time: () => number) {}
+  constructor(private readonly time: () => number, /** So many seconds, in steps. */ readonly count: (seconds: number) => number = (s) => Math.max(1, Math.round(s * 60))) {}
   private branch(fn: () => unknown, parent: Branch | null): Branch { const b = { fn, parent, kids: [], wait: null, done: false, dead: false, error: null, value: undefined, release: [] } as unknown as Branch; b.owner = parent?.owner ?? b; parent?.kids.push(b); return b; }
   /** Something that takes real time and is meant to, such as a picture: the world holds still for it, however long. */
   async real<T>(p: Promise<T>): Promise<T> { this.outside++; const b = this.now; try { return await p; } finally { this.outside--; void b; } }
