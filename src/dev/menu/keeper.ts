@@ -1,5 +1,5 @@
 // The page's side of the lab's own server (tools/lab/server.mjs): runs, their logs and pictures, and scripts. Without that server nothing is kept, and whoever asks is told.
-import { LabError } from "../list.js"; import type { Lab, Outside } from "../open.js"; import { realNow } from "../host.js"; import type { Recording } from "../input.js"; import type { Line, Run } from "../scripts.js";
+import { LabError } from "../list.js"; import type { Lab, Made, Outside, Rolls } from "../open.js"; import { realNow } from "../host.js"; import type { Recording } from "../input.js"; import type { Line, Run } from "../scripts.js";
 export interface Kept { id: string; name?: string; title?: string; began?: string; state?: string; world?: string; script?: string; faults?: number; star?: boolean; files: { file: string; bytes: number }[]; bytes: number }
 export interface Text { name: string; whose: "built-in" | "shared" | "yours"; text: string; changed: number }
 const at = (s: number): string => `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, "0")}`;
@@ -23,6 +23,11 @@ export class Keeper implements Outside {
   async read(name: string): Promise<Recording> { return (await this.ask<{ recording: Recording }>("GET", `recording?name=${encodeURIComponent(name)}`)).recording; }
   /** A picture of the world as it stands. It holds still, the light begins anew, and it is taken once that has settled. */
   async shot(run: string, name: string, quick: boolean): Promise<string> { const { v } = this.lab.game, was = this.lab.clock.paused, f = `shots/${/\.(png|jpg)$/i.test(name) ? name : `${name || `at-${this.lab.clock.time.toFixed(2)}`}.png`}`; if (!was) this.lab.clock.paused = true; try { v.reset(); for (let i = 0; i < (quick ? 24 : 90); i++) await this.picture(); const b = await this.now(); await this.put(run, f, b); await this.put(run, f.replace("shots/", "data/").replace(/\.\w+$/, ".json"), new Blob([JSON.stringify(this.about(), null, 1)])); return f; } finally { if (!was) this.lab.clock.paused = false; } }
+  // Plots made again. The server knows how; the page says only which.
+  private get world(): string { return this.lab.game.here.id; }
+  async rebuild(o: { plot: string; seed?: number | "new" }): Promise<Made> { let s = await this.ask<{ now: Made }>("POST", "rebuild", { world: this.world, ...o }); while (!s.now.ended) { await new Promise((r) => setTimeout(r, 400)); s = await this.ask("GET", "rebuild"); } return s.now; }
+  async making(): Promise<Made | null> { return (await this.ask<{ now: Made | null }>("GET", "rebuild")).now; } async stopMaking(): Promise<void> { await this.ask("POST", "rebuild-stop", {}); }
+  async rolls(plot?: string): Promise<Rolls> { return this.ask("GET", `rolls?world=${encodeURIComponent(this.world)}${plot ? `&plot=${encodeURIComponent(plot)}` : ""}`); }
   private picture(): Promise<void> { return new Promise((r) => requestAnimationFrame(() => r())); }
   private about(): object { const { list, clock } = this.lab, get = (p: string): unknown => { try { return list.said(list.find(p).read()); } catch { return null; } }; return { made: new Date().toISOString(), took: realNow() | 0, step: clock.steps, time: +clock.time.toFixed(3), world: get("world.id"), code: get("world.code"), hour: get("sky.hour"), weather: get("sky.weather"), camera: get("camera.at"), heading: get("camera.heading"), pitch: get("camera.pitch"), place: get("camera.room") }; }
   /** What is on the screen now, as a file. */

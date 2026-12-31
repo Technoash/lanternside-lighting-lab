@@ -46,7 +46,7 @@ export function guard(name: string, k: { values: object; does?: object | undefin
 /** The whole list as TypeScript. `names`: which things of a kind to name, for the kinds that are few enough. */
 export function declarations(kinds: ReadonlyMap<string, Kind<never>>, singles: ReadonlyMap<string, Single>, names: (kind: string) => string[], about = "the running game"): string {
   const ks = [...kinds], many = ([n, k]: [string, Kind<never>]): string => {
-    const list = [...new Set([...Object.keys(k.names ?? {}).filter((x) => k.names![x]!()), ...(k.many ? [] : names(n))])], one = cap(n), made = k.make ? `, {\n${fields(k.make.takes, "      ")}\n    }` : "";
+    const list = [...new Set([...Object.keys(k.names ?? {}), ...(k.many ? [] : names(n))])], one = cap(n), made = k.make ? `, {\n${fields(k.make.takes, "      ")}\n    }` : "";
     return `    /** ${tidy(k.about)}. */\n    readonly ${key(n)}: Many<${one}, ${one}Events${made}>${list.length ? ` & {\n${list.map((x) => `      readonly ${key(x)}: ${k.typed?.(x) ?? one};`).join("\n")}\n    }` : ""};`;
   };
   return `// Made from ${about}. Do not edit: it is written again each time a game starts.

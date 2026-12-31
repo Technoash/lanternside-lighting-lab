@@ -6,7 +6,7 @@ export default script({
   asks: {
     place: ask.text("One of the lab's places to go to first. Empty stays here"),
     from: ask.text("Where to begin: x,y,z, or a thing by name. Empty is where she stands"),
-    to: ask.text("Where to go: x,y,z, or a thing by name"),
+    to: ask.text("Where to go: x,y,z, or a thing by name", { must: true }),
     trips: ask.number("How many times up and down", { start: 3, min: 1, max: 1000 }),
     run: ask.yes("Run all the way", { start: true }),
   },

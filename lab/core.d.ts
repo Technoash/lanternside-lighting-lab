@@ -128,7 +128,7 @@ declare module "lab" {
     number(about: string, how: { start: number; min?: number; max?: number }): Ask<number>;
     choice<const C extends string>(about: string, of: readonly C[], how?: { start?: C }): Ask<C>;
     yes(about: string, how?: { start?: boolean }): Ask<boolean>;
-    text(about: string, how?: { start?: string }): Ask<string>;
+    text(about: string, how?: { start?: string; /** It has to be answered before the script runs. */ must?: boolean }): Ask<string>;
   };
   export interface Script<A> {
     /** What it is called in the list. */

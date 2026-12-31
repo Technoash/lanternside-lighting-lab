@@ -1,0 +1,7 @@
+{
+  "my-world": {
+    "in": "../my-town",
+    "run": ["node", "build.mjs", "--lab", "{lab}", "--plot", "{plot}"],
+    "roll": { "file": "lots.json", "at": "lots.{plot}.seed" }
+  }
+}

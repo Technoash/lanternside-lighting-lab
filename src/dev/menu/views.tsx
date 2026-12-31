@@ -1,6 +1,6 @@
 // What can be pinned to the screen. A new view is one entry here, and it can then be pinned, kept in a layout and loaded again.
 import { type FC, useEffect, useState } from "react"; import { Rnd } from "react-rnd";
-import { times } from "../times.js"; import { ScriptPin } from "./bench.js"; import { alike, Chart, MOST } from "./chart.js"; import { Now, Safe, Tool, useAsk, useKit, useLive, useMenu, Value } from "./kit.js"; import { Doing, Row, Field } from "./rows.js"; import type { Pin } from "./store.js"; import { Table, type Ways } from "./table.js"; import { number, plainly } from "./words.js";
+import { times } from "../times.js"; import { CostPin } from "./costs.js"; import { ScriptPin } from "./bench.js"; import { alike, Chart, MOST } from "./chart.js"; import { Now, Safe, Tool, useAsk, useKit, useLive, useMenu, Value } from "./kit.js"; import { Doing, Row, Field } from "./rows.js"; import type { Pin } from "./store.js"; import { Table, type Ways } from "./table.js"; import { number, plainly } from "./words.js";
 export interface Showing { pin: Pin; change: (at: Record<string, unknown>) => void }
 export interface View { title: (at: Record<string, unknown>) => string; body: FC<Showing>; /** The smallest it can be read at. */ least: [number, number] }
 const whose = (path: string): string => { const p = path.split("."); return p.length === 3 ? `${plainly(p[2]!)}, ${p[1] === "me" ? "you" : p[1]}` : plainly(path); };
@@ -19,7 +19,7 @@ function Whole({ pin }: Showing) { const { lab } = useKit(), t = pin.at.thing as
 function Do({ pin }: Showing) { try { return <Doing path={pin.at.path as string} open />; } catch { return <p className="lm-note">That isn’t here now.</p>; } }
 export const views = new Map<string, View>([
   ["value", { title: (a) => whose(a.path as string), body: OneValue, least: [120, 52] }], ["chart", { title: (a) => (a.paths as string[]).map(whose).join(", "), body: OneChart, least: [200, 120] }], ["table", { title: (a) => plainly(a.kind as string), body: ({ pin, change }) => <Table small ways={pin.at as unknown as Ways} change={(w) => change({ ...w })} />, least: [220, 110] }],
-  ["thing", { title: (a) => a.thing as string, body: Whole, least: [240, 120] }], ["timings", { title: () => "Where the time goes", body: () => <div className="lm-scroll"><Timings /></div>, least: [240, 120] }], ["script", { title: (a) => String(a.name).replace(/\.ts$/, ""), body: ScriptPin, least: [200, 80] }], ["do", { title: (a) => a.path as string, body: Do, least: [180, 70] }],
+  ["thing", { title: (a) => a.thing as string, body: Whole, least: [240, 120] }], ["timings", { title: () => "Where the time goes", body: () => <div className="lm-scroll"><Timings /></div>, least: [240, 120] }], ["cost", { title: (a) => (a.follow === "here" ? "Cost, where you are" : a.follow === "top" ? "Dearest in view" : `Cost of ${String(a.follow)}`), body: CostPin, least: [220, 120] }], ["script", { title: (a) => String(a.name).replace(/\.ts$/, ""), body: ScriptPin, least: [200, 80] }], ["do", { title: (a) => a.path as string, body: Do, least: [180, 70] }],
 ]);
 const SNAP = 12, near = (v: number, w: number, W: number): number => (v < SNAP ? 0 : v + w > W - SNAP ? W - w : v);
 export function Pinned({ pin }: { pin: Pin }) {

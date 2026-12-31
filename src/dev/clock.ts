@@ -5,7 +5,7 @@ const rest = typeof MessageChannel === "undefined" ? () => new Promise<void>((r)
 /** Let whatever is waiting outside the game have its turn. */ export const breathe = rest;
 export class Clock {
   /** A step, when they are even. */ dt = 1 / 60; steps = 0; time = 0; speed = 1; /** Even steps, whatever the frame rate. */ even = host !== null; private held = false; /** What stopped the world last, for whoever asks. */ readonly stops: Stop[] = []; private readonly waiting: ((s: Stop) => void)[] = [];
-  /** After each step, in order. */ readonly after: ((dt: number) => void)[] = []; /** Just before it. */ readonly before: ((dt: number) => void)[] = []; /** Scripts have their turn between steps, while there are any. */ turn: (() => Promise<void>) | null = null; /** Something still loading that the next step should wait for, in a hosted game. */ loading: (() => boolean) | null = null;
+  /** After each step, in order. */ readonly after: ((dt: number) => void)[] = []; /** Just before it. */ readonly before: ((dt: number) => void)[] = []; /** Scripts have their turn between steps, while there are any. */ turn: (() => Promise<void>) | null = null; /** Something still loading that the next step should wait for, in a hosted game. */ loading: (() => boolean) | null = null; /** Milliseconds spent waiting for that, so far. */ waited = 0;
   /** Told when it is paused or let go. */ onHold: (held: boolean) => void = () => {}; private busy = false; private owed = 0; /** How the frame just gone was spent: steps taken. */ took = 0;
   constructor(private readonly move: (dt: number) => void) {}
   get paused(): boolean { return this.held; } set paused(on: boolean) { if (on === this.held) return; this.held = on; this.owed = 0; this.onHold(on); }
@@ -27,7 +27,7 @@ export class Clock {
     const most = o.steps ?? Infinity, from = this.steps; this.held = false; this.onHold(false); let slept = realNow(), stopped: Stop | null = null; const heard = (s: Stop): void => { stopped = s; }; this.waiting.push(heard); const t0 = realNow(), g0 = this.time; this.busy = true;
     try {
       while (this.steps - from < most && !this.held) {
-        if (host && this.loading) while (this.loading()) await breathe();
+        if (host && this.loading?.()) { const w0 = realNow(); while (this.loading()) await breathe(); this.waited += realNow() - w0; }
         const p = this.step(); if (p) await p; if (o.each) await o.each(); if (stopped) break; if (o.until?.()) return { steps: this.steps - from, stopped: null, done: true };
         if (o.pace) { const ahead = (this.time - g0) / o.pace - (realNow() - t0) / 1000; if (ahead > 0.004) { await new Promise((r) => setTimeout(r, ahead * 1000)); slept = realNow(); continue; } }
         if (realNow() - slept > 8) { await breathe(); slept = realNow(); }
