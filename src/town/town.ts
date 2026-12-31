@@ -11,7 +11,7 @@ import { detailTexture } from "./details.js";
 import { lampOf } from "../engine/lighting/lamps.js";
 import { boardsIn, Signs } from "./signs.js";
 import { type Place, placesOf, seatOf } from "./seats.js";
-import { shapesOf, Solids } from "./solids.js";
+import { KNEES, shapesOf, Solids } from "./solids.js";
 import { isClearGlass, isDecal, isWorn, specOf } from "./materials.js";
 import type { CarPart } from "./car.js";
 import { Touch } from "./touch.js";
@@ -193,12 +193,13 @@ export class Town {
   /** Is any of the town in a box, however it is turned? */
   filled(m: THREE.Matrix4, half: THREE.Vector3): boolean { const r = half.length(), b = this.bin.setFromCenterAndSize(this.o.set(0, 0, 0), half.clone().multiplyScalar(2)), x = m.elements[12]!, y = m.elements[13]!, z = m.elements[14]!; for (const t of this.tiles.values()) { const c = t.collision; if (!c || x < c.box.min.x - r || x > c.box.max.x + r || y < c.box.min.y - r || y > c.box.max.y + r || z < c.box.min.z - r || z > c.box.max.z + r) continue; if (c.bvh.intersectsBox(b, m) || c.panes?.intersectsBox(b, m)) return true; } return false; }
   /** Keep a body its own width from the furniture and other people: it is moved out, no faster than it could walk, and what it was doing toward them is taken off its speed. What comes no higher than a step is stepped on. Gives back the side of what it stands against, for its feet. */
-  apart(p: THREE.Vector3, v: THREE.Vector3, dt: number, me: unknown): Side | null {
+  apart(p: THREE.Vector3, v: THREE.Vector3, dt: number, me: unknown, /** In a jump the knees go first: what is straight ahead stops them that much sooner. */ jumps = false): Side | null {
     let side: Side | null = null;
     const most = (Math.hypot(v.x, v.z) + 1.5) * dt, off = (x: number, z: number, deep: number): void => { let k = Math.min(deep, most); const into = v.x * x + v.z * z; /* Not into a wall on the other side. */ for (const up of [0.5, 1.2]) k = Math.min(k, Math.max(0, (this.wall(OUT.set(p.x, p.y + up, p.z), WAY.set(x, 0, z), k + 0.22) ?? 9) - 0.22)); p.x += x * k; p.z += z * k; if (into < 0) { v.x -= x * into; v.z -= z * into; } };
-    for (const q of this.solids.near(p.x, p.z, REACH)) { if (q.top < p.y + 0.26 || q.y > p.y + 1.6) continue; let deep = REACH - Solids.gap(q, p.x, p.z); if (deep <= 0) continue; const n = Solids.out(q, p.x, p.z, this.o); /* Past the side of what comes no higher than the thighs only the legs have to go: between a couch and its table there is no more room than that. */ if (q.top < p.y + LOW) { const l = Math.hypot(v.x, v.z), to = l > 0.1 ? Math.abs(v.x * n.x + v.z * n.z) / l : 0; deep -= (REACH - LEGS) * (1 - THREE.MathUtils.smoothstep(to, 0.5, 0.95)); if (deep <= 0) continue; } off(n.x, n.z, deep); }
+    const short = (x: number, z: number, l: number): void => { const s = Math.hypot(v.x, v.z), into = -(v.x * x + v.z * z); if (jumps && l < KNEES && into > 0.8 * s && s > 0.1) off(x, z, Math.min(KNEES - l, (into + 0.8) * dt)); };
+    for (const q of this.solids.near(p.x, p.z, jumps ? KNEES : REACH)) { if (q.top < p.y + 0.26 || q.y > p.y + 1.6) continue; const l = Solids.gap(q, p.x, p.z); let deep = REACH - l; if (deep <= 0) { if (jumps && l < KNEES) { const n = Solids.out(q, p.x, p.z, this.o); short(n.x, n.z, l); } continue; } const n = Solids.out(q, p.x, p.z, this.o); /* Past the side of what comes no higher than the thighs only the legs have to go: between a couch and its table there is no more room than that. */ if (q.top < p.y + LOW) { const l = Math.hypot(v.x, v.z), to = l > 0.1 ? Math.abs(v.x * n.x + v.z * n.z) / l : 0; deep -= (REACH - LEGS) * (1 - THREE.MathUtils.smoothstep(to, 0.5, 0.95)); if (deep <= 0) continue; } off(n.x, n.z, deep); }
     // Bars, which rays go between: as far off as from a wall. High enough that no step of a stair is in the way.
-    for (const up of [0.72, 1.05]) { const q = this.near(OUT.set(p.x, p.y + up, p.z), 0.34, this.o); if (!q) continue; const x = p.x - q.x, z = p.z - q.z, l = Math.hypot(x, z); if (l > 0.02 && Math.abs(q.y - p.y - up) < l) { side ??= { x: q.x, z: q.z, nx: x / l, nz: z / l }; if (l < 0.28) off(x / l, z / l, 0.28 - l); } }
+    for (const up of [0.72, 1.05]) { const q = this.near(OUT.set(p.x, p.y + up, p.z), jumps ? KNEES : 0.34, this.o); if (!q) continue; const x = p.x - q.x, z = p.z - q.z, l = Math.hypot(x, z); if (l > 0.02 && Math.abs(q.y - p.y - up) < l) { if (l < 0.34) side ??= { x: q.x, z: q.z, nx: x / l, nz: z / l }; if (l < 0.28) off(x / l, z / l, 0.28 - l); else short(x / l, z / l, l); } }
     for (const b of this.bodies) { if (b.who === me || Math.abs(b.at.y - p.y) > 1.6) continue; const x = p.x - b.at.x, z = p.z - b.at.z, l = Math.hypot(x, z), deep = b.r + 0.3 - l; if (deep > 0 && l > 1e-4) off(x / l, z / l, deep); }
     return side;
   }
