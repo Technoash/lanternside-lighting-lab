@@ -5,7 +5,7 @@ import type { Person } from "../town/person.js";
 import type { Follow } from "./follow.js";
 /** What the player is asking, in the terms controls.ts has. */
 export interface Hands { go: number; side: number; fast: boolean; yaw: number; space: boolean; lt: number; rt: number; /** Where they would walk. */ want: THREE.Vector3; keys: ReadonlySet<string>; held: ReadonlySet<string> }
-/** Is there something to be got onto, or somebody on it? */ export type Near = "" | "near" | "ride"; export type What = "bike" | "boat" | "motor";
+/** Is there something to be got onto, or somebody on it? */ export type Near = "" | "near" | "ride"; export type What = "bike" | "boat" | "motor" | "lift";
 export interface Mountable {
   readonly what: What; /** This one has them. */ holds(p: Person): boolean; /** Metres to the nearest they could take, Infinity if there is none. */ gap(p: Person): number; /** On, off, in or out. */ key(p: Person): boolean; /** Say once what the key would do here. */ tell(p: Person): void; /** What the key would do for them now, in a few words. */ words?(p: Person): string;
   /** The player's hands, once a frame. True while they are its. */ act(dt: number, p: Person, h: Hands, cam: THREE.PerspectiveCamera, follow: Follow): boolean; /** Another of the controller's buttons. */ button(p: Person, b: string): boolean; leave(p: Person): void; /** Has them only for a moment, on the way out: no buttons of its own. */ readonly passing?: boolean;

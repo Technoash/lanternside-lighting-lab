@@ -29,8 +29,8 @@ export class Touch {
     return this.cars(o, d, best ? best.distance : far, skip) ?? best;
   }
   /** Only what is on wheels. */
-  cars(o: THREE.Vector3, d: THREE.Vector3, far: number, skip: unknown = null): Hit | null {
-    let best: Hit | null = null; for (const b of this.things.blocks) { if (!b.root.visible || !b.shell || (skip && b.own === skip)) continue; const at = b.root.position, reach: number = best ? (best as Hit).distance : far; if (Math.abs(o.y - at.y) > far + 3 || !passes(o, d, reach, at.x, at.z, 2.5)) continue;
+  cars(o: THREE.Vector3, d: THREE.Vector3, far: number, skip: unknown = null, among: readonly Block[] | null = null): Hit | null {
+    let best: Hit | null = null; for (const b of among ?? this.things.blocks) { if (!b.root.visible || !b.shell || (skip && b.own === skip)) continue; const at = b.root.position, reach: number = best ? (best as Hit).distance : far; if (Math.abs(o.y - at.y) > far + 3 || !passes(o, d, reach, at.x, at.z, 2.5)) continue;
       const mesh = this.mesh(b.shell.body, () => carMesh(b.shell!.body)); b.root.updateMatrix(); this.back.copy(b.root.matrix).invert(); const k: Plain | null = mesh && this.into(mesh, this.back, b.root.matrix, o, d, reach, 1); if (!k) continue; const z = P.copy(o).addScaledVector(d, k.distance).applyMatrix4(this.back).z, g = b.shell.glass; best = { ...k, on: b, soft: false, glass: k.mat === "car.side" ? /* above a window the side turns over into the roof, and that is metal */ Math.abs(k.normal.y) < 0.5 && P.y > 0.9 && z > g[0] + 0.25 && z < g[3] - 0.3 : k.mat === "car.top" ? (z > g[0] && z < g[1]) || (z > g[2] && z < g[3]) : false }; } return best;
   }
   /** What of the furniture stands close by: looked up again when whoever asks has gone a little way. */
@@ -38,6 +38,8 @@ export class Touch {
     const { props } = this.things; if (!props || (Math.abs(o.x - this.seen.x) < 1.5 && Math.abs(o.z - this.seen.z) < 1.5 && this.had === props.length)) return this.close; this.seen.copy(o); this.had = props.length; this.close.length = 0;
     for (const p of props) for (const a of p.at) { const far = AROUND + p.radius; if (Math.abs(a.p.x - o.x) > far || Math.abs(a.p.z - o.z) > far) continue; const mesh = this.mesh(p, () => propMesh(p)); if (mesh) this.close.push({ mesh, m: a.m, back: a.m.clone().invert(), scale: new THREE.Vector3().setFromMatrixColumn(a.m, 0).length(), x: a.p.x, z: a.p.z, r: p.radius + 0.1 }); } return this.close;
   }
+  /** Each kind of furniture and vehicle is made into a tree when it is first come near, 5 to 40 ms a kind: whoever looks at the town at every step (learned.ts) has them made beforehand, one call a kind. */
+  warm(): (() => void)[] { const out: (() => void)[] = []; for (const p of this.things.props ?? []) out.push(() => void this.mesh(p, () => propMesh(p))); for (const b of this.things.blocks) { const body = b.shell?.body; if (body) out.push(() => void this.mesh(body, () => carMesh(body))); } return out; }
   private mesh(key: object, make: () => Mesh | null): Mesh | null { let m = this.kinds.get(key); if (m === undefined) this.kinds.set(key, (m = make())); return m; }
   private into(q: Mesh, back: THREE.Matrix4, m: THREE.Matrix4, o: THREE.Vector3, d: THREE.Vector3, far: number, scale: number): Plain | null {
     this.ray.origin.copy(o).applyMatrix4(back); this.ray.direction.copy(d).transformDirection(back); const h = q.bvh.raycastFirst(this.ray, THREE.DoubleSide); if (!h || h.distance * scale > far) return null;

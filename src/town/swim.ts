@@ -5,6 +5,7 @@ import * as THREE from "three";
 import type { Pose } from "./motion.js";
 import { lay, surge, type Round, type Stroke } from "./strokes.js";
 import type { Waters } from "./water.js";
+import { N } from "./tune.js";
 const clamp = THREE.MathUtils.clamp, smooth = THREE.MathUtils.smoothstep, RAD = Math.PI / 180, TAU = Math.PI * 2, wrap = (a: number): number => a - TAU * Math.round(a / TAU), X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1), Q0 = new THREE.Quaternion(), Q1 = new THREE.Quaternion();
 /** Metres of water, for somebody 1.7 tall: afloat past the first, or at once past the second; standing again under the third, if it is no more than the fourth just now. A wave going by is not enough to change it either way. */
 const FLOAT = 1.26, LIFTED = 1.6, STAND = 1.02, SHALLOW = 1.14;
@@ -29,7 +30,7 @@ export class Swim {
     const { at } = p, w = this.waters.level(at.x, at.z); this.since += dt; this.gone += dt; if (w === null || ground === null) { this.depth = 0; this.deep *= Math.exp(-dt * 2); this.flow.set(0, 0, 0); this.breaking = 0; if (!this.on) return null; } else {
       const was = this.level; this.level = w; this.depth = Math.max(0, w - ground); if (this.gone > 5) { this.deep = this.depth; this.calm = w; } this.gone = 0; this.deep += (this.depth - this.deep) * (1 - Math.exp(-dt / 2.4)); this.calm += (w - this.calm) * (1 - Math.exp(-dt / 1.1)); if (dt > 0) this.rising += (clamp((w - was) / dt, -2.5, 2.5) - this.rising) * (1 - Math.exp(-dt * 12)); this.breaking = this.depth > 0.1 ? this.waters.breaking(at.x, at.z) : 0;
       this.waters.flow(at.x, this.on ? this.y : Math.min(w, ground + 0.6), at.z, this.near); if (this.depth <= 0.02) this.near.set(0, 0, 0); /* What the waves carry in has to go out again, and does, low down and all the time: nearly as much is taken off as they have brought on the whole, or nobody would ever get out past them. */ this.brought.lerp(this.near, 1 - Math.exp(-dt / 5)); this.near.x -= this.brought.x * 0.8; this.near.z -= this.brought.z * 0.8; this.flow.lerp(this.near, 1 - Math.exp(-dt / 0.25)); }
-    const k = this.size; if (!this.on) return this.since > 1 && (this.deep > FLOAT * k || (this.depth > LIFTED * k && this.deep > 0.9 * k) || this.depth > 1.9 * k || (p.rise < -0.5 && this.depth > 0.95 * k)) ? "float" : null;
+    const k = this.size; if (N.deckDry > 0 && !this.on && ground !== null && w !== null && ground > w + 0.05) this.deep = 0; /* Out of it and up on something: the last seconds' water is not about them any more. */ if (!this.on) return this.since > 1 && (this.deep > FLOAT * k || (this.depth > LIFTED * k && this.deep > 0.9 * k) || this.depth > 1.9 * k || (p.rise < -0.5 && this.depth > 0.95 * k)) ? "float" : null;
     return this.since > 1.5 && this.deep < 0.9 * k && this.depth < 0.75 * k ? "stand" : this.since > 1.5 && !this.diving && p.rise >= -0.5 && this.deep < STAND * k && this.depth < SHALLOW * k ? "stand" : null;
   }
   /** What wading leaves of a walk: the most it can be, and how slowly the legs go through it. */

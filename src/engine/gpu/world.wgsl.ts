@@ -1,21 +1,26 @@
 // The town drawn into the surface buffer: render/surface.ts's two patches, written out.
 // A mesh's matrix comes from one long table; the last row of its first column, which a
 // matrix never needs, holds the number of its material.
+import { LEAF_USE, WAXY_ROUGH } from "./leaf.wgsl.js"; import { STILL_INK_USE, STILL_STEEL_USE } from "./stillsteel.wgsl.js";
+import { RIBBED_MOVES, RIBBED_STILL, RIBBED_WGSL } from "./ribbed.wgsl.js";
+import { GOODS_USE } from "./goods.wgsl.js";
 import { TROD_WGSL } from "./tracks.wgsl.js";
 import { COUNTRY_WGSL, FAR_LAND } from "./country.wgsl.js";
 import { CUT_POSED, WEAVE_WGSL } from "../../clothes/weave.wgsl.js";
 import { FABRIC_WGSL } from "./fabric.wgsl.js";
 import { FOLK_ROWS, FOLK_USE, FOLK_WGSL } from "./folk.wgsl.js";
 import { CAR_SIDE, CAR_TOP, CAR_USE, CAR_WGSL } from "./car.wgsl.js";
-import { CRAFT_GLASS_FS, CRAFT_GLASS_VS, CRAFT_USE, CRAFT_WGSL, FILM_WGSL } from "./craft.wgsl.js";
+import { CRAFT_GLASS_FS, CRAFT_GLASS_VS, CRAFT_USE, CRAFT_WGSL, FILM_WGSL, PANE_ROOM } from "./craft.wgsl.js";
 import { GLYPHS_WGSL } from "./glyphs.js";
 import { BOAT, BOAT_USE, BOAT_WGSL } from "./boat.wgsl.js";
 import { GROWTH_WGSL, GUST_WGSL, LAWN } from "./grass.wgsl.js";
-import { HOLE, LEAFY, LETTERS, SEA, STREET_ROUGH, WEAR_WGSL, WORN } from "./surfaces.wgsl.js";
+import { HOLE, LEAFY, LETTERS, METAL, SEA, STREET_ROUGH, WEAR_WGSL, WORN } from "./surfaces.wgsl.js";
 import { EMISSION_WGSL, IN_LENS_WGSL, PROBES_WGSL, RAYS_WGSL, SKY_WGSL, SURFACE_WGSL } from "./light.wgsl.js";
 import { seaLook } from "./sea.wgsl.js";
 import { WET_WGSL } from "./rain.wgsl.js";
 import { CABIN_USE, CABIN_WGSL } from "./cabin.wgsl.js";
+import { LIFT_STEEL, LIFT_STEEL_LEVEL, LIFT_USE, LIFT_WGSL } from "./lift.wgsl.js";
+import { FURNISH_USE, FURNISH_WGSL } from "./furnish.wgsl.js";
 import { STEEL_USE, STEEL_WGSL } from "../../arms/steel.wgsl.js";
 import { GEAR, GEAR_MOVED, GEAR_POSED, GEAR_WGSL, CUT_WGSL, UNIFORM_FIRST, UNIFORM_LAST } from "../../police/gear.wgsl.js";
 import { MOTOR_PAINT } from "../../police/police.wgsl.js";
@@ -62,6 +67,8 @@ const SOAKED = /* wgsl */ `if (F.rain.z + F.rain.w + F.bathers[0].w + F.bathers[
     let a = (F.head[0] * vec4f(0.0, 1.6, 0.0, 1.0)).xyz - v.world; let b = (F.head[1] * vec4f(0.0, 1.6, 0.0, 1.0)).xyz - v.world; let his = dot(b, b) < dot(a, a); let damp = select(F.rain.z, F.rain.w, his); let grain = smooth3(v.at * 13.0);
     let w = max(smoothstep(0.0, 0.45, damp * 2.4 - max(0.0, 1.42 - v.at.y) - 0.30 * grain), sodden(select(F.bathers[0].w, F.bathers[1].w, his), v.at.y + 0.10 * grain) * step(min(dot(a, a), dot(b, b)), 4.0)); if (more == 2) { c *= 1.0 - 0.07 * w; } else { c = pow(c, vec3f(1.0 + 0.22 * w)) * (1.0 - 0.30 * w); }
   }`;
+/** What stands still and is neither leaves nor a body: it can say where a point is on the thing itself (furnish.wgsl.ts). */
+const still = (o: { leaf: boolean; moves: boolean; posed?: boolean; cut?: boolean }): boolean => !o.leaf && !o.moves && !o.posed && !o.cut;
 export const worldWgsl = (o: { leaf: boolean; detail: boolean; moves: boolean; both?: boolean; posed?: boolean; /** Cloth that knows where it lies on the cutter's paper (clothes/). */ cut?: boolean; over?: boolean; /** Which layer of a hedge's leaves this is, out from its shape. */ shell?: number }): string => SURFACE_WGSL + EMISSION_WGSL + /* wgsl */ `
 struct Material { colour: vec4f, glow: vec4f, more: vec4f, car: vec4f }; // rgb, roughness; what it gives off, class; detail layer, repeats a metre, what rain or closeness does to it (1 wets, 2 skin, 3 cloth)
 ${NOISE_WGSL}${o.detail ? seaLook("repeated") + TROD_WGSL : ""}
@@ -70,11 +77,11 @@ fn hash3(p: vec3f) -> f32 { return hash2(p.xy + p.z * vec2f(37.0, 17.0)); }
 fn grained(p: vec3f) -> vec4f { let i = floor(p); let f = fract(p); let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0); let d = 30.0 * f * f * (f * (f - 2.0) + 1.0); let a = hash3(i); let b = hash3(i + vec3f(1.0, 0.0, 0.0)); let c = hash3(i + vec3f(0.0, 1.0, 0.0)); let e = hash3(i + vec3f(1.0, 1.0, 0.0)); let g = hash3(i + vec3f(0.0, 0.0, 1.0)); let h = hash3(i + vec3f(1.0, 0.0, 1.0)); let k = hash3(i + vec3f(0.0, 1.0, 1.0)); let l = hash3(i + vec3f(1.0, 1.0, 1.0)); let k1 = b - a; let k2 = c - a; let k3 = g - a; let k4 = a - b - c + e; let k5 = a - c - g + k; let k6 = a - b - g + h; let k7 = -a + b + c - e + g - h - k + l;
   return vec4f(d * (vec3f(k1, k2, k3) + u.yzx * vec3f(k4, k5, k6) + u.zxy * vec3f(k6, k4, k5) + k7 * u.yzx * u.zxy), a + k1 * u.x + k2 * u.y + k3 * u.z + k4 * u.x * u.y + k5 * u.y * u.z + k6 * u.z * u.x + k7 * u.x * u.y * u.z); }
 fn smooth3(p: vec3f) -> f32 { let i = floor(p); let f = fract(p); let u = f * f * (3.0 - 2.0 * f); let a = mix(mix(hash3(i), hash3(i + vec3f(1.0, 0.0, 0.0)), u.x), mix(hash3(i + vec3f(0.0, 1.0, 0.0)), hash3(i + vec3f(1.0, 1.0, 0.0)), u.x), u.y); let b = mix(mix(hash3(i + vec3f(0.0, 0.0, 1.0)), hash3(i + vec3f(1.0, 0.0, 1.0)), u.x), mix(hash3(i + vec3f(0.0, 1.0, 1.0)), hash3(i + vec3f(1.0)), u.x), u.y); return mix(a, b, u.z); }
-struct Out { @builtin(position) clip: vec4f, @location(0) tint: vec3f, @location(1) at: vec3f, @location(2) n: vec3f, @location(3) now: vec4f, @location(4) was: vec4f, @location(5) @interpolate(flat) material: u32${o.leaf ? ", @location(6) leaf: vec2f" : ""}${o.posed ? ", @location(6) world: vec3f, @location(7) rim: f32, @location(8) @interpolate(flat) who: u32" : ""}${o.cut ? ", @location(9) paper: vec2f, @location(10) edge: vec4f, @location(11) @interpolate(flat) kind: vec4f" : ""}${o.moves && o.cut ? ", @location(6) own: vec3f" : o.moves ? ", @location(6) own: vec3f, @location(7) ownN: vec3f, @location(8) @interpolate(flat) mine: u32, @location(9) @interpolate(flat) fast: f32, @location(10) @interpolate(flat) sort: f32" : ""} };
+struct Out { @builtin(position) clip: vec4f, @location(0) tint: vec3f, @location(1) at: vec3f, @location(2) n: vec3f, @location(3) now: vec4f, @location(4) was: vec4f, @location(5) @interpolate(flat) material: u32${o.leaf ? ", @location(6) leaf: vec2f" : ""}${o.posed ? ", @location(6) world: vec3f, @location(7) rim: f32, @location(8) @interpolate(flat) who: u32" : ""}${o.cut ? ", @location(9) paper: vec2f, @location(10) edge: vec4f, @location(11) @interpolate(flat) kind: vec4f" : ""}${o.moves && o.cut ? ", @location(6) own: vec3f" : o.moves ? ", @location(6) own: vec3f, @location(7) ownN: vec3f, @location(8) @interpolate(flat) mine: u32, @location(9) @interpolate(flat) fast: f32, @location(10) @interpolate(flat) sort: f32" : ""}${still(o) ? ", @location(6) own: vec3f, @location(7) @interpolate(flat) ox: vec3f, @location(8) @interpolate(flat) oz: vec3f" : ""} };
 ${o.posed ? FOLK_WGSL + FABRIC_WGSL + STEEL_WGSL + GEAR_WGSL + CUT_WGSL + (o.cut ? WEAVE_WGSL : "") : o.cut ? FABRIC_WGSL + STEEL_WGSL + GEAR_WGSL + CUT_WGSL + WEAVE_WGSL : ""}${o.detail ? GROWTH_WGSL + COUNTRY_WGSL : ""}
 const SHELL = ${(o.shell ?? 0).toFixed(1)};
 ${o.posed ? "" : WEAR_WGSL + WET_WGSL}
-${o.moves && !o.cut ? GLYPHS_WGSL + CAR_WGSL + STEEL_WGSL + GEAR_WGSL + CRAFT_WGSL + BOAT_WGSL + CABIN_WGSL : ""}
+${o.moves && !o.cut ? GLYPHS_WGSL + CAR_WGSL + STEEL_WGSL + GEAR_WGSL + CRAFT_WGSL + BOAT_WGSL + CABIN_WGSL + LIFT_WGSL + RIBBED_WGSL : ""}${still(o) ? GLYPHS_WGSL + FURNISH_WGSL + RIBBED_WGSL + LIFT_WGSL : ""}
 ${o.leaf ? GUST_WGSL : ""}
 /** Leaves in the wind: a crown leans over with the same gusts that cross the grass, its sprays nod a little out of step, and every leaf trembles. The rays' leaves stay still, so none goes further than they allow for. */
 ${o.leaf ? `fn swing(at: vec3f, l: vec2f, t: f32) -> vec3f { let blow = length(F.wind.xz); let d = F.wind.xz / max(blow, 0.01); let g = gustAt(at.xz, t); let ph = dot(at, vec3f(1.9, 1.3, 1.7)); let nod = sin(t * (1.5 + 0.3 * blow) + ph); let push = min(0.07, (0.008 + 0.06 * g * g) * (0.35 + blow * 0.62)); let shake = min(0.012, 0.0035 * blow) * (0.4 + g); return vec3f(d.x, -0.18, d.y) * push * (0.75 + 0.35 * nod) + vec3f(sin(t * 5.1 + ph * 3.0 + l.x * 9.0), sin(t * 4.3 + l.y * 9.0 + ph), sin(t * 4.7 + l.y * 7.0 - ph)) * shake; }` : ""}
@@ -85,7 +92,7 @@ fn placed(M: mat4x4f, p: vec3f) -> vec3f { return M[0].xyz * p.x + M[1].xyz * p.
 @vertex fn vs(@builtin(instance_index) i: u32, @location(0) pos: vec4f, @location(1) nrm: vec4f, @location(2) tint: vec4f${o.leaf ? ", @location(3) leaf: vec2f" : ""}${o.posed ? ", @location(3) before: vec3f, @location(4) own: vec3f" : o.cut ? ", @location(3) own: vec3f" : ""}${o.cut ? ", @location(5) paper: vec2f, @location(6) edge: vec4f, @location(7) kind: vec4f" : ""}) -> Out {
   let M = matrices[i]; ${o.moves ? "let nrm_ = nod(M, nrm.xyz, pos.xyz);" : ""} var v: Out; var w = ${o.posed ? "pos.xyz" : o.moves ? "placed(M, select(pos.xyz, nodded(M, pos.xyz), M[1].w != 0.0))" : "placed(M, pos.xyz)"}; var sway = vec3f(0.0); var swayed = vec3f(0.0); ${o.leaf ? `{ if (i32(materials[u32(M[0].w)].more.z) != ${LETTERS} /* cut out like leaves, but painted on a board */) { sway = swing(w, leaf, F.air.w); swayed = swing(w, leaf, F.air.w - F.clock.x); w += sway; } }` : ""} ${o.detail && !o.moves && !o.leaf && !o.posed ? "if (i32(materials[u32(M[0].w)].more.z) == 19) { let far = materials[u32(M[0].w)].car.x * mix(0.45, 1.0, smoothstep(15.0, 90.0, F.eye.y)) /* from a street little of it shows */; w = M[3].xyz + (w - M[3].xyz) * (1.0 - smoothstep(far * 0.72, far * 0.97, distance(M[3].xyz, F.eye.xyz))); }" : ""} v.at = ${o.posed ? "own" : "w"}; v.n = ${o.posed ? "nrm.xyz" : ["x", "y", "z"].map((c, k) => `normalize(M[${k}].xyz) * nrm${o.moves ? "_" : ""}.${c}`).join(" + ")}; ${/* All of it or none: a corner dropped alone would drag its triangle across the picture. */ o.shell ? "w += normalize(v.n) * SHELL * 0.008; if (length(M[0].xyz) < 12.0 && distance(M[3].xyz, F.eye.xyz) > 40.0) { v.clip = vec4f(0.0, 0.0, -1.0, 1.0); return v; }" : ""} v.tint = tint.rgb; v.material = u32(M[0].w);
   let c = F.drawVP * vec4f(w, 1.0); v.clip = vec4f(c.x, -c.y, F.lens.x${/* painted on what is under it */ o.over ? " * 1.0008" : ""}, c.w);
-  v.now = F.stillVP * vec4f(w, 1.0); v.was = F.prevVP * vec4f(${o.moves ? "placed(matrices[i + 1u], select(pos.xyz, nodded(matrices[i + 1u], pos.xyz), matrices[i + 1u][1].w != 0.0))" : o.posed ? "before" : o.leaf ? "w - sway + swayed" : "w"}, 1.0); ${o.leaf ? "v.leaf = leaf;" : ""}${o.moves && o.cut ? "v.own = own;" : o.moves ? "v.own = pos.xyz; v.ownN = nrm.xyz; v.mine = i; v.sort = tint.a * 255.0; v.fast = distance(M[3].xyz, matrices[i + 1u][3].xyz) / max(F.clock.x, 0.001);" : ""}${o.posed ? "v.world = w; v.rim = tint.a * 0.064; v.who = u32(M[1].w);" : ""}${o.cut ? "v.paper = paper; v.edge = edge; v.kind = kind;" : ""} return v;
+  v.now = F.stillVP * vec4f(w, 1.0); v.was = F.prevVP * vec4f(${o.moves ? "placed(matrices[i + 1u], select(pos.xyz, nodded(matrices[i + 1u], pos.xyz), matrices[i + 1u][1].w != 0.0))" : o.posed ? "before" : o.leaf ? "w - sway + swayed" : "w"}, 1.0); ${o.leaf ? "v.leaf = leaf;" : ""}${o.moves && o.cut ? "v.own = own;" : o.moves ? "v.own = pos.xyz; v.ownN = nrm.xyz; v.mine = i; v.sort = tint.a * 255.0; v.fast = distance(M[3].xyz, matrices[i + 1u][3].xyz) / max(F.clock.x, 0.001);" : ""}${o.posed ? "v.world = w; v.rim = tint.a * 0.064; v.who = u32(M[1].w);" : ""}${o.cut ? "v.paper = paper; v.edge = edge; v.kind = kind;" : ""}${still(o) ? "v.own = pos.xyz * vec3f(length(M[0].xyz), length(M[1].xyz), length(M[2].xyz)); v.ox = normalize(M[0].xyz); v.oz = normalize(M[2].xyz);" : ""} return v;
 }
 struct Surface { @location(0) colour: vec4f, @location(1) motion: vec4f };
 @fragment fn fs(v: Out${o.leaf || o.both ? ", @builtin(front_facing) front: bool" : ""}) -> Surface {
@@ -94,7 +101,8 @@ struct Surface { @location(0) colour: vec4f, @location(1) motion: vec4f };
   let size = length(fwidth(v.at)); let m = materials[v.material]; let kind = i32(m.glow.w); var c = m.colour.rgb; var e = m.glow.rgb; if (kind == 2) { e = glowRadiance(v.tint.r, v.tint.b); if (lampCode(v.tint.b) >= 0) { e *= v.tint.g; /* paper is brighter by its bulb */ } } else if (kind == 3) { e = paneRadiance(v.tint.r, v.tint.g); } else { c *= v.tint * v.tint; }
   ${o.detail ? "let a = abs(v.n); let at = select(select(v.at.xy, v.at.zy, a.x > a.z), v.at.xz, a.y > a.x && a.y > a.z) * m.more.y; let gx = dpdx(at) * exp2(F.lens.w); let gy = dpdy(at) * exp2(F.lens.w); let grain = textureSampleBias(details, rich, at, i32(m.more.x), F.lens.w); c *= grain.rgb * 2.0;" : ""}
   var rough_ = m.colour.a; let more = i32(m.more.z); ${o.moves && !o.cut ? CAR_USE + CRAFT_USE + BOAT_USE : ""}
-  var soaked_ = false; let g = max(e.r, max(e.g, e.b)); if (g > 0.004) { c = e / g; } var n = normalize(v.n)${o.leaf || o.both ? " * select(-1.0, 1.0, front)" : ""}; var rough = rough_; var metal = false; var g_ = g; ${o.moves && !o.cut ? `n = normalize(n + vec3f(0.0, dent * 0.4, 0.0) + carve); if (more == 2) { /* A passer's head is few triangles, and near its outline the way they face, evened out, turns past the edge: there skin shines most, and a jaw had a white line under it. */ let V_ = normalize(F.eye.xyz - v.at); n = normalize(n + V_ * max(0.0, 0.32 - dot(n, V_))); } ${STEEL_USE} ${GEAR_MOVED} ${CABIN_USE}` : ""}
+  var soaked_ = false; let g = max(e.r, max(e.g, e.b)); if (g > 0.004) { c = e / g; } var n = normalize(v.n)${o.leaf || o.both ? " * select(-1.0, 1.0, front)" : ""}; var rough = rough_; var metal = more == ${METAL} || more == ${LIFT_STEEL} || more == ${LIFT_STEEL_LEVEL}; var g_ = g; ${o.moves && !o.cut ? `n = normalize(n + vec3f(0.0, dent * 0.4, 0.0) + carve); if (more == 2) { /* A passer's head is few triangles, and near its outline the way they face, evened out, turns past the edge: there skin shines most, and a jaw had a white line under it. */ let V_ = normalize(F.eye.xyz - v.at); n = normalize(n + V_ * max(0.0, 0.32 - dot(n, V_))); } ${STEEL_USE} ${GEAR_MOVED} ${CABIN_USE} ${LIFT_USE} ${RIBBED_MOVES}` : ""}
+  ${still(o) ? FURNISH_USE + RIBBED_STILL + STILL_STEEL_USE + STILL_INK_USE + GOODS_USE + (o.both ? LEAF_USE : "") : ""}
   ${o.detail ? LAWN + FAR_LAND : ""}
   ${o.detail ? WORN : ""}
   // Where the town stands by the sea at nought: grass gives way to sand as the ground comes down to it, and what the waves reach is dark.
@@ -123,8 +131,8 @@ struct Surface { @location(0) colour: vec4f, @location(1) motion: vec4f };
     let near = 1.0 - smoothstep(0.0004, 0.0016, size); if (near > 0.0) { let f = select(900.0, 1150.0, more == 2); let one = grained(v.at * f); let two = grained(vec3f(0.36 * v.at.x + 0.48 * v.at.y - 0.80 * v.at.z, -0.80 * v.at.x + 0.60 * v.at.y, 0.48 * v.at.x + 0.64 * v.at.y + 0.60 * v.at.z) * f * 1.73 + 11.0); let a = mix(one.w, two.w, 0.5); let g3 = (one.xyz * 0.55 + (vec3f(0.36, 0.48, -0.80) * two.x + vec3f(-0.80, 0.60, 0.0) * two.y + vec3f(0.48, 0.64, 0.60) * two.z) * 0.45) * select(0.45, 0.62, more == 2); n = normalize(n - (g3 - n * dot(g3, n)) * near * select(0.45, 0.20, more == 2)); if (more == 2) { c *= 1.0 - 0.10 * near * (a - 0.5); } }
   }
   // Some roughnesses are names (skin, cloth, leaves, water): whatever drifts past one, wetting or drying, must not be taken for it.
-  if (more < 2 || more == 5 || more == 9${o.moves && !o.cut ? " || more >= 20" : o.posed ? ` || more == ${GEAR}` : ""}) { for (var i = 0; i < 6; i++) { let named = array<f32, 6>(0.531, 0.98, 0.8665, 0.0572, 0.4575, ${STREET_ROUGH})[i]; if (abs(rough - named) < 0.009 && (i < 5 || abs(rough_ - named) > 0.0005)) { rough = named + select(0.0125, -0.0125, i == 1); } } }
-  return Surface(vec4f(sqrt(clamp(c, vec3f(0.0), vec3f(1.0))), encodeSurface(rough, g_)), vec4f(octEncode(n) + vec2f(select(0.0, METAL, metal), select(0.0, WET, soaked_ && rough < 0.4 && n.y > 0.8)), (v.now.xy / v.now.w - v.was.xy / v.was.w) * 0.5));
+  if (more < 2 || more == 5 || more == 9${still(o) ? " || more >= 80" : o.moves && !o.cut ? " || more >= 20" : o.posed ? ` || more == ${GEAR}` : ""}) { for (var i = 0; i < 7; i++) { let named = array<f32, 7>(0.531, 0.98, 0.8665, 0.0572, 0.4575, ${STREET_ROUGH}, ${WAXY_ROUGH})[i]; if (abs(rough - named) < select(0.009, 0.005, i == 6) && ((i < 5 && more < 80) || abs(rough_ - named) > 0.0005)) { rough = named + select(0.0125, -0.0125, i == 1); } } }
+  return Surface(vec4f(sqrt(clamp(c, vec3f(0.0), vec3f(1.0))), encodeSurface(rough, g_)), vec4f(octEncode(n) + vec2f(select(0.0, METAL, metal), select(0.0, WET, soaked_ && rough < 0.4 && n.y > 0.8))${(o.moves && !o.cut) || still(o) ? " - select(vec2f(0.0), select(vec2f(2.0 * METAL, 0.0), vec2f(METAL, GRAIN), liftGrain_ > 1.5), metal && liftGrain_ > 0.5)" : ""}, (v.now.xy / v.now.w - v.was.xy / v.was.w) * 0.5));
 }`;
 export const GLASS = IN_LENS_WGSL + RAYS_WGSL(160) + "\n" + NOISE_WGSL + WET_WGSL + /* wgsl */ `
 struct Out { @builtin(position) clip: vec4f, @location(0) at: vec3f, @location(1) n: vec3f, @location(2) own: vec3f, @location(3) @interpolate(flat) extra: vec4f };
@@ -149,8 +157,12 @@ fn askedAt(p: vec2f, z: f32) -> vec4f {
 ${FILM_WGSL}
 @fragment fn fs(v: Out) -> @location(0) vec4f {
   let size = length(fwidth(v.at)); let hidden = (v.clip.z < textureLoad(gDepth, vec2i(v.clip.xy), 0) && !(v.extra.x > 2.5 && v.extra.w < 0.0)) || inLens(v.clip.xy / F.size.xy) != (F.optic[2].w > 0.5); let d = normalize(v.at - F.eye.xyz); let n = normalize(v.n); let k = 1.0 - abs(dot(d, n)); let N = n * -sign(dot(d, n)); let r = reflect(d, N); let share = shareOf(k);
+  // Seen from inside a car that moves: it mirrors the car, which is a good deal dimmer than out of doors, never the sky.
+  if (!hidden && v.extra.x > ${PANE_ROOM}.0 - 0.5) { return vec4f(probeLight(v.at + N * 0.25, r, 1.0) * 0.25, share); }
   if (hidden) { discard; } ${CRAFT_GLASS_FS}
   var o = vec4f(skyRadiance(r) * 0.8, share); 
+  // A pane that stays where it is, with a roof over what it mirrors: it shows the room in itself, never the sky (a cake case, a shower screen, a window looked at from indoors).
+  if (v.extra.x < 0.5) { let roofed = 1.0 - reached(v.at + N * 0.3 + r * 1.2, 0.3); if (roofed > 0.01) { o = vec4f(mix(o.rgb, probeLight(v.at + N * 0.25, r, 1.0), roofed), share); } }
   if (v.extra.x > 0.5) { let P = v.at + N * 0.02; var c = vec4f(0.0, 0.0, 0.0, -1.0); if (share < 0.12) { c = askedAt(v.clip.xy, (F.lens.x / v.clip.z)); } if (c.w < 0.0) { c = shownIn(P, r); } o = vec4f(mix(o.rgb, c.rgb, c.w), share);
     // And the sun itself.
     let g = pow(max(dot(r, F.keyDir.xyz), 0.0), 5000.0); if (g > 0.002 && F.keyDir.y > 0.0) { let s = F.keyColour.rgb * g * 260.0 * o.a * transmitted(P, F.keyDir.xyz, 260.0) * cloudOver(P); let a = min(1.0, o.a + g * 0.6); o = vec4f((o.rgb * o.a + s) / a, a); } }

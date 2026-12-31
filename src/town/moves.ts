@@ -4,6 +4,7 @@
 import * as THREE from "three";
 import { type Feeler, heightAt, type Hold, SAG } from "./holds.js";
 import { type Fit, type Pose } from "./ride.js";
+import { N } from "./tune.js";
 import { clamp, handTurn, lerp, palmOf, Score, smooth, type Spot, vec } from "./score.js";
 type V = THREE.Vector3; const G = 9.81;
 /** The one number for how much can be climbed: the highest edge, in metres, a run and a foot on the wall will reach. A game that wants less says less. */
@@ -90,6 +91,8 @@ export function bound(s: Begin): Score {
   o.foot[a]!.go(lerp(t0, t1, 0.55), air(b, a, 0.10, -0.48, 0.42, 0.1, 0.2)).go(t1, stood(s, a, side(a) * x, z, side(a) * 0.08), { till: t3 - 0.05, bow: vec(0, 0.05, 0) }).go(t3 + 0.1, air(b, a, 0.08, -0.84, -0.40, 0.7)); o.cue(t0, "scuff", c, v * 0.4); o.cue(t1, "foot", a, v * 0.6);
   sink(s, o, t0, from, off, v); o.hip.key(t0, [0, from - 0.03, off], [0, (rise / up) * 1.5, v]).key(t1, [side(a) * 0.02, y + b.stand - 0.17, z1], [0, 0.5, v1]).key(t2, [side(a) * 0.02, y + b.stand - 0.09, z + 0.02], [0, 0.4, v1]).key(t3, [0, y + b.stand - 0.03, z + 0.44], [0, 0, v1]); o.back.key(t0, [0.18, 0.04, 0, 0, 0, 0]).key(t1, [0.32, 0.16, 0, 0, 0, 0]).key(t3, [0.18, 0.10, 0, 0, 0, 0]); o.face.key(t1, [0.35, 0]).key(t3, [0.15, 0]);
   const top = drive(s, o, a, t0, 0.55 * smooth(h.high, 0.3, 0.9)); balance(s, o, (top + t1) / 2 + 0.04, Math.max(t1 + 0.05, top + 0.16)); o.hand[c]!.go(t3 + 0.04, loose(b, c, 0.36, -0.66, -0.30)); o.hand[a]!.go(t3 + 0.04, loose(b, a, 0.36, -0.60, 0.40)); o.long = t3; o.on.set(0, 0, v1); o.free = [0, 0]; return o; }
+/** How far over the edge the foot that leads up is put. A thin top has nothing that far in: the leg would go down through it (legClear). */
+const lead = (h: Hold): number => (N.legClear > 0 && h.depth < 0.3 ? h.stand! : 0.17);
 /** Hands on the top, a push off the ground, and a foot up between or beside them. For anything from the hips to the chest. */
 export function mount(s: Begin): Score {
   const { b, hold: h } = s, o = begin(s, "mount"), a = leading(s), c = 1 - a, y = h.level, z = h.stand!, w = apart(b, h, 0.035), x = b.wide * 0.6, g = -h.high, gap = clamp(-s.now.hip.z, 0.2, 1.2), run = clamp(s.v.z / 4, 0, 1), up = Math.max(0.03, b.arm * 0.88 - b.back * 0.78), rise = up - (g + b.stand);
@@ -97,7 +100,7 @@ export function mount(s: Begin): Score {
   const t0 = clamp(0.20 + (gap - 0.3) * 0.12 - run * 0.05, 0.14, 0.30), t1 = t0 + lerp(0.17, 0.11, run), t2 = t1 + Math.max(0.17, Math.sqrt(Math.max(0.03, 2 * rise) / G)), t3 = t2 + 0.20, t4 = t3 + 0.30, t5 = t4 + 0.24, { lean, near } = room(b, h), go = beside(b, h);
   for (const k of [0, 1]) o.hand[k]!.go(t0, onTop(s, k, side(k) * (k === a ? go.hand : w), 0.075, k === a ? { pole: vec(side(k) * 0.15, 0.1, -1) } : {}), { till: t3 + (k === a ? 0.02 : 0.10), bow: vec(side(k) * 0.04, 0.17, -0.05) }); o.cue(t0, "hand", 0, 1 + run); o.cue(t0 + 0.02, "hand", 1, 1 + run);
   gather(s, o, c, t0 * 0.8, near - 0.02, t1 + 0.03); gather(s, o, a, t0 * 0.7, near - 0.10 - 0.18 * run, t1 - 0.01);
-  o.foot[a]!.go(t2 - 0.02, air(b, a, 0.58, -0.46, -0.08, 0.2, 4)).go(t3 - 0.03, { ...stood(s, a, side(a) * go.foot, 0.17, side(a) * 0.4), pole: vec(side(a) * 1.1, 0.6, 0.5) }, { till: 9, bow: vec(side(a) * 0.05, 0.10, -0.05) }); o.cue(t3 - 0.03, "foot", a, 1);
+  o.foot[a]!.go(t2 - 0.02, air(b, a, 0.58, -0.46, -0.08, 0.2, 4)).go(t3 - 0.03, { ...stood(s, a, side(a) * go.foot, lead(h), side(a) * 0.4), pole: vec(side(a) * 1.1, 0.6, 0.5) }, { till: 9, bow: vec(side(a) * 0.05, 0.10, -0.05) }); o.cue(t3 - 0.03, "foot", a, 1);
   /* The other leg hangs straight behind the hands: bent, its knee would be in the wall. */ o.foot[c]!.go(t2 + 0.02, air(b, c, 0.13, -0.86, lerp(-0.44, -0.12, smooth(h.high / b.leg, 0.9, 1.4)), 0.7)).go(lerp(t3, t4, 0.4), air(b, c, 0.14, -0.78, -0.36, 0.9, 0.2)).go(t4 + 0.02, air(b, c, 0.14, -0.64, -0.18, 0.7, 0.3)).go(t5 - 0.04, stood(s, c, side(c) * x, z + 0.04), { till: 9, bow: vec(0, 0.05, 0) }); o.cue(t1, "scuff", c as 0 | 1, 0.7); o.cue(t5 - 0.04, "foot", c as 0 | 1, 0.9);
   o.hip.key(t0, [0, g + b.stand - 0.085 - 0.03 * run, near]).key(t1, [0, g + b.stand + 0.05, near + 0.02], [0, rise > 0.1 ? G * (t2 - t1) * 0.8 : 0.8, 0.2]).key(t2, [side(c) * 0.02, up, near + 0.10]).key(t3, [side(a) * 0.05, 0.36 * b.leg + 0.04, -0.19]).key(t4, [side(a) * 0.12, y + b.stand - 0.24, Math.max(0.12, z - 0.12)]).key(t5, [0.01, y + b.stand - 0.05, z - 0.12], [0, undefined, s.go > 0.3 ? 0.9 : 0]);
   o.back.key(t0, [lean * 0.8, 0.20, 0, 0, 0, 0]).key(t2, [0.46, 0.26, 0, 0, 0, 0]).key(t3, [0.82, 0.32, 0, side(a) * 0.06, 0, 0]).key(t4, [0.52, 0.24, 0, 0, 0, 0]).key(t5, [0.16, 0.10, 0, 0, 0, 0]); o.face.key(t0, [0.45, 0]).key(t2, [0.5, 0]).key(t3, [0.62, 0]).key(t4, [0.35, 0]).key(t5, [0.15, 0]);
@@ -129,7 +132,7 @@ function pullUp(s: Begin, o: Score, a: 0 | 1, t: number): number {
 /** Up a wall and on to the top of it. */
 export function scale(s: Begin, held = false): Score {
   const { b, hold: h } = s, o = begin(s, "climb"), a = leading(s), c = 1 - a, x = b.wide * 0.6, y = h.level, z = h.stand!, side_ = beside(b, h); if (held) for (const k of [0, 1]) o.hand[k]!.go(0.02, onEdge(s, k, side(k) * apart(b, h, 0.05)), { till: 99 }); const t = held ? 0.02 : catchIt(s, o, a), t4 = pullUp(s, o, a, t), t5 = t4 + 0.24, t6 = t5 + 0.30, t7 = t6 + 0.26;
-  for (const k of [0, 1]) letGo(o, k, t5 + (k === a ? 0.03 : 0.12)); o.foot[a]!.go(t4 + 0.02, air(b, a, 0.60, -0.44, -0.08, 0.1, 4)).go(t5 - 0.02, { ...stood(s, a, side(a) * side_.foot, 0.17, side(a) * 0.45), pole: vec(side(a) * 1.1, 0.6, 0.5) }, { till: 99, bow: vec(side(a) * 0.05, 0.09, -0.05) }); o.cue(t5 - 0.02, "foot", a, 1);
+  for (const k of [0, 1]) letGo(o, k, t5 + (k === a ? 0.03 : 0.12)); o.foot[a]!.go(t4 + 0.02, air(b, a, 0.60, -0.44, -0.08, 0.1, 4)).go(t5 - 0.02, { ...stood(s, a, side(a) * side_.foot, lead(h), side(a) * 0.45), pole: vec(side(a) * 1.1, 0.6, 0.5) }, { till: 99, bow: vec(side(a) * 0.05, 0.09, -0.05) }); o.cue(t5 - 0.02, "foot", a, 1);
   o.foot[c]!.go(t5, air(b, c, 0.13, -0.90, -0.10, 0.7, 0.2)).go(lerp(t5, t6, 0.45), air(b, c, 0.14, -0.76, -0.38, 0.9, 0.2)).go(t6, air(b, c, 0.14, -0.62, -0.18, 0.7, 0.3)).go(t7 - 0.06, stood(s, c, side(c) * x, z), { till: 99, bow: vec(0, 0.05, 0) }); o.cue(t7 - 0.06, "foot", c as 0 | 1, 0.9);
   o.hip.key(t5, [side(a) * 0.05, 0.36 * b.leg + 0.04, -0.19]).key(t6, [side(a) * 0.12, y + b.stand - 0.25, Math.max(0.12, z - 0.12)]).key(t7, [0.01, y + b.stand - 0.05, z - 0.12], [0, undefined, s.go > 0.3 ? 0.7 : 0]); o.back.key(t5, [0.86, 0.32, 0, side(a) * 0.06, 0, 0]).key(t6, [0.54, 0.25, 0, 0, 0, 0]).key(t7, [0.17, 0.10, 0, 0, 0, 0]); o.face.key(t5, [0.62, 0]).key(t6, [0.35, 0]).key(t7, [0.15, 0]);
   for (const k of [0, 1]) o.hand[k]!.go(t6 + 0.04, loose(b, k, 0.34, -0.74, k === a ? -0.1 : 0.42)); finish(s, o, t7 + 0.18, z + 0.03, y, t6 + 0.04); o.free = [t * 0.8, t4 + 0.1]; return o; }

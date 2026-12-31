@@ -14,7 +14,8 @@ fn skinned(ids: u32, share: u32) -> mat4x4f { let w = unpack4x8unorm(share); ret
 export const GUST = /* wgsl */ `fn gust(p: vec3f, t: f32) -> f32 { return 0.55 + 0.45 * sin(t * 0.9 + p.x * 0.7 + p.z * 0.5) * sin(t * 0.37 + 1.7) + 0.35 * sin(t * 2.3 + p.y * 3.0 + p.x * 2.0) + 0.18 * sin(t * 5.1 + p.x * 9.0 + p.y * 7.0); }`;
 
 /** The water somebody is in, for hair and cloth: which way it goes at a point, and in w how far under that point is, 0 to 1. It comes in the corners of the head's matrix nothing else reads (town/person.ts, soak). */
-export const WATER = /* wgsl */ `fn water(p: vec3f, who: u32) -> vec4f { let H = F.head[who]; if (H[0].w < 1.0) { return vec4f(0.0); } return vec4f(H[1].w, 0.0, H[2].w, saturate((H[0].w - 1000.0 - p.y) / 0.08)); }`;
+export const WATER = /* wgsl */ `fn water(p: vec3f, who: u32) -> vec4f { let H = F.head[who]; if (H[0].w < 1.0) { return vec4f(0.0); } return vec4f(H[1].w, 0.0, H[2].w, saturate((H[0].w - 1000.0 - p.y) / 0.08)); }
+/** Metres the floor under them has taken them this frame, in a train or a lift: their clothes and hair go along, and so does the air. In the same places as the water, out of it. */ fn borne(who: u32) -> vec3f { let H = F.head[who]; if (H[0].w >= 1.0) { return vec3f(0.0); } return vec3f(H[1].w, 0.0, H[2].w); }`;
 /**
  * What somebody in a skirt sits on, solid to the cloth. For now a bicycle, in its own measures (town/bicycle.ts): two wheels in their guards, chain and chainring, the tubes, the carrier and the saddle.
  * It is thin, so cloth goes back out on the side it hangs. Or the seat of a car, behind its steering wheel (underWheel). K[2]: whether there is one, where its saddle is (up, back), and 1 where all of the cloth is on its left.
@@ -58,7 +59,7 @@ fn along(p: vec3f, g: vec3f, B: u32) -> vec3f { let q = vec4f(p, 1.0); let left 
   let n = arrayLength(&goal) / 2u; if (id.x >= n) { return; } let g = goal[id.x * 2u]; let o = goal[id.x * 2u + 1u]; let x = now[id.x].xyz;
   if (F.flags.y > 0.5 || F.clock.z > 0.5) { now[id.x] = vec4f(g.xyz, 1.0); was[id.x] = now[id.x]; return; }
   let r = id.x * ${NET_ROWS}u; var flags = bitcast<vec4u>(net0[r + 2u]); flags.w &= 255u; let skirt = flags.z > 0u; let made = net0[r + 12u]; let calm = net0[r + 13u].x;
-  /* In a car the air goes along with her, and so does the cloth: it is worked out from where she sits, or at speed it is left behind. */ let within = skirt && bones[${TUCK_ROW}u + flags.w * 2u][2].x > 1.5; let go = select(vec3f(0.0), moved(x, flags.w * 5u), within);
+  /* In a car the air goes along with her, and so does the cloth: it is worked out from where she sits, or at speed it is left behind. */ let within = skirt && bones[${TUCK_ROW}u + flags.w * 2u][2].x > 1.5; let go = select(borne(flags.w), moved(x, flags.w * 5u), within);
   var v = (x - was[id.x].xyz) / F.clock.y - go / F.clock.x; let fast = length(v); if (fast > 9.0) { v *= 9.0 / fast; } let dt = F.clock.x;
   let clutch = select(0.0, bones[${TUCK_ROW}u + flags.w * 2u][3].x, skirt); var rel = select(F.wind.xyz * gust(x, F.air.w), vec3f(0.0), within) - v; /* Coming down, the air under a skirt gets out through it and round the legs: it lifts the hem, not the whole of it over her waist. */ if (skirt) { rel.y = clamp(rel.y, -2.5, 2.5); } /* The side away from the wind hangs in the body's lee. */ let on = dot(rel, o.xyz); let push = (o.xyz * on * (0.55 + 0.25 * abs(on)) + rel * 0.25) * mix(1.0, 0.3, smoothstep(-0.3, 0.6, on)) * select(1.0, made.w * (1.0 - 0.8 * clutch), skirt);
   /* Under water it weighs next to nothing, and goes where the water goes: at once across its face, slowly along it. */ let wet = water(x, flags.w); let past = wet.xyz - v; let face = o.xyz * dot(past, o.xyz);

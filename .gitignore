@@ -7,3 +7,13 @@ tools/person/*.so
 public/merrow/
 src/app/worlds.private.ts
 scripts/export-merrow.mjs
+public/v3/
+public/v3-lifts/
+public/v3-escalators/
+public/v3-still/
+public/v3-hall/
+public/v3-shops/
+public/v3-market/
+public/v3-baths/
+public/v3-parking/
+public/v3-train/

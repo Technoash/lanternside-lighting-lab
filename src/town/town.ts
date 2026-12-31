@@ -12,10 +12,11 @@ import { lampOf } from "../engine/lighting/lamps.js";
 import { boardsIn, Signs } from "./signs.js";
 import { type Place, placesOf, seatOf } from "./seats.js";
 import { shapesOf, Solids } from "./solids.js";
-import { isClearGlass, isDecal, specOf } from "./materials.js";
+import { isClearGlass, isDecal, isWorn, specOf } from "./materials.js";
 import type { CarPart } from "./car.js";
 import { Touch } from "./touch.js";
 import { cellOf } from "./hems.js";
+import type { Frames } from "./frames.js";
 import type { Built, ExtraBox, Manifest, Part, Request, TileSpec } from "./types.js";
 
 export type Mode = "rays" | "maps";
@@ -64,9 +65,9 @@ export class Town {
     const make = (): THREE.MeshStandardMaterial => { const x = new THREE.MeshStandardMaterial({ color: new THREE.Color().setRGB(...s.colour), roughness: s.roughness, metalness: s.metalness, side: s.class === 1 || s.both ? THREE.DoubleSide : THREE.FrontSide }); if (s.class === 2 || s.class === 3) x.emissive.set(0xffffff); patchSurface(x, s, detail, this.u); return x; };
     m = { rays: make(), maps: make() }; patchGbuffer(m.rays as THREE.MeshStandardMaterial, this.u); this.materials.set(mat, m); return m;
   }
-  decal(): { rays: THREE.Material; maps: THREE.Material } {
-    let m = this.materials.get("~decal"); if (m) return m; m = { ...this.material("lines") }; const c = [m.rays, m.maps].map((x) => { const y = x.clone() as THREE.MeshStandardMaterial; const s = specOf("lines"); patchSurface(y, s, detailTexture(s.detail, this.anisotropy), this.u); if (x === m!.rays) patchGbuffer(y, this.u); y.polygonOffset = true; y.polygonOffsetFactor = -1; y.polygonOffsetUnits = -4; return y; });
-    m = { rays: c[0]!, maps: c[1]! }; this.materials.set("~decal", m); return m;
+  decal(mat = "lines"): { rays: THREE.Material; maps: THREE.Material } {
+    const by = isWorn(mat) ? mat : "lines"; let m = this.materials.get(`~decal ${by}`); if (m) return m; m = { ...this.material(by) }; const c = [m.rays, m.maps].map((x) => { const y = x.clone() as THREE.MeshStandardMaterial; const s = specOf(by); patchSurface(y, s, detailTexture(s.detail, this.anisotropy), this.u); if (x === m!.rays) patchGbuffer(y, this.u); y.polygonOffset = true; y.polygonOffsetFactor = -1; y.polygonOffsetUnits = -4; return y; });
+    m = { rays: c[0]!, maps: c[1]! }; this.materials.set(`~decal ${by}`, m); return m;
   }
   private geometry(p: Part, q: Built["quant"]): THREE.BufferGeometry {
     const g = new THREE.BufferGeometry(), u16 = new THREE.InterleavedBuffer(new Uint16Array(p.vertices.buffer), 8);
@@ -96,9 +97,9 @@ export class Town {
     list.forEach((spec, i) => {
       { const k = spec.at[0]?.[4] ?? 1, shapes = shapesOf(spec.name, built[i]!.parts, built[i]!.quant, k); for (const [x, y, z, yaw, s] of spec.at) this.solids.add(shapes, spec.near.meshes[0]!.mat, x!, y!, z!, yaw!, s ?? 1); if (/bench/.test(spec.name)) { const seat = seatOf(built[i]!.parts, built[i]!.quant, 1); if (seat) for (const [x, y, z, yaw, s] of spec.at) this.places.push(...placesOf(seat, x!, y!, z!, yaw!, s ?? 1)); } }
       const b = built[i]!, back = spec.far ? built[f++]! : null, at = spec.at.map(([x, y, z, yaw, s]) => ({ m: new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw!), new THREE.Vector3(s, s, s)), p: new THREE.Vector3(x, y, z), tile: this.nameAt(x!, z!) }));
-      const radius = Math.hypot(...b.quant.size) * 0.5 * (spec.at[0]?.[4] ?? 1), swap = back ? 55 : 1e9, reach = Math.min(900, 60 + radius * 170);
+      const radius = Math.hypot(...b.quant.size) * 0.5 * (spec.at[0]?.[4] ?? 1), swap = back ? (spec.swap ?? 55) : 1e9, reach = Math.min(900, 60 + radius * 170); this.stride = Math.min(this.stride, Math.max(1, swap / 4));
       for (const p of b.parts) if (isClearGlass(p.mat)) for (const a of at) { const m = this.mesh(p, b.quant, { rays: this.glassMaterial, maps: this.glassMaterial }); this.drawn.delete(m); m.matrix.premultiply(a.m); m.matrixWorld.copy(m.matrix); this.glass.add(m); }
-      const instanced = (q: Built): THREE.InstancedMesh[] => q.parts.filter((p) => !isClearGlass(p.mat)).map((p) => { const pair = this.material(p.mat), g = this.geometry(p, q.quant), m = new THREE.InstancedMesh(g, pair[this.mode], at.length + (WILD.some((w) => w.test(spec.name)) ? 700 : 0)); m.userData.pair = pair; m.userData.fit = new THREE.Matrix4().makeScale(q.quant.size[0]!, q.quant.size[1]!, q.quant.size[2]!).setPosition(q.quant.min[0]!, q.quant.min[1]!, q.quant.min[2]!); m.frustumCulled = false; m.castShadow = m.receiveShadow = true; const dm = this.depthFor(p.mat); if (dm) m.customDepthMaterial = dm; m.matrixAutoUpdate = false; m.count = 0; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); this.drawn.add(m); this.root.add(m); return m; });
+      const instanced = (q: Built): THREE.InstancedMesh[] => (at.length || WILD.some((w) => w.test(spec.name)) ? q.parts : []).filter((p) => !isClearGlass(p.mat)).map((p) => { const pair = this.material(p.mat), g = this.geometry(p, q.quant), m = new THREE.InstancedMesh(g, pair[this.mode], at.length + (WILD.some((w) => w.test(spec.name)) ? 700 : 0)); m.userData.pair = pair; m.userData.fit = new THREE.Matrix4().makeScale(q.quant.size[0]!, q.quant.size[1]!, q.quant.size[2]!).setPosition(q.quant.min[0]!, q.quant.min[1]!, q.quant.min[2]!); m.frustumCulled = false; m.castShadow = m.receiveShadow = true; const dm = this.depthFor(p.mat); if (dm) m.customDepthMaterial = dm; m.matrixAutoUpdate = false; m.count = 0; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); this.drawn.add(m); this.root.add(m); return m; });
       this.protos.push({ name: spec.name, wild: [], near: b.parts, quant: b.quant, placed: b.structure ? (slots?.[traced.indexOf(b)] ?? null) : null, radius, at, sets: [{ meshes: instanced(b), from: 0, to: Math.min(swap, reach) }, ...(back ? [{ meshes: instanced(back), from: swap, to: reach }] : [])] });
     });
   }
@@ -114,9 +115,9 @@ export class Town {
   private async load(spec: TileSpec): Promise<void> {
     this.pending.add(spec.name); const extra = this.extras.get(spec.name);
     try {
-      const [b] = await this.ask({ url: this.url(spec.file), key: spec.hash, packs: [{ spec, rays: true, leafy: "near" }], collide: true, cell: cellOf(spec, this.grid), ends: [this.grid.x0, this.grid.z0, this.grid.x0 + this.grid.nx * this.grid.size, this.grid.z0 + this.grid.nz * this.grid.size], ...(extra && { extra }) });
+      const [b] = await this.ask({ url: this.url(spec.file), key: spec.hash, packs: [{ spec, rays: true, leafy: "near" }], collide: true, ...(this.manifest.closed ? { closed: true } : { cell: cellOf(spec, this.grid), ends: [this.grid.x0, this.grid.z0, this.grid.x0 + this.grid.nx * this.grid.size, this.grid.z0 + this.grid.nz * this.grid.size] }), ...(extra && { extra }) });
       const group = new THREE.Group(); group.matrixAutoUpdate = false; const interiors: THREE.Mesh[] = []; let triangles = 0;
-      for (const p of b!.parts) { triangles += p.index.length / 3; if (isClearGlass(p.mat)) { const m = this.mesh(p, b!.quant, { rays: this.glassMaterial, maps: this.glassMaterial }); this.drawn.delete(m); this.glass.add(m); m.userData.tile = spec.name; continue; } const m = this.mesh(p, b!.quant, isDecal(p.layer) ? this.decal() : this.material(p.mat)); if (isDecal(p.layer)) { m.castShadow = false; m.renderOrder = 1; } if (p.layer === "interior") interiors.push(m); group.add(m); }
+      for (const p of b!.parts) { triangles += p.index.length / 3; if (isClearGlass(p.mat)) { const m = this.mesh(p, b!.quant, { rays: this.glassMaterial, maps: this.glassMaterial }); this.drawn.delete(m); this.glass.add(m); m.userData.tile = spec.name; continue; } const m = this.mesh(p, b!.quant, isDecal(p.layer) ? this.decal(p.mat) : this.material(p.mat)); if (isDecal(p.layer)) { m.castShadow = false; m.renderOrder = 1; } if (p.layer === "interior") interiors.push(m); group.add(m); }
       const old = this.tiles.get(spec.name); if (old) this.drop(spec.name);
       const boards = b!.parts.filter((p) => p.mat === "signage.face" || p.mat === "glow").flatMap((p) => boardsIn(p.vertices, p.mat === "glow" ? p.index.filter((_, i) => lampOf(p.vertices[p.index[i - (i % 3)]! * 16 + 10]! / 255) === "board") : p.index, b!.quant.min, b!.quant.size)).filter((x) => x.w > 0.9); const set = boards.map((board) => { const words = Signs.shop(board.at, this.manifest.buildings); return { board, words, face: Signs.face(words) }; }).sort((a, c) => c.board.w * c.board.h - a.board.w * a.board.h), kept: typeof set = []; for (const s of set) if (!kept.some((k) => k.words === s.words && k.board.n.dot(s.board.n) > 0.5 && k.board.at.distanceTo(s.board.at) < 14)) kept.push(s); if (kept.length) this.words(this.signs.letter(kept), spec.name);
       const placed = b!.structure ? this.rays.place(b!.structure, b!.quant) : null; this.built.ms += b!.ms; this.built.tiles++; if (b!.cached) this.built.cached++;
@@ -152,20 +153,30 @@ export class Town {
   }
   async clearBlocks(): Promise<void> { const names = [...this.extras.keys()]; this.extras.clear(); await Promise.all(names.map((n) => this.tiles.get(n) && this.load(this.tiles.get(n)!.spec))); }
 
+  /** How far the eye may go before forms are chosen again: a quarter of the shortest swap, so a far form is never looked at from beside it. */
+  private stride = 4;
   private readonly at = new THREE.Vector3(1e9); private readonly m = new THREE.Matrix4();
   /** Which props to draw, and at which detail, for where the eye is. */
   cullProps(eye: THREE.Vector3): void {
     this.wayside?.step(eye);
     for (const t of this.tiles.values()) { const near = this.distance(t.spec, eye) < 70; for (const m of t.interiors) m.visible = near; }
-    if (eye.distanceTo(this.at) < Math.max(4, eye.y * 0.04)) return; this.at.copy(eye); /* From the air a tree is seen from further off: no wall hides it. */ const up = Math.min(1, Math.max(0, (eye.y - 40) / 260)), more = 1 + 3 * up * up * (3 - 2 * up);
-    for (const p of this.protos) for (const s of p.sets) { let n = 0; const to = s.to > 55 && p.radius > 0.9 ? s.to * more : s.to, from2 = s.from * s.from, to2 = to * to; for (const a of p.wild.length && s.from === 0 ? [...p.at, ...p.wild] : p.at) { if (n >= s.meshes[0]!.instanceMatrix.count) break; const d = a.p.distanceToSquared(eye); if (d < from2 || d >= ("tile" in a ? to2 : 4e4 /* one far off in the open shows that the plainer shape's crown floats over its trunk */)) continue; for (const mesh of s.meshes) mesh.setMatrixAt(n, this.m.multiplyMatrices(a.m, mesh.userData.fit as THREE.Matrix4)); n++; } for (const mesh of s.meshes) { mesh.count = n; mesh.visible = n > 0; mesh.instanceMatrix.needsUpdate = true; } }
+    if (eye.distanceTo(this.at) < Math.max(this.stride, eye.y * 0.04)) return; this.at.copy(eye); /* From the air a tree is seen from further off: no wall hides it. */ const up = Math.min(1, Math.max(0, (eye.y - 40) / 260)), more = 1 + 3 * up * up * (3 - 2 * up);
+    for (const p of this.protos) for (const s of p.sets) { if (!s.meshes.length) continue; /* a thing all of clear glass is drawn with the glass, not here */ let n = 0; const to = s.to > 55 && p.radius > 0.9 ? s.to * more : s.to, from2 = s.from * s.from, to2 = to * to; for (const a of p.wild.length && s.from === 0 ? [...p.at, ...p.wild] : p.at) { if (n >= s.meshes[0]!.instanceMatrix.count) break; const d = a.p.distanceToSquared(eye); if (d < from2 || d >= ("tile" in a ? to2 : 4e4 /* one far off in the open shows that the plainer shape's crown floats over its trunk */)) continue; for (const mesh of s.meshes) mesh.setMatrixAt(n, this.m.multiplyMatrices(a.m, mesh.userData.fit as THREE.Matrix4)); n++; } for (const mesh of s.meshes) { mesh.count = n; mesh.visible = n > 0; mesh.instanceMatrix.needsUpdate = true; } }
   }
   private readonly ray = new THREE.Ray(); private readonly met = new THREE.Vector3();
   /** The nearest thing along a ray, through three-mesh-bvh on the CPU, and the material it is made of (surfaces.ts says what that means underfoot). */
   cast(o: THREE.Vector3, d: THREE.Vector3, far: number): { distance: number; normal: THREE.Vector3; mat: string } | null {
     let best: { distance: number; normal: THREE.Vector3; mat: string } | null = null; const hit = this.met;
     for (const { c } of this.solid) { if (Town.beyond(c.box, o, far)) continue; this.ray.set(o, d); if (!c.box.containsPoint(o) && (!this.ray.intersectBox(c.box, hit) || hit.distanceTo(o) > far)) continue; const h = c.bvh.raycastFirst(this.ray, THREE.DoubleSide); if (h && h.distance < far && (!best || h.distance < best.distance)) best = { distance: h.distance, normal: h.face!.normal.clone(), mat: c.made.find((m) => h.faceIndex! < m.end)?.mat ?? "" }; }
-    return best;
+    return this.frames?.cast(o, d, best ? best.distance : far) ?? best;
+  }
+  /** Floors that move (frames.ts): every ray here meets them where they are this tick. */ frames: Frames | null = null;
+  /** A prop's own shape in metres about its middle, for something that moves it about itself, with what the rays have of it. A prop standing nowhere (`at` empty) is only this. */
+  shape(name: string): { parts: { mat: string; decal: boolean; geometry: THREE.BufferGeometry }[]; placed: Placed | null; positions: Float32Array; index: Uint32Array } | null {
+    const p = this.protos.find((x) => x.name === name); if (!p) return null; const q = p.quant, all = p.near.filter((x) => x.index.length), solid = all.filter((x) => !isDecal(x.layer)), n = solid.reduce((k, x) => k + x.vertices.length / 16, 0), positions = new Float32Array(n * 3), index = new Uint32Array(solid.reduce((k, x) => k + x.index.length, 0)); let v0 = 0, i0 = 0;
+    const parts = all.map((x) => { const decal = isDecal(x.layer), u = new Uint16Array(x.vertices.buffer, x.vertices.byteOffset, x.vertices.length >> 1), k = u.length / 8, at = new Float32Array(k * 3); for (let v = 0; v < k; v++) for (let j = 0; j < 3; j++) at[v * 3 + j] = q.min[j]! + (u[v * 8 + j]! / 65535) * q.size[j]!; if (!decal) { positions.set(at, v0 * 3); for (let i = 0; i < x.index.length; i++) index[i0 + i] = x.index[i]! + v0; v0 += k; i0 += x.index.length; }
+      const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(at, 3)); g.setAttribute("normal", new THREE.BufferAttribute(x.shown!.normal, 4, true)); g.setAttribute("tint", new THREE.BufferAttribute(x.shown!.tint, 4, true)); g.setIndex(new THREE.BufferAttribute(k < 65536 ? new Uint16Array(x.index) : x.index, 1)); g.computeBoundingSphere(); return { mat: x.mat, decal, geometry: g }; });
+    return { parts, placed: p.placed, positions, index };
   }
   /** What there is to wade and swim in. */ waters: Waters | null = null;
   /** Everything on wheels (vehicles.ts), so that nobody walks through a car. */ blocks: Block[] = []; /** Street furniture and trees. */ readonly solids = new Solids(); /** Everybody afoot: nobody walks through them either, nor drives. */ bodies: Body[] = [];
@@ -193,7 +204,7 @@ export class Town {
   }
   private readonly nearest = { point: new THREE.Vector3(), distance: 0, faceIndex: 0 };
   /** The nearest point of the town within `r` of a place, or null. A railing is mostly gaps: rays go between its bars, and this does not. */
-  near(o: THREE.Vector3, r: number, out: THREE.Vector3): THREE.Vector3 | null { let far = r, met = false; for (const { c } of this.solid) { if (c.box.distanceToPoint(o) > far) continue; for (const g of [c.bvh, c.panes]) { const h = g?.closestPointToPoint(o, this.nearest, 0, far); if (h && h.distance < far) { far = h.distance; out.copy(h.point); met = true; } } } return met ? out : null; }
+  near(o: THREE.Vector3, r: number, out: THREE.Vector3): THREE.Vector3 | null { let far = r, met = false; for (const { c } of this.solid) { if (c.box.distanceToPoint(o) > far) continue; for (const g of [c.bvh, c.panes]) { const h = g?.closestPointToPoint(o, this.nearest, 0, far); if (h && h.distance < far) { far = h.distance; out.copy(h.point); met = true; } } } if (this.frames?.near(o, far, out) != null) met = true; return met ? out : null; }
   /** How far to a wall or a window, and nothing that could be moved. */
   wall(o: THREE.Vector3, d: THREE.Vector3, far: number): number | null { return (this.cast(o, d, far) ?? this.pane(o, d, far))?.distance ?? null; }
   /** The nearest thing a body can't pass: the town, its glass, street furniture, cars, and people other than `me`. For a camera, only what is standing still and is wider than a post, or each one going by would push it about. */

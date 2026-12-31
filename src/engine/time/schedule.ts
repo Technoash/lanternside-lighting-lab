@@ -113,7 +113,13 @@ export function lampLevel(kind: GlowKind, random: number, sunElevation: number, 
   };
   const late = sinceNoon(hour);
   switch (kind) {
-    default: // The lamps of lamps.ts
+    case "shade":
+    case "down": {
+      // A home: on from late afternoon (16:00 to 17:30) to bedtime (22:30 to 00:30) and from 06:30 to 08:30; by day in half the rooms; in one of twelve all night.
+      const evening = late > 4 + 1.5 * fract(random * 9.7) && late < 10.5 + 2 * fract(random * 3.7), morning = hour > 6.5 && hour < 8.5;
+      return evening || morning || (hour >= 8.5 && late <= 5.5 ? random < 0.5 : fract(random * 23.3) < 0.08) ? 1 : 0;
+    }
+    default: // The other lamps of lamps.ts
     case "street":
       return dusk(STREET_ON[0], STREET_ON[1]);
     case "porch": {
@@ -130,6 +136,7 @@ export function lampLevel(kind: GlowKind, random: number, sunElevation: number, 
       return random < Math.min(1, profileAt(PROFILES.commerce, hour)) ? 1 : 0;
     case "signal":
     case "always":
+    case "work":
       return 1;
   }
 }

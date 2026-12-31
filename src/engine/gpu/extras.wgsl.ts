@@ -21,7 +21,7 @@ ${GUST}
 ${WATER}
 ${PLAY_WGSL}
 @compute @workgroup_size(32) fn main(@builtin(global_invocation_id) id: vec3u) {
-  let n = arrayLength(&now) / ${2 * POINTS}u; let far = n * ${POINTS}u; if (id.x >= n) { return; } let g = id.x * ${POINTS}u; let who = u32(rest[g].w); let H = F.head[who]; let again = F.flags.y > 0.5 || F.clock.z > 0.5; let stiff = id.x >= u32(F.hair.w); let dt = F.clock.x; let own = f32((id.x * 2654435761u) >> 16u) / 65536.0;
+  let n = arrayLength(&now) / ${2 * POINTS}u; let far = n * ${POINTS}u; if (id.x >= n) { return; } let g = id.x * ${POINTS}u; let who = u32(rest[g].w); let H = F.head[who]; let again = F.flags.y > 0.5 || F.clock.z > 0.5; let stiff = id.x >= u32(F.hair.w); let dt = F.clock.x; let own = f32((id.x * 2654435761u) >> 16u) / 65536.0; let along = borne(who);
   // Brows and lashes go where the face goes.
   var shift = vec3f(0.0); if (stiff) { let m = far + (id.x - u32(F.hair.w)) * 16u; for (var j = 0u; j < 16u; j++) { shift += rest[m + j].xyz * F.face[who * 6u + j / 4u][j & 3u] * uneven(j, rest[g].x, who); } }
   // A lash turns with its lid about the ball: down as the lid comes down.
@@ -29,11 +29,11 @@ ${PLAY_WGSL}
   var prior = (H * vec4f(rest[g].xyz + shift, 1.0)).xyz; now[g] = vec4f(prior, f32(who)); was[g] = now[g]; var before = rest[g].xyz;
   for (var i = 0u; i < ${POINTS}u; i++) { let o = away[g + i]; now[far + g + i] = vec4f((H * vec4f(o.xyz, 0.0)).xyz, o.w); }
   for (var i = 1u; i < ${POINTS}u; i++) {
-    let k = g + i; var own0 = rest[k].xyz; if (lean > 0.0) { let d = own0 - rest[g].xyz; let t = cross(lift, d); own0 = rest[g].xyz + d + t + cross(lift, t) * lean; } let r = (H * vec4f(own0 + shift, 1.0)).xyz; if (again || stiff || rest[k].w > 20.0 /* tied or pinned: a bun goes where the head goes */) { now[k] = vec4f(r, 1.0); was[k] = now[k]; prior = r; before = own0; continue; } let s = f32(i) / ${POINTS - 1}.0; let x = now[k].xyz; var v = (x - was[k].xyz) / F.clock.y; let fast = length(v); if (fast > 8.0) { v *= 8.0 / fast; }
+    let k = g + i; var own0 = rest[k].xyz; if (lean > 0.0) { let d = own0 - rest[g].xyz; let t = cross(lift, d); own0 = rest[g].xyz + d + t + cross(lift, t) * lean; } let r = (H * vec4f(own0 + shift, 1.0)).xyz; if (again || stiff || rest[k].w > 20.0 /* tied or pinned: a bun goes where the head goes */) { now[k] = vec4f(r, 1.0); was[k] = now[k]; prior = r; before = own0; continue; } let s = f32(i) / ${POINTS - 1}.0; let x = now[k].xyz; var v = (x - was[k].xyz) / F.clock.y - along / dt; let fast = length(v); if (fast > 8.0) { v *= 8.0 / fast; }
     let o = now[far + k]; let lee = 0.35 + 0.65 * saturate(0.5 + 0.7 * dot(o.xyz, normalize(-F.wind.xyz + vec3f(1e-4)))); let firm = rest[k].w;
     // Drag toward the wind's own speed; the outer hairs, and those facing it, feel it most. The head's own speed is wind too.
-    let air = F.wind.xyz * gust(x, F.air.w + own * 0.8) * lee; /* Under water it drifts with that instead, and floats up a little. */ let wet = water(x, who); let pull = mix((air - v) * (2.2 + 1.2 * own), (wet.xyz - v) * 7.0 + vec3f(0.0, 0.8, 0.0), wet.w); let hold = mix(1.0, 0.4, wet.w) * min(mix(420.0, 26.0 * firm, pow(s, 0.45)), 0.55 / (dt * dt)); let a = pull + (r - x) * hold - v * 1.4 * sqrt(max(firm, 1.0));
-    var p = x + (v + a * dt) * dt; let long = length(own0 - before); before = own0; p = prior + normalize(p - prior) * long;
+    let air = F.wind.xyz * gust(x, F.air.w + own * 0.8) * lee; /* Under water it drifts with that instead, and floats up a little. */ let wet = water(x, who); let pull = mix((air - v) * (2.2 + 1.2 * own), (wet.xyz - v) * 7.0 + vec3f(0.0, 0.8, 0.0), wet.w); let hold = mix(1.0, 0.4, wet.w) * min(mix(420.0, 26.0 * firm, pow(s, 0.45)), 0.55 / (dt * dt)); let a = pull + (r - x - along) * hold - v * 1.4 * sqrt(max(firm, 1.0));
+    var p = x + along + (v + a * dt) * dt; let long = length(own0 - before); before = own0; p = prior + normalize(p - prior) * long;
     // The hairs beneath hold it up: it sinks part of the way it stands off, never flat to the skin.
     let sink = -(o.w - clamp(o.w * 0.6, 0.003, 0.020)) - dot(p - r, o.xyz); if (sink > 0.0) { p += o.xyz * sink; p = prior + normalize(p - prior) * long; }
     was[k] = vec4f(x, 1.0); now[k] = vec4f(p, 1.0); prior = p;

@@ -129,6 +129,7 @@ Written by `npm run keys` from the one table the game itself reads, `src/app/hud
 |---|---|---|
 | Walk | W ↑ A ← S ↓ D → | L stick |
 | Run | Shift | Click L stick |
+| Open, ring, press | E |  |
 | Fly about |  | View |
 | Take the car |  | Y |
 | Look about |  | R stick |

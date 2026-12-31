@@ -19,10 +19,10 @@ export class LabSound {
   private async open(): Promise<void> {
     try {
       const context = new AudioContext({ latencyHint: "interactive" }); void context.resume(); // Here, while the click still counts.
-      const [{ AudioEngine }, { parseMix }, { townBank, townCues }, { armsBank, armsCues }, { policeBank, policeCues }] = await Promise.all([import("./engine.js"), import("./model/check.js"), import("./town/cues.js"), import("../arms/cues.js"), import("../police/siren.js")]);
+      const [{ AudioEngine }, { parseMix }, { townBank, townCues }, { armsBank, armsCues }, { policeBank, policeCues }, { trainBank, trainCues }] = await Promise.all([import("./engine.js"), import("./model/check.js"), import("./town/cues.js"), import("../arms/cues.js"), import("../police/siren.js"), import("./town/trains.js")]);
       // The mix from the desk, and whatever the desk does to it from now on, in another window.
       const kept = (text: string | null): unknown => (text ? parseMix(text).value ?? undefined : undefined), read = (): string | null => { try { return localStorage.getItem(DESK); } catch { return null; } };
-      const engine = await AudioEngine.create({ context, mix: kept(read()), bank: policeBank(armsBank(townBank())), cues: [...townCues(), ...armsCues(), ...policeCues()], most: matchMedia("(pointer: coarse)").matches ? { real: 16, fine: 6 } : undefined });
+      const engine = await AudioEngine.create({ context, mix: kept(read()), bank: trainBank(policeBank(armsBank(townBank()))), cues: [...townCues(), ...armsCues(), ...policeCues(), ...trainCues()], most: matchMedia("(pointer: coarse)").matches ? { real: 16, fine: 6 } : undefined });
       addEventListener("storage", (e) => { if (e.key === DESK) { const m = kept(e.newValue); if (m) engine.load(m); } });
       await this.use(engine); await engine.unlock(); engine.unlockOn(window);
     } catch (e) { this.trouble = (e as Error).message; }

@@ -22,7 +22,8 @@ import type { Hands, Mountable } from "./mounts.js";
 import type { Craft, Kind } from "../town/boats/craft.js";
 import { C, type Piece, type V } from "../town/boats/build.js";
 import type { Sea } from "../town/sea.js";
-import type { Mode, Town } from "../town/town.js";
+import type { Block, Mode, Town } from "../town/town.js";
+import { N } from "../town/tune.js";
 /** A pane as the town's glass is stored: places in steps of a box, and small whole numbers for which way it faces. */
 export function paneOf(p: V[], material: THREE.Material): THREE.Mesh {
   const lo = [0, 1, 2].map((k) => Math.min(...p.map((q) => q[k]!))), size = [0, 1, 2].map((k) => Math.max(1e-3, Math.max(...p.map((q) => q[k]!)) - lo[k]!)), at = new Uint16Array(p.length * 4), n = new Int8Array(p.length * 4), t = new Uint8Array(p.length * 4).fill(255), e = (a: V, b: V): V => [b[0] - a[0], b[1] - a[1], b[2] - a[2]], a = e(p[0]!, p[Math.floor(p.length / 3)]!), b = e(p[0]!, p[Math.floor((p.length * 2) / 3)]!), N = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], l = Math.hypot(...N) || 1;
@@ -39,6 +40,8 @@ function shown(v: Viewer, name: string, piece: Piece, g: THREE.Object3D, paint: 
 interface Berth { x: number; z: number; yaw: number; /** How hard it is held there: 1 by lines at both ends, less at anchor. */ tie: number; /** Its lines: which of its cleats, and to which of the landing's: length, side, end. */ lines: { from: V; to: [number, 1 | -1, 1 | -1] }[] }
 /** One craft: the drawing of it, and the body that floats. */
 export class Vessel {
+  /** Its skin to hands and feet, made of what stands in people's way: without one nobody can stand or take hold on it (deckGround). */
+  private made?: Block["shell"]; get shell(): Block["shell"] { return N.deckGround > 0 ? (this.made ??= { body: this.boxes.map(([a, b]) => ({ mat: "planks", geometry: new THREE.BoxGeometry(b[0]! - a[0]!, b[1]! - a[1]!, b[2]! - a[2]!).translate((a[0]! + b[0]!) / 2, (a[1]! + b[1]!) / 2, (a[2]! + b[2]!) / 2).toNonIndexed() })), glass: [0, 0, 0, 0] }) : undefined; }
   readonly root = new THREE.Group(); readonly glass: THREE.Mesh[] = []; readonly body: Afloat; readonly boxes: [number[], number[]][]; private readonly parts: Part[] = []; readonly crews: Crew[]; /** Moved already in this frame, by whoever steers it. */ moved = false; idle = 0; drove = false; /** Revs, speed, wet, heading: what its dials and its paint read. */ private readonly told = [0, 0, 0, 0]; /** Lamps, engine, dials. */ lit = 0; on = 0; wet = 0; private spun = 0; private slip = 0;  readonly thin = true; /** Where it lies when nobody has it. */ berth: Berth | null = null; get moored(): boolean { return this.berth !== null; } readonly colour: THREE.Color; /** Metres run, for the sound of the water along it. */ run = 0;
   constructor(v: Viewer, readonly craft: Craft, paint: V = craft.paint) {
     this.body = new Afloat(craft); this.crews = craft.seats.map((_, i) => new Crew(craft, this.body, i)); this.boxes = craft.boxes.map(([a, b]) => [a, b]); this.colour = new THREE.Color().setRGB(...paint); const groups: Record<string, THREE.Group> = {};

@@ -1,7 +1,7 @@
 // What years outdoors do to a surface, and what is too small to model: relief, cracks, patches, stains, runs of dirt, the
 // leaves of a hedge, waves. Worked out from where a point is, so nothing repeats and nothing is stored.
 /** The numbers in Material.more.z beyond rain, skin, cloth, eyes and lawns. */
-export const LEAFY = 6, WATER = 7, LETTERS = 8;
+export const LEAFY = 6, WATER = 7, LETTERS = 8; /** Bare metal that is nothing else: it reflects in its own colour (a mirror, brass, a steel wall). */ export const METAL = 33;
 /** Roughnesses nothing else has, by which the light knows leaves and water. See SKIN in passes.wgsl.ts. */
 export const LEAF_ROUGH = 0.8665, WATER_ROUGH = 0.0572, /** Satin on somebody: cloth as the rest is, with a shine of its own. */ SATIN_ROUGH = 0.4575, /** Cloth on people in the street, whose shape for the rays is a rougher one than the one drawn. */ STREET_ROUGH = 0.95588;
 export const SHELLS = 5;

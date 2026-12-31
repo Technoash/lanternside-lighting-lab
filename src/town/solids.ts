@@ -12,7 +12,7 @@ interface Cell { lo: number; hi: number; tall: boolean; x0: number; x1: number; 
 
 /** Measure one kind of thing. */
 export function shapesOf(name: string, parts: Part[], q: Built["quant"], scale = 1): Shape[] {
-  const high = q.min[1]! + q.size[1]!, cx = q.min[0]! + q.size[0]! / 2, cz = q.min[2]! + q.size[2]! / 2, hedge = /hedge/.test(name); if (high * scale < 0.2) return [];
+  const high = q.min[1]! + q.size[1]!, cx = q.min[0]! + q.size[0]! / 2, cz = q.min[2]! + q.size[2]! / 2, hedge = /hedge/.test(name); if (high * scale < 0.2 || name.startsWith("esc.") /* walked on, not round: app/escalators.ts has what is solid of it */) return [];
   if (/shrub|grass/.test(name)) return /shrub/.test(name) && high * scale > 1.1 ? [{ x: cx, z: cz, hx: 0, hz: 0, r: Math.min(q.size[0]!, q.size[2]!) * 0.28, top: high * 0.7 }] : [];
   if (hedge) return [{ x: cx, z: cz, hx: q.size[0]! * 0.46, hz: q.size[2]! * 0.42, r: 0, top: high > HEAD ? TALL : high * 0.92 }];
   const tree = high > 2.8 && parts.some((p) => SOFT.test(p.mat)), hard = parts.filter((p) => !SOFT.test(p.mat)), from = tree ? 0.3 : 0.12, to = tree ? 1.5 : HEAD;

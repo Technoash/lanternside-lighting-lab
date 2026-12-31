@@ -96,7 +96,7 @@ export const CRAFT_USE = /* wgsl */ `if (more >= ${CRAFT_HULL} && more <= ${CRAF
     else { let s = craftSkin(more, v.own + m.car.yzw, v.tint, normalize(v.ownN), D, m.colour.rgb, m.glow.rgb, i32(m.car.x), fine); c = s.c; e = s.e; rough_ = s.rough; }
   }`;
 /** Panes that move, and what hangs in the air: the glass pass's other kinds (GLASS in world.wgsl.ts). */
-export const PANE_CANOPY = 1, PANE_DISC = 2, PANE_TRAIL = 3, PANE_FILM = 4;
+export const PANE_CANOPY = 1, PANE_DISC = 2, PANE_TRAIL = 3, PANE_FILM = 4, /** Of a car somebody looks out of, from inside it (app/trains.ts). */ PANE_ROOM = 5;
 export const CRAFT_GLASS_VS = /* wgsl */ `
   if (kind == ${PANE_TRAIL} && M[2].y < 0.0) { /* A burner's flame: a sheet across the view that covers all of it, whichever way it is seen; what is in it is worked out along each line of sight. */
     let mid = M[3].xyz + M[0].xyz * 0.5; let L = length(M[0].xyz); let D = M[0].xyz / L; let to = mid - F.eye.xyz; let far = max(length(to), 0.1); let e = to / far; let c = dot(D, e); let sn = sqrt(max(0.0, 1.0 - c * c)); let R = M[1].x * 0.7; let side = normalize(cross(D, e) + vec3f(1e-5, 2e-5, 0.0)); let up = normalize(cross(e, side)); let near = far / max(far - L * 0.5 * abs(c) - R, far * 0.2);

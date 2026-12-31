@@ -10,7 +10,9 @@ const N = 19, FPS = 30, FEATURES = 27, clamp = THREE.MathUtils.clamp;
 const MIRROR = [0, 1, 2, 3, 4, 9, 10, 11, 12, 5, 6, 7, 8, 16, 17, 18, 13, 14, 15];
 export interface Library { head: Head; turns: Int16Array; root: Float32Array; contact: Uint8Array }
 let shared: Promise<Library> | null = null;
-export const library = (): Promise<Library> => (shared ??= fetch(new URL("town/motion.bin", document.baseURI).href).then(async (r) => { if (!r.ok) throw new Error(`the recordings did not load (${r.status})`); const b = await r.arrayBuffer(), n = new DataView(b).getUint32(0, true), head = JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, n))) as Head, o = 4 + n; return { head, turns: new Int16Array(b.slice(o + head.turns, o + head.turns + head.frames * N * 8)), root: new Float32Array(b.slice(o + head.root, o + head.root + head.frames * 16)), contact: new Uint8Array(b, o + head.contact, head.frames) }; }));
+export const library = (): Promise<Library> => (shared ??= fetch(new URL("town/motion.bin", document.baseURI).href).then(async (r) => { if (!r.ok) throw new Error(`the recordings did not load (${r.status})`); return parseLibrary(await r.arrayBuffer()); }));
+/** A motion file as it lies on disk: the game's own, or one of clips made elsewhere in the same form (learned.ts). */
+export function parseLibrary(b: ArrayBuffer): Library { const n = new DataView(b).getUint32(0, true), head = JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, n))) as Head, o = 4 + n; return { head, turns: new Int16Array(b.slice(o + head.turns, o + head.turns + head.frames * N * 8)), root: new Float32Array(b.slice(o + head.root, o + head.root + head.frames * 16)), contact: new Uint8Array(b, o + head.contact, head.frames) }; }
 
 /** A pose: each bone's turn against its parent, the hips' height, and how the walker is moving over the ground. */
 export interface Pose { local: Float32Array; hip: number; vx: number; vz: number; spin: number; feet: number; /** Standing, how far the hips have swayed from over the feet. */ px: number; pz: number; /** Made for this body, and not somebody's recording: 0 or 1. */ own: number }

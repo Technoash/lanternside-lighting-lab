@@ -6,6 +6,7 @@ import { fist, type Fist, type Hand } from "../arms/fingers.js";
 import { between, fitted, GRASPS, type Fits } from "./grips.js";
 import type { Arm } from "./hands.js";
 import type { Person } from "./person.js";
+import { N } from "./tune.js";
 type V = THREE.Vector3; type Q = THREE.Quaternion;
 /** What is held, in the world. */
 export interface Held {
@@ -31,6 +32,7 @@ const X3 = v(), X4 = v(), N1 = v(), q4 = new THREE.Quaternion(), q5 = new THREE.
 export class Reach {
   private comes = COMES;
   readonly side: [Side, Side] = [0, 1].map(() => ({ held: null, name: "", now: false, want: [0, 0.3, 0], x: [0, 0.3, 0], fits: null, fist: fist(), t: 1, fromP: v(), fromQ: new THREE.Quaternion(), lastP: v(), lastQ: new THREE.Quaternion(), been: false, least: 0, tried: 0, climb: { want: [0, 0, 0], x: [0, 0], was: false, flat: true, down: 0, took: v(), back: v(), holds: false, off: new THREE.Quaternion(), by: v() }, came: 0 })) as unknown as [Side, Side];
+  /** armTrue: each forearm's own length, read before `stays` draws its wrist away. */ private readonly fore: [number, number] = [0, 0];
   private l1 = 0; private l2 = 0; private flex = 0; private dev = 0; private turn = 0; private far = 0; private ease: readonly [number, number, number, number] = EASE.flex;
   constructor(private readonly p: Person) {}
   anew(): void { for (const s of this.side) { s.been = false; s.name = ""; s.t = 1; } }
@@ -90,7 +92,7 @@ export class Reach {
    * kept, and the shoulder comes forward for it (`arm`). `there` and `back` turn a place in the world to one against the edge, and back.
    */
   stays(k: 0 | 1, dt: number, on: number, fresh: boolean, there: (v: V) => V, back: (v: V) => V): void {
-    const c = this.side[k].climb, { J } = this.p, a = k ? 10 : 6, w = J[a + 2]!; this.body(k); const all = this.l1 + this.l2, taut = w.distanceTo(SH) > all * 0.975, was = c.holds; c.holds = on > 0.999; X3.set(0, 0, 0); if (c.holds && (!was || !taut || fresh)) there(c.took.copy(w)); else if (c.holds) back(X3.copy(c.took)).sub(w).clampLength(0, 0.12);
+    const c = this.side[k].climb, { J } = this.p, a = k ? 10 : 6, w = J[a + 2]!; this.body(k); this.fore[k] = this.l2; const all = this.l1 + this.l2, taut = w.distanceTo(SH) > all * 0.975, was = c.holds; c.holds = on > 0.999; X3.set(0, 0, 0); if (c.holds && (!was || !taut || fresh)) there(c.took.copy(w)); else if (c.holds) back(X3.copy(c.took)).sub(w).clampLength(0, 0.12);
     if (fresh || dt <= 0) c.back.copy(X3); else { X4.copy(X3).sub(c.back).multiplyScalar(1 - Math.exp(-40 * dt)).clampLength(0, 3 * dt); c.back.add(X4); } if (c.back.lengthSq() < 1e-8) return; w.add(c.back);
   }
   /**
@@ -99,7 +101,7 @@ export class Reach {
    * until the wrist can bear it; one hooked over an edge turns only a little. In the air it goes as its forearm does.
    */
   climbs(k: 0 | 1, m: Arm, dt: number, on: number, fresh: boolean, gap: ((v: V) => number) | null): void {
-    const s = this.side[k], c = s.climb, { J, Q } = this.p, a = k ? 10 : 6, w = m.hand, soon = dt > 0 && !fresh; this.body(k); X3.copy(m.way[0]).multiplyScalar(MID).addScaledVector(m.way[1], SKIN).applyQuaternion(Q[a + 2]!).add(J[a + 2]!); /* The poses reckon a palm by the bones; what lies on a wall is its skin. */ q4.copy(Q[a + 2]!); q4.slerp(q3.copy(q4).multiply(turned(w.along, w.palm, m.way[0], m.way[1], q5)), on); N1.copy(w.palm).applyQuaternion(q4); const flat = N1.y < (c.flat ? -0.44 : -0.49);
+    const s = this.side[k], c = s.climb, { J, Q } = this.p, a = k ? 10 : 6, w = m.hand, soon = dt > 0 && !fresh; this.body(k); /* armTrue: a wrist drawn further than the bone is long, or nearer, comes off its place (`arm` pulls it in, the elbow bends); the bone stays as it is. */ if (N.armTrue > 0) this.l2 = this.fore[k]!; X3.copy(m.way[0]).multiplyScalar(MID).addScaledVector(m.way[1], SKIN).applyQuaternion(Q[a + 2]!).add(J[a + 2]!); /* The poses reckon a palm by the bones; what lies on a wall is its skin. */ q4.copy(Q[a + 2]!); q4.slerp(q3.copy(q4).multiply(turned(w.along, w.palm, m.way[0], m.way[1], q5)), on); N1.copy(w.palm).applyQuaternion(q4); const flat = N1.y < (c.flat ? -0.44 : -0.49);
     const lays = (x: readonly number[]): number => { /* Turned about the way the palm looks, then its heel raised, and lifted so that neither knuckles nor heel go in. */ q1.copy(q4).multiply(q3.setFromAxisAngle(w.palm, -x[0]! * m.s)).multiply(q3.setFromAxisAngle(w.across, -x[1]! * m.s)); C.copy(w.along).multiplyScalar(-MID).addScaledVector(w.palm, -SKIN).applyQuaternion(q1).add(X3); const down = X4.copy(w.along).applyQuaternion(q1).dot(N1); C.addScaledVector(N1, -Math.max(0.026 * down, -0.055 * down)); return this.arm(k, m, C, q1, x[2]!); };
     if (on > 0.001) { const lo = flat ? [-3, 0, -0.9] : [-0.4, -0.3, -0.9], hi = flat ? [3, 0.8, 1.5] : [0.4, 0.5, 1.5], x = c.want, y = [0, 0, 0]; this.ease = PRESS; const cost = (z: readonly number[]): number => lays(z) + (z[0]! / 0.9) ** 2 + (z[1]! / 0.28) ** 2; let least = Infinity; const all = !c.was || c.flat !== flat;
       if (all) { if (soon && c.was) c.x[0] = clamp(c.x[0]!, lo[0]! - 0.5, hi[0]! + 0.5); for (let i = 0; i < 7; i++) for (let j = 0; j < 3; j++) for (let n = 0; n < 5; n++) { y[0] = lo[0]! + ((hi[0]! - lo[0]!) * i) / 6; y[1] = lo[1]! + ((hi[1]! - lo[1]!) * j) / 2; y[2] = lo[2]! + ((hi[2]! - lo[2]!) * n) / 4; const u = cost(y) + (soon ? 0.6 * ((y[0]! - c.x[0]!) ** 2 + (y[2]! - s.x[2]!) ** 2) : 0); if (u < least) { least = u; for (let e = 0; e < 3; e++) x[e] = y[e]!; } } } else least = cost(x);

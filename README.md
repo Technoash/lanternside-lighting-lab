@@ -32,6 +32,8 @@ Past the chest the people float, on waves that lift them, carry them and knock t
 
 The hour runs, clouds take the sun away and give it back, and rain wets the streets, the cars, the glass and the people. What is ready to be used elsewhere, and what a frame costs, is in [docs/READY.md](docs/READY.md).
 
+**Where the work stands:** what the lab can do is in [docs/IMPLEMENTED.md](docs/IMPLEMENTED.md), and what is left is in [docs/LEFT.md](docs/LEFT.md).
+
 - `src/engine/gpu/` the WebGPU frame: rays, denoiser, FSR 3, hair, cloth, haze
 - `src/engine/rays/`, `src/engine/lighting/` what rays hit, the light probes, the WebGL2 passes
 - `src/engine/gpu/fabric.wgsl.ts` denim, rib, linen and the rest: threads, seams and stitching worked out in the shader, with no pictures of clothes

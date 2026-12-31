@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { Town } from "../town/town.js";
+import { glide } from "../town/glide.js";
 import { BASE, Follow } from "./follow.js";
 import { Pad } from "./pad.js";
 import type { Car } from "./vehicles.js";
@@ -11,7 +12,7 @@ const DOWN = new THREE.Vector3(0, -1, 0);
 export const lensOf = (mm: number, aspect: number): number => (Math.atan((aspect < 1 ? 17.3 : 13) / mm) * 360) / Math.PI;
 export class Controls {
   /** Another lens than the usual, in millimetres, until it is put back. */ lens: number | null = null;
-  readonly keys = new Set<string>(); /** A thumb's push, -1 to 1 each way; pushed right out it runs. */ readonly stick = { x: 0, y: 0 }; mode: Move = "drive"; readonly follow = new Follow(); readonly pad = new Pad(); yaw = 0; pitch = -0.08; private orbit = 0; private lift = 0; private idle = 9; private vy = 0; private readonly chase = new THREE.Vector3(); private snap = true;
+  readonly keys = new Set<string>(); /** A thumb's push, -1 to 1 each way; pushed right out it runs. */ readonly stick = { x: 0, y: 0 }; /** Where the camera that walks with nobody seen is going, 1 long, or nowhere. */ readonly walks = new THREE.Vector3(); mode: Move = "drive"; readonly follow = new Follow(); readonly pad = new Pad(); yaw = 0; pitch = -0.08; private orbit = 0; private lift = 0; private idle = 9; private vy = 0; private readonly chase = new THREE.Vector3(); private snap = true;
   constructor(el: HTMLElement) {
     addEventListener("keydown", (e) => { if ((e.target as HTMLElement).matches("input,select,button") && !e.code.startsWith("Key") && !e.code.startsWith("Arrow")) return; this.keys.add(e.code); if (/^(Arrow|Space)/.test(e.code)) e.preventDefault(); }); addEventListener("keyup", (e) => this.keys.delete(e.code)); addEventListener("blur", () => this.keys.clear());
     let last: PointerEvent | null = null; el.addEventListener("pointerdown", (e) => { if (last || document.pointerLockElement /* it is turned by whoever holds it (arms/arms.ts) */) return; last = e; el.setPointerCapture(e.pointerId); (document.activeElement as HTMLElement | null)?.blur(); });
@@ -29,6 +30,7 @@ export class Controls {
   /** Asked to get out while it still goes too fast: braking first, until somebody puts a foot down on the pedal again. */ halt = false; /** Whoever is to drive is still getting in; a foot on the pedal, put there since, is a sign to hurry. */ boarding: (() => void) | null = null; private eased = false; /** Looking behind, in a car. */ private back = false;
   cut(): void { this.snap = true; this.vy = 0; this.follow.cut(); }
   update(dt: number, cam: THREE.PerspectiveCamera, car: Car, town: Town): void {
+    this.walks.set(0, 0, 0);
     const pad = this.pad; pad.poll(dt); const push = Math.hypot(pad.move.x, pad.move.y); if (pad.held.has("ls") && push > 0.3) this.dash = true; else if (push < 0.3) this.dash = false; if (this.mode !== "her" && this.mode !== "him") cam.fov = this.lens === null ? BASE : lensOf(this.lens, cam.aspect);
     if (this.mode !== "drive" && (pad.look.x || pad.look.y)) { const t = pad.turn(dt); this.turn(t.x, t.y); }
     /* Nobody at the wheel: it rolls on until its own drag, or something in the way, has stopped it. */ if (this.mode !== "drive") { this.halt = false; if (car.speed || Math.abs(car.steered) > 1e-3) { const was = car.speed; car.drive(dt, 0, 0, false, town); /* Against something, with nobody to put it in reverse: hardly any of it comes back. */ if (car.speed * was < 0) car.speed *= 0.25; } }
@@ -42,9 +44,10 @@ export class Controls {
     if (this.mode === "her" || this.mode === "him") return;
     cam.rotation.set(this.pitch, this.yaw, 0, "YXZ"); const f = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)), s = new THREE.Vector3(-f.z, 0, f.x), fast = this.fast;
     if (this.mode === "fly") { const look = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion); cam.position.addScaledVector(look, go * (fast ? 60 : 18) * dt).addScaledVector(s, side * (fast ? 60 : 18) * dt); cam.position.y += (this.axis(["KeyE", "Space"], ["KeyQ"]) + pad.rt - pad.lt) * 14 * dt; return; }
-    const step = f.multiplyScalar(go).addScaledVector(s, side); if (step.lengthSq() > 0) { step.normalize(); for (const axis of [new THREE.Vector3(step.x, 0, 0), new THREE.Vector3(0, 0, step.z)]) { const l = axis.length() * (fast ? 5.5 : 2.4) * dt; if (l < 1e-6) continue; const d = axis.normalize(); if (![-0.25, -1.1].some((y) => { const h = town.block(cam.position.clone().setY(cam.position.y + y), d, l + 0.3); return h && Math.abs(h.normal.y) < 0.6; })) cam.position.addScaledVector(d, l); } }
-    const g = town.cast(cam.position, DOWN, 40); if (g) { const gap = g.distance - 1.66; if (gap > 0.25) { this.vy -= 12 * dt; cam.position.y += Math.max(this.vy * dt, -gap); } else { this.vy = 0; cam.position.y -= gap * Math.min(1, dt * 14); } }
+    const step = f.multiplyScalar(go).addScaledVector(s, side); if (step.lengthSq() > 0) { step.normalize(); this.walks.copy(step); for (const axis of [new THREE.Vector3(step.x, 0, 0), new THREE.Vector3(0, 0, step.z)]) { const l = axis.length() * (fast ? 5.5 : 2.4) * dt; if (l < 1e-6) continue; const d = axis.normalize(); if (![-0.25, -1.1].some((y) => { const h = town.block(cam.position.clone().setY(cam.position.y + y), d, l + 0.3); return h && Math.abs(h.normal.y) < 0.6; })) cam.position.addScaledVector(d, l); } }
+    const g = town.cast(cam.position, DOWN, 40); if (g) { const c = cam.position, v = step.lengthSq() > 0 ? (fast ? 5.5 : 2.4) : 0, y = c.y - g.distance, /* Up and down steps it goes by the line through them. */ gap = c.y - glide(c.x, c.z, step.x * v, step.z * v, y, (x, z, near) => { const h = town.cast(this.tried.set(x, near + 0.4, z), DOWN, 0.8); return h && near + 0.4 - h.distance; }) - 1.66; if (gap > 0.25) { this.vy -= 12 * dt; cam.position.y += Math.max(this.vy * dt, -gap); } else { this.vy = 0; cam.position.y -= gap * Math.min(1, dt * 14); } }
   }
+  private readonly tried = new THREE.Vector3();
   /** Whatever whoever is walked can get onto or into. */ mounts: Mounts | null = null;
   private readonly want = new THREE.Vector3(); private readonly by = new THREE.Vector3(); private held = false;
   /** Walk one of the people about, seen from behind; whoever is not being walked stands. */

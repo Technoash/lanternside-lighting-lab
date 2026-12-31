@@ -1,0 +1,26 @@
+// Pictures of lifts from cameras given exactly, to set beside photographs taken from the same place: each shot names a
+// lift, a stop, whether its doors are open, and a camera in the car's own metres at that stop (middle of the floor, y up,
+// +z out through the door): where it is, which way it looks, which way is up, and how tall a view it takes in.
+// The lab's own buttons are hidden. It knows nothing of any world: the shots come from a file.
+//   PORT=<port> WORLD=<a world with lifts> node scripts/lifts-match.mjs <shots.json> <folder for pictures>
+//   SAY=<an expression>: what it comes to in the page is printed after each shot.
+//   shots.json: [{ "name", "lift", "stop"?, "open"? (true, or how far: 0 to 1), "hour"?, "eye": [x, y, z], "look": [x, y, z], "up": [x, y, z], "fov": degrees }]
+import { chromium } from "playwright"; import fs from "node:fs";
+const { PORT = 5180, WORLD = "" } = process.env, [FILE, OUT] = process.argv.slice(2); let bad = 0; if (!FILE || !OUT) { console.log("lifts-match.mjs <shots.json> <folder>"); process.exit(64); } fs.mkdirSync(OUT, { recursive: true }); const shots = JSON.parse(fs.readFileSync(FILE, "utf8"));
+const b = await chromium.launch({ channel: "chrome", headless: true, args: ["--enable-unsafe-webgpu", "--enable-gpu", "--use-angle=metal", "--ignore-gpu-blocklist"] }), page = await b.newPage({ viewport: { width: 1280, height: 720 } }); page.setDefaultTimeout(180000);
+page.on("pageerror", (e) => { bad++; console.log("FAIL page error:", e.message.slice(0, 400)); });
+await page.goto(`http://localhost:${PORT}/${WORLD ? `#${WORLD}` : ""}`); await page.waitForFunction(() => window.proto && document.getElementById("load").parentElement.hidden);
+await page.addStyleTag({ content: "#gear, #panel, #rail, #touch, #note, #results { display: none !important }" });
+await page.evaluate(async () => { const q = proto; q.pause(true); q.setWeather("dry"); q.setHour(14); /* Nobody of the crowd in a picture that is set beside a photograph. */ q.extra("crowd", false); /* The eye is the camera set here, for the lifts too: followed, the eye is whoever is played, and the lifts light the cars near them and not the one in the picture. */ q.controls.mode = "fly"; window.run = async (t) => { for (let i = 0; i < Math.max(1, Math.round(t * 60)); i++) { q.tick(1 / 60); if (i % 10 === 9) await new Promise((r) => setTimeout(r)); } }; await run(0.5); });
+for (const s of shots) {
+  const r = await page.evaluate(async (s) => { const q = proto, L = q.lifts, l = L?.list.find((x) => x.spec.id === s.lift); if (!l) return null; const sp = l.spec, car = L.world.cars.get(s.lift), k = s.stop ?? car.stop, c = Math.cos(sp.yaw), n = Math.sin(sp.yaw), cam = q.v.camera, V3 = cam.position.constructor, M4 = cam.matrix.constructor;
+    const at = ([x, y, z]) => new V3(sp.at[0] + x * c + z * n, sp.stops[k].y + y, sp.at[2] - x * n + z * c), way = ([x, y, z]) => new V3(x * c + z * n, y, -x * n + z * c).normalize(), until = async (f, most = 40) => { let t = 0; while (t < most && !f()) { await run(1 / 30); t += 1 / 30; } };
+    if (car.stop !== k || car.phase === "moving") { L.request({ lift: s.lift, by: "match", do: "go", stop: k }); await until(() => car.stop === k && car.phase !== "moving", 90); } q.setHour(s.hour ?? 14);
+    if (typeof s.open === "number" && s.open < 1) { /* Part open, as a photograph caught them: shut first, then opened so far (less what the first frames add). */ L.request({ lift: s.lift, by: "match", do: "hold", on: false }); L.request({ lift: s.lift, by: "match", do: "close" }); await until(() => car.phase === "shut", 30); L.request({ lift: s.lift, by: "match", do: "open" }); L.request({ lift: s.lift, by: "match", do: "call", stop: k }); await until(() => l.door >= s.open - 0.23 / l.spec.doorTime, 20); }
+    else if (s.open) { L.request({ lift: s.lift, by: "match", do: "hold", on: true }); L.request({ lift: s.lift, by: "match", do: "open" }); L.request({ lift: s.lift, by: "match", do: "call", stop: k }); await until(() => car.phase === "open" && l.door > 0.99, 20); } else { L.request({ lift: s.lift, by: "match", do: "hold", on: false }); L.request({ lift: s.lift, by: "match", do: "close" }); await until(() => car.phase === "shut", 30); }
+    const f = way(s.look), right = f.clone().cross(way(s.up)).normalize(), up = right.clone().cross(f), turn = new M4().makeBasis(right, up, f.clone().negate()), eye = at(s.eye);
+    for (let i = 0; i < 140; i++) { /* A little time at first for the eye to settle; then none, so nothing moves while the light gathers, which in a room takes about a second. */ q.tick(i < 14 ? 1 / 60 : 0); cam.fov = s.fov; cam.updateProjectionMatrix(); cam.position.copy(eye); cam.quaternion.setFromRotationMatrix(turn); cam.updateMatrixWorld(); if (!i) q.v.jump = true; q.v.render(); await q.v.finish(); if (i % 8 === 7) await new Promise((r) => setTimeout(r, 20)); }
+    return { phase: car.phase, stop: car.stop, door: +l.door.toFixed(2) }; }, s);
+  if (!r) { bad++; console.log("FAIL no lift", s.lift); continue; } await page.screenshot({ path: `${OUT}/${s.name}.jpg`, type: "jpeg", quality: 85 }); console.log("ok   ", s.name, JSON.stringify(r)); if (process.env.SAY) console.log(JSON.stringify(await page.evaluate(process.env.SAY)));
+}
+await Promise.race([b.close(), new Promise((r) => setTimeout(r, 5000))]); process.exit(bad ? 1 : 0);

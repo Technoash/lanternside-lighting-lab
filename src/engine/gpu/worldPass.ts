@@ -2,13 +2,17 @@
 // what there is and where: its meshes, matrices and vertex data are read as they stand,
 // and nothing about the scene is kept twice on the CPU.
 import * as THREE from "three";
+import { isBrushed } from "./stillsteel.wgsl.js";
 import { detailLayers, sprays } from "../../town/details.js";
 import { surfaceOf } from "../render/surface.js";
 import { Binds, type Gpu, stacks, suited } from "./device.js";
 import { sheet } from "./glyphs.js";
+import { loadGoods, noGoods } from "./goods.js";
+import { GOODS_LIT, GOODS_PRINT } from "./goods.wgsl.js";
 import { HOLE, LEAFY, SHELLS } from "./surfaces.wgsl.js";
 import { markWgsl } from "../../arms/marks.wgsl.js";
 import { MARK } from "../../arms/steel.wgsl.js";
+import { isWear, WEAR, WEAR_BLEND, wearRough, wearWgsl } from "./wear.wgsl.js";
 import { GLASS, MATERIAL_FLOATS, worldWgsl } from "./world.wgsl.js";
 /** Matrices rewritten every frame, for whatever is not instanced; the instanced sets follow and stay. */
 const LOOSE = 8192, MATERIALS = 4096;
@@ -28,12 +32,14 @@ export class WorldPass {
   private readonly frustum = new THREE.Frustum(); private readonly narrow = new THREE.Frustum(); private readonly vp = new THREE.Matrix4(); private readonly schedule: GPUTexture; private readonly scheduleView: GPUTextureView; private scheduleVersion = -1;
   constructor(gpu: Gpu, private readonly frame: GPUBuffer, private readonly scheduleTexture: THREE.DataTexture, /** What keeps rain off (rain.ts). */ private readonly top: GPUBuffer) {
     const d = (this.device = gpu.device), both = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
-    this.world = new Binds(d, ["F", "matrices<array<mat4x4f>", "materials<array<Material>", "tex:schedule", "array:details", "samp:rich", "tex:leafMap", "samp:repeated", "tex:letters", "top<array<f32>", "tex:seaMap", "tex:shoreMap", "tex:lands", "samp:clamped", "tex:glyphs", "array:trodden"], both); this.glassBinds = new Binds(d, ["F", "matrices<array<mat4x4f>", "depth:gDepth", "tex:asked", "top<array<f32>", "nodes<array<vec4u>", "tris<array<vec2u>", "instances<array<vec4f>", "lightTable<array<vec4f>", "lightGrid<array<vec2u>", "probes<array<vec2u>", "tex:schedule", "tex:skyMap", "tex:cloudShade", "samp:skySamp", "tex:seaMap", "tex:shoreMap"], both);
+    this.world = new Binds(d, ["F", "matrices<array<mat4x4f>", "materials<array<Material>", "tex:schedule", "array:details", "samp:rich", "tex:leafMap", "samp:repeated", "tex:letters", "top<array<f32>", "tex:seaMap", "tex:shoreMap", "tex:lands", "samp:clamped", "tex:glyphs", "array:trodden", "array:goods"], both); this.glassBinds = new Binds(d, ["F", "matrices<array<mat4x4f>", "depth:gDepth", "tex:asked", "top<array<f32>", "nodes<array<vec4u>", "tris<array<vec2u>", "instances<array<vec4f>", "lightTable<array<vec4f>", "lightGrid<array<vec2u>", "probes<array<vec2u>", "tex:schedule", "tex:skyMap", "tex:cloudShade", "samp:skySamp", "tex:seaMap", "tex:shoreMap"], both);
     this.matrices = this.table_(this.capacity * 64); this.materials = this.table_(this.table.byteLength);
     const s = scheduleTexture.image; this.schedule = d.createTexture({ size: [s.width, s.height], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }); this.scheduleView = this.schedule.createView();
     const list = detailLayers(); this.layerOf = new Map(list.map((t, i) => [t, i])); this.details = this.upload(list.map((t) => t.image as HTMLCanvasElement), "rgba8unorm-srgb", list.map((t) => t.userData.bytes as Uint8ClampedArray)).createView({ dimension: "2d-array" }); this.leaf = this.cutOut(sprays()).createView(); this.noneAsked = d.createTexture({ size: [1, 1], format: "rgba16float", usage: GPUTextureUsage.TEXTURE_BINDING }).createView(); this.lettersView = this.leaf;
-    const linear = { magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", addressModeU: "repeat", addressModeV: "repeat" } as const; this.rich = d.createSampler({ ...linear, maxAnisotropy: 16 }); this.repeated = d.createSampler(linear); this.clamped = d.createSampler({ magFilter: "linear", minFilter: "linear" }); this.lands = this.leaf; this.glyphs = this.lettering().createView();
+    const linear = { magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", addressModeU: "repeat", addressModeV: "repeat" } as const; this.rich = d.createSampler({ ...linear, maxAnisotropy: 16 }); this.repeated = d.createSampler(linear); this.clamped = d.createSampler({ magFilter: "linear", minFilter: "linear" }); this.lands = this.leaf; this.glyphs = this.lettering().createView(); this.goods = noGoods(d).createView({ dimension: "2d-array" });
   }
+  /** Pictures on printed goods (goods.ts), fetched when the first thing that has one is drawn. */ private goods: GPUTextureView; private stocked = false;
+  private stock(): void { this.stocked = true; void loadGoods(this.device).then((t) => { this.goods = t.createView({ dimension: "2d-array" }); }, (e: Error) => console.error("goods:", e.message)); }
   /** What is written on whatever moves (glyphs.ts). */ private readonly glyphs: GPUTextureView;
   private lettering(): GPUTexture {
     const s = sheet(), levels = 6, t = this.device.createTexture({ size: [s.wide, s.high], format: "rg16float", mipLevelCount: levels, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }); let w = s.wide, h = s.high, now = s.data;
@@ -106,15 +112,16 @@ export class WorldPass {
       const kept = s; g.addEventListener("dispose", () => { kept.buffers[1]!.buffer.destroy(); kept.buffers[4]?.buffer.destroy(); kept.index?.destroy(); this.shapes.delete(g); }); this.shapes.set(g, s); }
     return s;
   }
+  /** What wear pulls the roughness under it towards, for each pipeline that draws it. */ private readonly rubbed = new Map<GPURenderPipeline, number>();
   private pipeline(shape: Shape, m: THREE.MeshStandardMaterial, moves: boolean, shell = 0): { p: GPURenderPipeline; order: number } {
     // Asked for every draw of every frame: a number, not a text put together each time.
-    const f = surfaceOf(m), mark = f.more === MARK, sewn = shape.sewn !== null && moves && f.car !== undefined, key = shape.id * 8192 + shell * 256 + m.side * 64 + (sewn ? 32 : 0) + (f.leaf ? 16 : 0) + (f.detail !== null ? 8 : 0) + (moves ? 4 : 0) + (m.polygonOffset ? 2 : 0) + (mark ? 1 : 0), had = this.pipelines.get(key); if (had) return had;
+    const f = surfaceOf(m), mark = f.more === MARK, worn = isWear(f.more), sewn = shape.sewn !== null && moves && f.car !== undefined, key = shape.id * 8192 + (worn ? 30 + (f.more & 1) /* no shell of a hedge */ : shell) * 256 + m.side * 64 + (sewn ? 32 : 0) + (f.leaf ? 16 : 0) + (f.detail !== null ? 8 : 0) + (moves ? 4 : 0) + (m.polygonOffset ? 2 : 0) + (mark ? 1 : 0), had = this.pipelines.get(key); if (had) return had;
     const o = { leaf: f.leaf, detail: f.detail !== null, moves, posed: shape.key.startsWith("posed"), cut: shape.key === "posed-cut" || sewn, both: m.side === THREE.DoubleSide, over: m.polygonOffset, shell };
-    const module = this.device.createShaderModule({ label: "world", code: `${this.world.wgsl}${mark ? markWgsl() : worldWgsl(o)}` });
-    const p = this.device.createRenderPipeline({ label: "world", layout: this.world.layout, vertex: { module, buffers: o.posed ? shape.layouts : (sewn ? shape.sewn! : o.leaf ? shape.whole : shape.plain).layouts }, fragment: { module, targets: mark ? /* Laid over what is there: its colour and which way it faces, and nothing else. */ [{ format: "rgba8unorm", blend: OVER, writeMask: 7 }, { format: "rgba16float", blend: OVER, writeMask: 3 }] : [{ format: "rgba8unorm" }, { format: "rgba16float" }] },
+    const module = this.device.createShaderModule({ label: "world", code: `${this.world.wgsl}${worn ? wearWgsl() : mark ? markWgsl() : worldWgsl(o)}` });
+    const p = this.device.createRenderPipeline({ label: "world", layout: this.world.layout, vertex: { module, buffers: o.posed ? shape.layouts : (sewn ? shape.sewn! : o.leaf ? shape.whole : shape.plain).layouts }, fragment: { module, targets: worn ? [{ format: "rgba8unorm", blend: WEAR_BLEND }, { format: "rgba16float", writeMask: 0 }] : mark ? /* Laid over what is there: its colour and which way it faces, and nothing else. */ [{ format: "rgba8unorm", blend: OVER, writeMask: 7 }, { format: "rgba16float", blend: OVER, writeMask: 3 }] : [{ format: "rgba8unorm" }, { format: "rgba16float" }] },
       // The picture is drawn bottom row first, so what winds one way in the world winds the other way here.
-      primitive: { topology: "triangle-list", frontFace: "cw", cullMode: m.side === THREE.DoubleSide ? "none" : "back" }, depthStencil: { format: "depth32float", depthWriteEnabled: !mark, depthCompare: "greater-equal", ...(m.polygonOffset && { depthBias: -m.polygonOffsetUnits, depthBiasSlopeScale: -m.polygonOffsetFactor }) } });
-    const made = { p, order: this.pipelines.size }; this.pipelines.set(key, made); return made;
+      primitive: { topology: "triangle-list", frontFace: "cw", cullMode: m.side === THREE.DoubleSide ? "none" : "back" }, depthStencil: { format: "depth32float", depthWriteEnabled: !mark && !worn, depthCompare: "greater-equal", ...(m.polygonOffset && { depthBias: -m.polygonOffsetUnits, depthBiasSlopeScale: -m.polygonOffsetFactor }) } });
+    if (worn) this.rubbed.set(p, wearRough(m.roughness)); const made = { p, order: this.pipelines.size }; this.pipelines.set(key, made); return made;
   }
   private slot(m: THREE.Material): number { let i = this.slots.get(m); if (i === undefined) { i = this.slots.size; if (i >= MATERIALS) throw new Error("more materials than the table holds: raise MATERIALS"); this.slots.set(m, i); } return i; }
   /** A matrix's place in the table, with its material's number tucked into it. */
@@ -127,17 +134,18 @@ export class WorldPass {
   }
   private readonly draws: Draw[] = []; /** Every record there has been, used again each frame: a thousand new ones a frame are cleared up in the middle of one. */ private readonly records: Draw[] = []; private readonly seen = new Set<THREE.MeshStandardMaterial>(); private readonly centre = new THREE.Vector3();
   private add(mesh: THREE.Mesh, shape: Shape, slots: Slot[], pipeline: GPURenderPipeline, first: number, copies: number, late: boolean, order: number): void { const n = this.draws.length, d = this.records[n]; if (!d) { this.draws.push((this.records[n] = { mesh, shape, slots, pipeline, first, copies, late, order })); return; } d.mesh = mesh; d.shape = shape; d.slots = slots; d.pipeline = pipeline; d.first = first; d.copies = copies; d.late = late; d.order = order; this.draws.push(d); }
+  /** Brushed steel that stands still is in view (stillsteel.wgsl.ts). */ steel = false;
   /** Read the scene: what is in view, and everything the card needs to draw it. */
   gather(scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
-    this.frustum.setFromProjectionMatrix(this.vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)); this.draws.length = 0; this.used = 0; const seen = this.seen; seen.clear();
+    this.frustum.setFromProjectionMatrix(this.vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)); this.draws.length = 0; this.used = 0; this.steel = false; const seen = this.seen; seen.clear();
     for (let pass = 0; pass < 2; pass++) { // Twice if the matrices' table had to grow, which empties it.
       const capacity = this.capacity;
       scene.traverseVisible((o) => {
         const mesh = o as THREE.Mesh; if (!mesh.isMesh) return; const copies = (mesh as THREE.InstancedMesh).isInstancedMesh ? (mesh as THREE.InstancedMesh).count : 1; if (!copies || (mesh.frustumCulled && !this.frustum.intersectsObject(mesh))) return;
         const m = mesh.material as THREE.MeshStandardMaterial, prev = surfaceOf(m).prev, posed = mesh.userData.posed !== undefined; if (posed && !this.people) return; const shape = posed ? this.posed(mesh) : this.shape(mesh.geometry), i = this.slot(m); seen.add(m); let first: number;
         if ((mesh as THREE.InstancedMesh).isInstancedMesh) first = this.instanced(mesh as THREE.InstancedMesh, i); else { /* A passer's head, turned on a body that is one shape: how far, how far a moment ago, and where the neck is (NOD). */ const nod = prev ? (mesh.userData.nod as number[] | undefined) : undefined; first = this.put(mesh.matrixWorld, i, posed ? (mesh.userData.who as number) : nod ? nod[0]! : 0, nod ? nod[2]! : 0); if (prev) this.put(prev.value, i, nod ? nod[1]! : 0, nod ? nod[2]! : 0); }
-        const f = surfaceOf(m), slots = posed ? shape.buffers : (shape.sewn && prev !== null && f.car !== undefined ? shape.sewn : f.leaf ? shape.whole : shape.plain).slots, { p: pipeline, order } = this.pipeline(shape, m, prev !== null); this.centre.copy(mesh.geometry.boundingSphere?.center ?? this.centre.set(0, 0, 0)).applyMatrix4(mesh.matrixWorld);
-        this.add(mesh, shape, slots, pipeline, first, copies, mesh.renderOrder > 0, order * 1e6 + Math.min(9e5, this.centre.distanceTo(camera.position)));
+        const f = surfaceOf(m); if (!prev && isBrushed(f.more)) this.steel = true; if (!this.stocked && (f.more === GOODS_PRINT || f.more === GOODS_LIT)) this.stock(); const slots = posed ? shape.buffers : (shape.sewn && prev !== null && f.car !== undefined ? shape.sewn : f.leaf ? shape.whole : shape.plain).slots, { p: pipeline, order } = this.pipeline(shape, m, prev !== null); this.centre.copy(mesh.geometry.boundingSphere?.center ?? this.centre.set(0, 0, 0)).applyMatrix4(mesh.matrixWorld);
+        this.add(mesh, shape, slots, pipeline, first, copies, mesh.renderOrder > 0 || isWear(f.more) /* after all it may lie on */, (isWear(f.more) ? 1e12 + (f.more === WEAR ? 1e6 : 0) /* last, and what is rubbed smooth before what is dirty or gone */ : order * 1e6) + Math.min(9e5, this.centre.distanceTo(camera.position)));
         // A hedge close by: its leaves stand out from its shape, layer on layer.
         if (f.more === LEAFY && !f.leaf && (copies > 1 || (mesh as THREE.InstancedMesh).isInstancedMesh || this.centre.distanceTo(camera.position) - (mesh.geometry.boundingSphere?.radius ?? 0) * mesh.matrixWorld.getMaxScaleOnAxis() < 34)) for (let k = 1; k <= SHELLS; k++) { const p = this.pipeline(shape, m, false, k); this.add(mesh, shape, slots, p.p, first, copies, false, p.order * 1e6); }
       });
@@ -160,8 +168,8 @@ export class WorldPass {
   }
   /** `through`: the view in a scope (optic.ts), which leaves out what is held in front of the eye. */
   render(pass: GPURenderPassEncoder, through?: { frame: GPUBuffer; camera: THREE.PerspectiveCamera }): void {
-    this.bound.length = 0; this.indexed = null; if (!through) this.drawn.calls = this.drawn.triangles = 0; else this.narrow.setFromProjectionMatrix(this.vp.multiplyMatrices(through.camera.projectionMatrix, through.camera.matrixWorldInverse)); pass.setBindGroup(0, this.world.with({ F: through?.frame ?? this.frame, matrices: this.matrices, materials: this.materials, schedule: this.scheduleView, details: this.details, rich: this.rich, leafMap: this.leaf, repeated: this.repeated, letters: this.lettersView, top: this.top, lands: this.lands, clamped: this.clamped, glyphs: this.glyphs, trodden: this.trodden, ...this.sea })); let was: GPURenderPipeline | null = null;
-    for (const d of this.draws) { if (through && (d.mesh.userData.own || (d.mesh.frustumCulled && !this.narrow.intersectsObject(d.mesh)))) continue; if (d.pipeline !== was) pass.setPipeline((was = d.pipeline)); this.one(pass, d.shape, d.first, d.copies, d.slots); }
+    this.bound.length = 0; this.indexed = null; if (!through) this.drawn.calls = this.drawn.triangles = 0; else this.narrow.setFromProjectionMatrix(this.vp.multiplyMatrices(through.camera.projectionMatrix, through.camera.matrixWorldInverse)); pass.setBindGroup(0, this.world.with({ F: through?.frame ?? this.frame, matrices: this.matrices, materials: this.materials, schedule: this.scheduleView, details: this.details, rich: this.rich, leafMap: this.leaf, repeated: this.repeated, letters: this.lettersView, top: this.top, lands: this.lands, clamped: this.clamped, glyphs: this.glyphs, trodden: this.trodden, goods: this.goods, ...this.sea })); let was: GPURenderPipeline | null = null;
+    for (const d of this.draws) { if (through && (d.mesh.userData.own || (d.mesh.frustumCulled && !this.narrow.intersectsObject(d.mesh)))) continue; if (d.pipeline !== was) { pass.setPipeline((was = d.pipeline)); const r = this.rubbed.get(was); if (r !== undefined) pass.setBlendConstant([0, 0, 0, r]); } this.one(pass, d.shape, d.first, d.copies, d.slots); }
   }
   /** For a view nothing was asked for: every pane asks itself. */ readonly noneAsked: GPUTextureView;
   private glassModule: GPUShaderModule | null = null; private readonly glassPipelines = new Map<string, GPURenderPipeline>();

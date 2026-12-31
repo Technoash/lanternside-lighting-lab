@@ -5,6 +5,7 @@ import { Crew, type Pose, turned } from "../town/boats/crew.js";
 import type { Craft } from "../town/boats/craft.js";
 import type { Afloat } from "../town/boats/float.js";
 import type { Person } from "../town/person.js";
+import type { Follow } from "./follow.js";
 import type { Hands, Mountable } from "./mounts.js";
 type V = [number, number, number];
 /** How somebody sits. */ export interface Sit { /** How far they sink into it. */ soft?: number; /** How far the back leans back, radians. */ lean: number; /** From the hips to the balls of the feet. */ ahead: number; /** How far apart those are; a little more for him. */ apart?: number;
@@ -20,6 +21,8 @@ class Place extends Crew {
     for (const k of [0, 1]) o.clav[k]!.premultiply(Q1.setFromAxisAngle(across, slump * 0.75)).premultiply(Q1.setFromAxisAngle(ahead, -side)).premultiply(Q1.setFromAxisAngle(UP, -turn * 0.42));
   }
   protected override get rests(): boolean { return true; } protected override get long(): number { return 1.15; }
+  /** What they sit on has moved, and taken them with it (town/frames.ts). */
+  carried(m: THREE.Matrix4): void { this.body.at.applyMatrix4(m); this.body.q.setFromAxisAngle(UP, this.body.yaw); this.spot.applyMatrix4(m); if (this.floor !== null) this.floor = this.body.at.y; this.place(); }
   /** Up, where the feet already are. */
   up(ahead: number): void { const p = this.who; if (!p || !this.aboard) return; this.spot.copy(this.body.at).add(V1.set(Math.sin(this.body.yaw), 0, Math.cos(this.body.yaw)).multiplyScalar(ahead - 0.10)); p.walker.place(this.spot, this.body.yaw); this.phase = "out"; this.u = 1; }
   /** Between standing (`a`) and sitting (`b`): the head goes forward over the feet, and then the hips leave the seat. */
@@ -40,8 +43,10 @@ export class Seated implements Mountable {
     this.leave(p); const { craft, body, crew } = this.spots[k]!, seat = craft.seats[0]!, x = s.apart ?? (p.sex === "m" ? 0.15 : 0.085); this.spots[k]!.ahead = s.ahead; this.spots[k]!.out = out; seat.hip = [0, high - (s.soft ?? 0) + OVER, 0]; seat.lean = -s.lean; seat.feet = [[x, 0.004, s.ahead + (s.step ?? -0.03) / 2], [-x, 0.004, s.ahead - (s.step ?? -0.03) / 2]]; crew.how = s;
     body.at.copy(at); body.yaw = yaw + (s.turn ?? 0); body.q.setFromAxisAngle(UP, body.yaw); /* Put there, not dragged there. */ p.place(at, yaw); crew.floor = at.y; crew.sit(p);
   }
+  /** The seat under somebody goes with the floor it stands on: after that has moved, before they are posed. */ carried(p: Person, m: THREE.Matrix4, turn: number): void { for (const s of this.spots) if (s.crew.who === p) { s.body.yaw += turn; s.crew.carried(m); s.out?.applyMatrix4(m); } }
   private t = 0; holds(p: Person): boolean { return this.spots.some((s) => s.crew.who === p); } gap(): number { return Infinity; } key(p: Person): boolean { this.rise(p); return true; } tell(): void {} button(): boolean { return false; }
-  act(_dt: number, p: Person, h: Hands): boolean { if (Math.hypot(h.go, h.side) > 0.1) this.rise(p); return true; }
+  /** Who has the camera while somebody sits: nobody, on what stays where it is. A seat that travels sets this. */ looks: ((dt: number, p: Person, cam: THREE.PerspectiveCamera, follow: Follow) => void) | null = null;
+  act(dt: number, p: Person, h: Hands, cam: THREE.PerspectiveCamera, follow: Follow): boolean { if (Math.hypot(h.go, h.side) > 0.1) this.rise(p); this.looks?.(dt, p, cam, follow); return true; }
   private rise(p: Person): void { for (const s of this.spots) if (s.crew.who === p) { if (!s.out) s.crew.up(s.ahead); else { const yaw = s.crew.who.yaw; s.crew.free(); p.place(s.out, yaw); } } }
   leave(p: Person): void { for (const s of this.spots) if (s.crew.who === p) s.crew.free(); }
   /** Once a frame. */ step(dt: number): void { for (const s of this.spots) { /* Not a stare: the eyes go off and come back. */ this.t += dt / 2; const look = s.crew.how.look ?? 0; s.crew.step(dt, { ...STILL, look: look && look + 0.10 * Math.sin(this.t * 0.37) + 0.07 * Math.sin(this.t * 0.83 + 1) }); } }

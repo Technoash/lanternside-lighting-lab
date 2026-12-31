@@ -33,6 +33,8 @@ export class Four {
   }
   /** Set down somewhere, all four feet under it. */
   put(x: number, y: number, z: number, yaw: number): void { set(this.at, x, y, z); this.yaw = this.rear = this.wantYaw = yaw; this.speed = this.turn = 0; this.air = null; this.yF.put(y); this.yR.put(y); for (let i = 0; i < 4; i++) { const f = this.feet[i]!; this.home(f.c, i, 0); f.c[1] = this.ground.floor(f.c[0]!, f.c[2]!, y + 0.4 * this.h + 0.1, 1)?.y ?? y; f.yaw = yaw; f.up = false; f.tip = 0; } copy(this.was, this.at); }
+  /** The floor it is on has gone so far, and it with it: feet that are planted, and those on their way. */
+  taken(x: number, y: number, z: number): void { const by = (p: V3): void => { p[0]! += x; p[1]! += y; p[2]! += z; }; by(this.at); by(this.was); for (const f of this.feet) { by(f.c); by(f.from); by(f.to); } this.yF.x += y; this.yR.x += y; }
   private say(what: Happening["what"], p: V3, hard: number, more: Partial<Happening> = {}): void { if (this.said.length < 24) this.said.push({ what, at: [p[0]!, p[1]!, p[2]!], hard, ...more }); }
   /** Where a foot would stand if the body stood still where it will be `s` seconds from now. */
   private home(o: V3, i: number, s: number): V3 {

@@ -8,6 +8,7 @@ import { DOME_WGSL, HIDDEN_WGSL, NIGHT_WGSL, SHADE_WGSL as CLOUDS_WGSL, VEIL_WGS
 import { DIM, SPACING } from "../lighting/probes.js";
 import { MAX_MOVERS } from "../rays/rayScene.js";
 import { FOLK_ROWS } from "./folk.wgsl.js";
+import { LIT_RAY } from "./goods.wgsl.js";
 import { PLAY_ROWS } from "../../town/folk/play.js";
 /** On its way to the sun a ray from a skirt goes by the stiff copy of that skirt and its legs only this near where it starts, in metres. Going by all of it, the sun came through her from the far side and lay in patches on her back. */ const OWN_NEAR = "const OWN_NEAR = 0.15;";
 
@@ -44,7 +45,7 @@ struct Frame {
   clock: vec4f,      // seconds this frame stands for, and the last one; whether somebody was moved by hand; whose hair is out of sight, 1 the first's and 2 the second's
   rain: vec4f,       // how hard it falls, whether the sea lies at nought, how wet each of the two people is
   head: array<mat4x4f, 2>, // carries what is fixed to a head from the body at rest into the world
-  probeOrigin: array<vec4f, 3>, // the last of the first: how much of a room by day the eye is in, 0 to 1
+  probeOrigin: array<vec4f, 3>, // the last of the first: how much of a room by day the eye is in, 0 to 1; of the second: how much under a roof, day or night
   aloft: array<vec4f, 3>, // where the eye was when each map of the clouds was begun; how much of the clouds is drawn as a volume and not from the maps, and how far the eye is inside one; the middles of the two squares of their shade
   shot: vec4f,       // what is in focus: one over how far off it is (0, whatever is in the middle), how wide the lens is open; how much of the held picture shows; how dark
   sea: vec4f,        // how big the waves are, whether there is a sea, how far under it the camera is, and whether to forget what it carried
@@ -75,11 +76,17 @@ fn octFold(v: vec2f) -> vec2f { return (1.0 - abs(v.yx)) * select(vec2f(-1.0), v
 fn octEncode(v: vec3f) -> vec2f { let n = v / (abs(v.x) + abs(v.y) + abs(v.z)); if (n.z >= 0.0) { return n.xy; } return octFold(n.xy); }
 /** A metal has its normal written this much to one side: there it reflects in its own colour and has no other. */
 const METAL = 3.0;
-fn metalAt(e: vec2f) -> bool { return e.x > 1.5; }
+fn metalAt(e: vec2f) -> bool { return abs(e.x) > 1.5 || e.y < -2.25; }
 /** Wet ground faces up, so its second number is near one; written one higher, it is known for what it is: a rough thing under a film of water, whose slopes throw a lamp far toward the eye. */
 const WET = 1.0;
 fn wetAt(e: vec2f) -> bool { return e.y > 1.5; }
-fn octDecode(e0: vec2f) -> vec3f { let e = vec2f(select(e0.x, e0.x - METAL, e0.x > 1.5), select(e0.y, e0.y - WET, e0.y > 1.5)); var n = vec3f(e, 1.0 - abs(e.x) - abs(e.y)); if (n.z < 0.0) { n = vec3f(octFold(n.xy), n.z); } return normalize(n); }
+/**
+ * Brushed metal: a lamp in it is a line across the grain (gpu/brushed.wgsl.ts), and where the line falls hangs on the normal's lean along the grain,
+ * so that number is left as fine as it was. Grain upright (1): the first number is written METAL down, not up. Grain level (2): the first is left alone and the second written this much down.
+ */
+const GRAIN = 3.5;
+fn grainAt(e: vec2f) -> f32 { return select(select(0.0, 2.0, e.y < -2.25), 1.0, e.x < -1.5); }
+fn octDecode(e0: vec2f) -> vec3f { let e = vec2f(select(select(e0.x, e0.x - METAL, e0.x > 1.5), e0.x + METAL, e0.x < -1.5), select(select(e0.y, e0.y - WET, e0.y > 1.5), e0.y + GRAIN, e0.y < -2.25)); var n = vec3f(e, 1.0 - abs(e.x) - abs(e.y)); if (n.z < 0.0) { n = vec3f(octFold(n.xy), n.z); } return normalize(n); }
 // Depth is kept as the near distance over how far off a thing is: 1 at the lens, nought for the sky, and as fine at ten kilometres as at ten metres. There is no far plane.
 fn viewDepthOf(stored: f32) -> f32 { return F.lens.x / max(stored, 1e-9); }
 ${IN_LENS_WGSL}fn zoomAt(uv: vec2f) -> f32 { return select(1.0, F.optic[2].x, inLens(uv)); }
@@ -96,6 +103,7 @@ export const EMISSION_WGSL = LAMPS_WGSL + /* wgsl */ `
 fn glowRadiance(random: f32, kind: f32) -> vec3f {
   /* A police lamp, as a ray meets it (police/cars.ts). */ if (kind > 0.0098 && kind < 0.0137) { return select(vec3f(9.0, 0.5, 0.27), vec3f(0.6, 2.4, 12.0), random > 0.5); }
   var row = 5; if (kind < 0.2) { row = 0; } else if (kind < 0.4) { row = 1; } else if (kind < 0.6) { row = 2; } else if (kind < 0.8) { row = 3; } else if (kind <= 0.925) { row = 4; }
+  if (lampHome(kind)) { row = 7; } else if (lampDay(kind)) { row = 5; }
   let on = textureLoad(schedule, vec2i(i32(random * 255.0 + 0.5), row), 0).r;
   if (row == 4) { if (random < 0.2) { return vec3f(1.5, 0.12, 0.06); } if (random < 0.4) { return vec3f(0.75, 0.375, 0.03); } if (random < 0.6) { return vec3f(0.03, 0.45, 0.18); } return vec3f(0.3, 0.075, 0.03); }
   var c = vec3f(1.0, 0.84, 0.6); var power = 2.5;
@@ -376,7 +384,7 @@ fn pickLamp(P: vec3f, N: vec3f, u: f32) -> Pick {
   return Pick(total > 2e-4, pick * total, L);
 }`;
 export const SHADE_WGSL = /* wgsl */ `
-fn emissionOf(h: Hit) -> vec3f { let a = f32(h.data >> 8u) / 255.0; let b = f32(h.data & 255u) / 255.0; if (h.kind == 2u) { return glowRadiance(a, b); } if (h.kind == 3u) { return paneRadiance(a, b); } if (h.kind == 0u && h.data > 7u) { return select(vec3f(0.13, 0.19, 0.23) /* a screen is mostly black: this is its average */ * F.craft.x, vec3f(1.0, 0.86, 0.66) * F.craft.y, h.data == 9u); } return vec3f(0.0); }
+fn emissionOf(h: Hit) -> vec3f { let a = f32(h.data >> 8u) / 255.0; let b = f32(h.data & 255u) / 255.0; if (h.kind == 2u) { return glowRadiance(a, b); } if (h.kind == 3u) { return paneRadiance(a, b); } ${LIT_RAY} if (h.kind == 0u && h.data > 7u) { return select(vec3f(0.13, 0.19, 0.23) /* a screen is mostly black: this is its average */ * F.craft.x, vec3f(1.0, 0.86, 0.66) * F.craft.y, h.data == 9u); } return vec3f(0.0); }
 /** Inside something: what the light there is no probe is near enough to know (7: a lining or a seat, 8: a screen, 9: a cabin's lamp; craft/build.ts). */
 fn indoors(h: Hit) -> bool { return h.kind == 0u && h.data > 6u; }
 fn keyLight(P: vec3f, N: vec3f, u: vec2f, reach: f32) -> vec3f {

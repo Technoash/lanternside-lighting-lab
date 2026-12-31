@@ -6,6 +6,7 @@ import { applyParams, type Applied, type Plan } from "./model/cues.js";
 import { blockedDb, coneDb, cutoff, distanceDb, forSpeech, OPEN_HZ, placedBySize } from "./model/loudness.js";
 import { OFF, semitones, towards, type Vec3 } from "./model/math.js";
 import { seenFrom, type Listener, type Seen } from "./model/place.js";
+import { isPlace, refused } from "./model/sane.js";
 import type { Why } from "./model/ranking.js";
 import type { Channel, Cue, Param, Spatial, Values } from "./model/types.js";
 
@@ -19,7 +20,7 @@ export interface Voice {
   id: number; cue: Cue; channel: Channel; plan: Plan; parts: Part[];
   begun: boolean; age: number;
   values: Values; /** The revision of the shared values these were worked out from; 0 is never. */ revision: number; applied: Applied;
-  at: Vec3 | null; follow: Vec3 | null; facing: Vec3 | null;
+  at: Vec3 | null; follow: Vec3 | null; facing: Vec3 | null; /** Who asked for one that follows something, for when that is lost. */ sent: Error | null;
   /** Its nodes, while it is really playing. */ chain: Chain | null; unit: Unit | null; fine: boolean; why: Why;
   /** What the acoustics say, smoothed: share blocked, extra metres, and how far aside it seems to be. */ blocked: number | null; extra: number; aside: Vec3;
   /** From here, all in dB: in the world, lost to distance and facing, lost to walls, and moved by the loudness window. */ loud: number; lost: number; wall: number; window: number;
@@ -36,7 +37,7 @@ export function makeVoice(id: number, plan: Plan, channel: Channel, lengthOf: (s
   const part = (l: Plan["layers"][number]): Part => ({ sound: l.sound, db: l.db, pitch: l.pitch, params: l.params, applied: NONE, wait: l.delay, phase: 0, length: plan.cue.loop ? Infinity : lengthOf(l.sound), playing: null });
   return {
     id, cue: plan.cue, channel, plan, parts: plan.layers.map(part), begun: false, age: 0, values: { ...values }, revision: 0, applied: NONE,
-    at: copy(at), follow: follow ?? null, facing: copy(facing), chain: null, unit: null, fine: false, why: "too quiet", blocked: null, extra: 0, aside: { x: 0, y: 0, z: 0 },
+    at: copy(at), follow: follow ?? null, sent: follow ? new Error("sent from here") : null, facing: copy(facing), chain: null, unit: null, fine: false, why: "too quiet", blocked: null, extra: 0, aside: { x: 0, y: 0, z: 0 },
     loud: 0, lost: 0, wall: 0, window: 0, seen: AHEAD, placed: 0, hz: OPEN_HZ, dry: OFF, wet: OFF, out: OFF,
   };
 }
@@ -64,11 +65,14 @@ export function advance(v: Voice, dt: number): boolean {
 
 /** How loud it is from here, from where, and how dull. */
 export function hear(v: Voice, listener: Listener, acoustics: Acoustics, dt: number, clarity: number, trim: number): void {
-  const at = v.follow ?? v.at; v.loud = v.cue.loud + v.plan.db + v.applied.db + trim;
+  /* What it follows is nowhere: it stays where that was last, or is not heard until that is somewhere. */ if (v.follow) { if (isPlace(v.follow)) v.at = copy(v.follow); else refused(`${v.cue.id}: what it follows`, v.sent ?? undefined); }
+  const at = v.at; v.loud = v.cue.loud + v.plan.db + v.applied.db + trim;
+  if (v.cue.place === "object" && !at && v.follow) { v.lost = OFF; v.wall = v.placed = 0; v.seen = AHEAD; return; }
   if (v.cue.place !== "object" || !at) { v.lost = v.wall = v.placed = 0; v.seen = AHEAD; v.hz = Math.min(OPEN_HZ, v.applied.lowpass); return; }
 
   const own = v.channel.spatial, near = v.cue.near ?? own.near, set: Spatial = { ...own, near, far: Math.max(near + 0.1, v.cue.far ?? own.far) }, s = v.channel.speech ? forSpeech(set, clarity) : set;
-  const straight = Math.hypot(at.x - listener.at.x, at.y - listener.at.y, at.z - listener.at.z), path = acoustics.path(v.id, at, v.cue.size, listener.at);
+  const straight = Math.hypot(at.x - listener.at.x, at.y - listener.at.y, at.z - listener.at.z), asked = acoustics.path(v.id, at, v.cue.size, listener.at), known = Number.isFinite(asked.blocked + asked.metres) && (!asked.via || isPlace(asked.via)), path = known ? asked : { blocked: 0, metres: straight, via: null };
+  if (!known) refused(`${v.cue.id}: what the acoustics say of it`);
   const k = v.blocked === null ? 1 : towards(dt, WALL_SMOOTHING), was = v.blocked ?? 0;
   v.blocked = was + (path.blocked - was) * k; v.extra += (Math.max(0, path.metres - straight) - v.extra) * k;
   for (const a of ["x", "y", "z"] as const) v.aside[a] += ((path.via ? path.via[a] - at[a] : 0) - v.aside[a]) * k;

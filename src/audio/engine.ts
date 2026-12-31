@@ -21,6 +21,7 @@ import { OFF, random, toDb, toGain, type Vec3 } from "./model/math.js";
 import { headingOf, type Listener, type Seen } from "./model/place.js";
 import { rank, type Candidate, type Verdict, type Why } from "./model/ranking.js";
 import { blend, nothing, SnapshotFader, type Over } from "./model/snapshots.js";
+import { isPlace, refused, saneValues } from "./model/sane.js";
 import { Tree } from "./model/tree.js";
 import type { Channel, Cue, Mix, Output, Values } from "./model/types.js";
 import { advance, copy, hear, makeVoice, rateOf, refresh, type Voice } from "./voice.js";
@@ -151,28 +152,28 @@ export class AudioEngine {
       glide(this.end.gain, 1, context.currentTime, 0.02);
     });
   }
-  listen(l: Listener): void { this.listener = l; }
+  listen(l: Listener): void { if (isPlace(l.at) && isPlace(l.forward) && isPlace(l.up)) this.listener = l; else refused("where the listener is"); }
 
   // ---- What the game says ----
   /** Something happened. Null when nothing will play: no such cue, too soon, too many, or sound is not on yet. */
   cue(id: string, o: CueOptions = {}): Handle | null {
-    const { context } = this, def = this.deck.get(id); if (!def) return null;
+    const { context } = this, def = this.deck.get(id); if (!def) return null; if (o.at && !isPlace(o.at)) { refused(`${id}: where it is`); return null; } const facing = o.facing && !isPlace(o.facing) ? void refused(`${id}: which way it faces`) : o.facing, values = saneValues(id, o.values ?? {});
     if (!def.loop && context instanceof AudioContext && context.state !== "running") return null; // They would all go off at once later.
     const same = this.voices.filter((v) => v.cue.id === id); if (same.length >= def.max && def.full === "refuse") return null;
-    const plan = this.deck.plan(id, { ...this.globals, ...o.values }, context.currentTime); if (!plan) return null;
+    const plan = this.deck.plan(id, { ...this.globals, ...values }, context.currentTime); if (!plan) return null;
     plan.layers = plan.layers.filter((l) => this.bank.has(l.sound)); if (!plan.layers.length) return null;
     if (same.length >= def.max) this.silence(same.reduce((a, b) => ((def.full === "quietest" ? b.out < a.out : b.age > a.age) ? b : a)), SWITCH);
-    const v = makeVoice(this.nextId++, plan, this.channelOf(def), (s) => this.bank.length(s), o.values ?? {}, o.at, o.follow, o.facing), alive = (): boolean => this.voices.includes(v);
+    const v = makeVoice(this.nextId++, plan, this.channelOf(def), (s) => this.bank.length(s), values, o.at, o.follow, facing), alive = (): boolean => this.voices.includes(v);
     this.voices.push(v);
     return {
       get alive() { return alive(); },
-      set: (values) => { Object.assign(v.values, values); v.revision = 0; },
-      move: (at, facing) => { v.at = copy(at); v.follow = null; if (facing) v.facing = copy(facing); },
+      set: (values) => { Object.assign(v.values, saneValues(id, values)); v.revision = 0; },
+      move: (at, facing) => { if (isPlace(at)) { v.at = copy(at); v.follow = null; } else refused(`${id}: where it is moved to`); if (facing) if (isPlace(facing)) v.facing = copy(facing); else refused(`${id}: which way it is turned`); },
       stop: (fade = def.fadeOut) => { if (alive()) this.silence(v, fade); },
     };
   }
   /** Something that lasts and that any cue may listen to: rain, wetness, wind, the hour. */
-  value(name: string, v: number | string): void { if (this.globals[name] !== v) { this.globals[name] = v; this.revision++; } }
+  value(name: string, v: number | string): void { if (typeof v === "number" && !Number.isFinite(v)) { refused(`the value ${name}`); return; } if (this.globals[name] !== v) { this.globals[name] = v; this.revision++; } }
   snapshot(id: string, on: boolean): void { this.snapshots.set(id, on); }
   snapshotOn(id: string): boolean { return this.snapshots.isOn(id); }
   stopAll(fade = 0.1): void { for (const v of [...this.voices]) this.silence(v, fade); }
