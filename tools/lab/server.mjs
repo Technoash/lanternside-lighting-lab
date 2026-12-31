@@ -1,6 +1,6 @@
 // The lab's own server, beside Vite's while somebody works on the lab: it keeps what a run in the page leaves behind (its log, pictures, data) and a person's scripts, in the same folders as the lab command. Never part of a build.
 // Who may use it: a page of this very server, on this computer, that was given this start's key. Where it writes: runs/ and lab/mine/, under plain names (files.mjs), and nowhere else.
-import { randomBytes, timingSafeEqual } from "node:crypto"; import fs from "node:fs"; import path from "node:path"; import { Files, Refused } from "./files.mjs"; import { Rebuild } from "./rebuild.mjs";
+import { randomBytes, timingSafeEqual } from "node:crypto"; import fs from "node:fs"; import path from "node:path"; import { Films } from "./film.mjs"; import { Files, Refused } from "./files.mjs"; import { Rebuild } from "./rebuild.mjs";
 const HERE = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]), NAMES = new Set(["localhost", "127.0.0.1", "[::1]"]), KINDS = { ".png": "image/png", ".jpg": "image/jpeg", ".mp4": "video/mp4", ".json": "application/json", ".csv": "text/csv", ".txt": "text/plain; charset=utf-8", ".ts": "text/plain; charset=utf-8" }, WORDS = 2e6;
 /** Why a request is turned away, or nothing. */
 export const refuse = (q, key) => {
@@ -9,7 +9,7 @@ export const refuse = (q, key) => {
   const a = Buffer.from(String(q.headers["x-lab-key"] ?? "")), b = Buffer.from(key); return a.length === b.length && timingSafeEqual(a, b) ? null : "the key is wrong";
 };
 const words = async (q) => { let s = ""; for await (const c of q) { s += c; if (s.length > WORDS) throw new Refused("that is too much at once"); } return s ? JSON.parse(s) : {}; };
-export const handler = (files, key, again = new Rebuild(files.root)) => async (q, r) => {
+export const handler = (files, key, again = new Rebuild(files.root), films = new Films(files)) => async (q, r) => {
   const url = new URL(q.url, "http://lab/"), what = url.pathname.replace(/^\/__lab\/?/, "").replace(/^\/+/, ""), tell = (code, o) => { r.statusCode = code; r.setHeader("content-type", "application/json"); r.setHeader("cache-control", "no-store"); r.end(JSON.stringify(o)); }, no = refuse(q, what === "key" ? null : key); if (no) { q.resume(); tell(403, { ok: false, says: no }); return; }
   const text = (o, k) => { if (typeof o[k] !== "string") throw new Refused(`${k} is missing`); return o[k]; };
   try {
@@ -24,6 +24,8 @@ export const handler = (files, key, again = new Rebuild(files.root)) => async (q
       case "GET rebuild": return tell(200, { ok: true, now: again.state() }); case "POST rebuild-stop": await words(q); again.stop(); return tell(200, { ok: true });
       case "POST rebuild": { const o = await words(q), said = { world: text(o, "world"), plot: text(o, "plot"), ...(o.seed !== undefined && { seed: o.seed === "new" ? "new" : Number(o.seed) }) }, was = again.now; /* It takes a minute: the answer comes at once, and the page looks in now and then. */ const p = again.make(said); p.catch(() => {}); await Promise.race([p, new Promise((d) => setTimeout(d, 60))]); if (again.now === was) await p; return tell(200, { ok: true, now: again.state() }); }
       case "GET rolls": { const w = url.searchParams.get("world") ?? "", p = url.searchParams.get("plot") ?? undefined, can = again.can(w); let names = []; try { names = p ? [p] : [...again.tiles(w).keys()]; } catch { /* Said in `can`. */ } return tell(200, { ok: true, can, seeds: can.reroll ? Object.fromEntries(names.map((n) => [n, again.seed(w, n)])) : {}, rolls: again.rolls(w, p) }); }
+      case "POST film-begin": { const o = await words(q); return tell(200, { ok: true, ...films.begin(text(o, "run"), o.how ?? {}) }); } case "POST film-end": return tell(200, { ok: true, ...(await films.end(text(await words(q), "run"))) }); case "POST film-drop": films.drop(text(await words(q), "run")); return tell(200, { ok: true });
+      case "POST film-frame": { const parts = []; let n = 0; for await (const c of q) { n += c.length; if (n > 6e7) throw new Refused("that picture is too large"); parts.push(c); } return tell(200, { ok: true, frames: await films.frame(url.searchParams.get("run") ?? "", Buffer.concat(parts)) }); }
       case "GET recording": return tell(200, { ok: true, recording: files.recording(url.searchParams.get("name") ?? "") }); default: q.resume(); return tell(404, { ok: false, says: "there is nothing of that name" });
     }
   } catch (e) { q.resume(); if (!r.headersSent) tell(e instanceof Refused || e instanceof SyntaxError ? 400 : 500, { ok: false, says: e instanceof SyntaxError ? "that can't be read" : e.message }); }

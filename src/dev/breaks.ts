@@ -10,7 +10,7 @@ export class Memory {
   /** The last seconds of everything kept, thinned out for reading. */ said(seconds = 10, most = 60): Record<string, { t: number[]; v: (number | null)[] }> { return Object.fromEntries([...this.tracks].filter(([, k]) => k.last()[1].some((v) => v !== null)).map(([n, k]) => { const [t, v] = k.last(seconds), by = Math.max(1, Math.ceil(t.length / most)); return [n, { t: t.filter((_, i) => i % by === 0).map((x) => +x.toFixed(2)), v: v.filter((_, i) => i % by === 0).map((x) => (x === null ? null : +x.toFixed(3))) }]; })); }
 }
 export type Test = (e?: Record<string, unknown>, who?: object | null) => unknown;
-export interface BreakAsk { /** An event: `lifts.arrive`, or of one thing: `lifts.th_a.arrive`. */ on?: string; when?: Test | null; /** The words of `when`, to show. */ text?: string; flips?: string; above?: [string, number]; below?: [string, number]; for?: number; after?: number; once?: boolean; keep?: string[]; then?: "pause" | "note" | "shot"; error?: boolean }
+export interface BreakAsk { /** An event: `lifts.arrive`, or of one thing: `lifts.main.arrive`. */ on?: string; when?: Test | null; /** The words of `when`, to show. */ text?: string; flips?: string; above?: [string, number]; below?: [string, number]; for?: number; after?: number; once?: boolean; keep?: string[]; then?: "pause" | "note" | "shot"; error?: boolean }
 export interface Break extends BreakAsk { id: string; hits: number; says: string; on_: boolean }
 interface Held extends Break { rows: Row[]; row: Row | null; was: unknown; since: number | null; fired: boolean; drop: (() => void)[]; thing: object | null; event: string }
 export class Breaks {

@@ -12,11 +12,11 @@ export class Clock {
   /** Hold the world and say why. Kept until somebody reads it. */
   stop(why: string, more: Record<string, unknown> = {}): Stop { const s: Stop = { why, step: this.steps, time: +this.time.toFixed(4), ...more }; this.paused = true; const w = this.waiting.splice(0); if (w.length) for (const f of w) f(s); else this.stops.push(s); return s; }
   /** The next stop, or one nobody has read yet. */ next(): Promise<Stop> { const s = this.stops.shift(); return s ? Promise.resolve(s) : new Promise((r) => this.waiting.push(r)); } forget(f?: (s: Stop) => void): void { if (f) { const i = this.waiting.indexOf(f); if (i >= 0) this.waiting.splice(i, 1); } }
-  /** Steps as long as a browser gives that draws this many pictures a second. */ get fps(): number { return this.rate; } set fps(n: number) { this.rate = n; this.dt = Math.min(Clock.MOST, 1 / n); this.late = 0; }
+  /** Steps as long as a browser gives that draws this many pictures a second. */ get fps(): number { return this.rate; } set fps(n: number) { if (!(n > 0)) throw new Error(`the game can't go at ${n} pictures a second`); this.rate = n; this.dt = Math.min(Clock.MOST, 1 / n); this.late = 0; }
   /** Whether steps are other than a sixtieth. */ get slow(): boolean { return this.rate !== 60 || this.uneven > 0 || this.long !== null; }
   /** So many seconds, in steps: one at least. */ count(seconds: number): number { return Math.max(1, Math.round(seconds / this.dt)); }
   private next_(): number { const l = this.long?.(); if (l !== undefined) return l; if (!this.uneven && this.rate === 60) return this.dt; /* The same odd lengths every time, without touching the game's own chances. */ this.odd = (this.odd * 48271) % 2147483647; const real = (1 / this.rate) * (1 + this.uneven * ((this.odd / 2147483647) * 2 - 1)), dt = Math.min(Clock.MOST, real); this.lag += (real - dt) * 1000; return dt; }
-  private one(dt: number): void { for (const f of this.before) f(dt); this.move(dt); this.steps++; this.time += dt; if (host) gameNow.ms = this.time * 1000 + this.lag; this.took++; for (const f of this.after) f(dt); }
+  /** A step always has a length: of none, the cloth would divide by it and never come back. */ private one(dt: number): void { if (!(dt > 0)) dt = this.dt; for (const f of this.before) f(dt); this.move(dt); this.steps++; this.time += dt; if (host) gameNow.ms = this.time * 1000 + this.lag; this.took++; for (const f of this.after) f(dt); }
   /** One step, with everybody's turn after it. */
   step(dt = this.next_()): void | Promise<void> { this.one(dt); if (this.turn) return this.turn(); }
   /** A frame of ordinary play has come: `real` seconds since the last. True if the world is moving. */

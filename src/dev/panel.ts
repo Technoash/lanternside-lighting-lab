@@ -41,7 +41,7 @@ export class Panel {
 }
 export const panelKind = (p: Panel): Kind<Group> => ({
   about: "The lab's own panel: its groups of buttons and its sliders", all: () => p.groups(), id: (g) => g.name, shows: ["page", "shows", "choices"],
-  values: { shows: word("The choice that is lit, or where a slider stands", (g) => p.shows(g)), page: word("The page it is on", (g) => Object.entries(PAGES).find(([, v]) => v === g.page)?.[0] ?? "Always there"), choices: word("What it offers", (g) => p.choices(g).join(" | ")) },
+  values: { shows: word("The choice that is lit, or where a slider stands", (g) => p.shows(g)), page: word("The page it is on", (g) => Object.entries(PAGES).find(([, v]) => v === g.page)?.[0] ?? "Always there"), choices: word("What it offers; for a slider, from what to what", (g) => (g.kind === "slider" ? `${(g.el as HTMLInputElement).min || 0} to ${(g.el as HTMLInputElement).max || 100}` : p.choices(g).join(" | "))) },
   does: { press: act("Press it as a person would", { choice: takes.maybe(takes.word("Which button, by its words; for a slider, the number")) }, (g, how: { choice?: string }) => p.press(g, how.choice)) },
   make: { takes: { page: takes.oneOf("Which page", ...Object.keys(PAGES)), label: takes.word("What it says"), press: takes.call("What it does") }, run: (h) => p.make(h as never), remove: (g) => p.remove(g) },
   typed: (n) => { const g = p.groups().find((x) => x.name === n); if (!g) return null; if (g.kind === "slider") return "Slider"; const c = p.choices(g); return c.length ? `Control<${c.map((x) => JSON.stringify(x)).join(" | ")}>` : null; },

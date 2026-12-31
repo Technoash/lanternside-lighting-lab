@@ -115,6 +115,8 @@ declare module "lab" {
     log(...what: unknown[]): void;
     /** A picture, once the light has settled. The world holds still for it. */
     shot(name?: string, how?: { quick?: boolean }): Promise<string>;
+    /** How two pictures of this run differ, from 0 to 255 a point: on the whole, at the worst point, and what share of the points differ by more than 8. */
+    compare(a: string, b: string): Promise<{ mean: number; worst: number; changed: number }>;
     /** Keep these numbers after every step, for the chart and the ten second memory. */
     keep(what: () => Record<string, number | boolean>): void;
     /** Save some data with the run. */

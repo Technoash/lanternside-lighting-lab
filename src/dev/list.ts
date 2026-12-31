@@ -1,5 +1,5 @@
 // One list of everything that can be read or changed while the game runs. Each value is named once; the menu, the pins, the charts, the breakpoints, the scripts and the lab command all read this list.
-// A name is a path: `sky.hour`, `people.her.speed`, `lifts.th_a.door`. Values are only read when something looks at them.
+// A name is a path: `sky.hour`, `people.her.speed`, `lifts.main.door`. Values are only read when something looks at them.
 import { type Act, type Event_, guard, type Kind, plain, type Shape, type Single, type Value } from "./kinds.js";
 export class LabError extends Error { constructor(readonly code: string, says: string, readonly near: string[] = []) { super(says); } }
 /** One value of one thing, found by its path. */
@@ -22,7 +22,7 @@ export class List {
   /** What a thing is called: a short name if it has one now, or its own. */
   nameOf(kind: string, t: object, own = false): string { const k = this.kinds.get(kind)!; if (!own && k.names) for (const [n, of] of Object.entries(k.names)) if (of() === (t as never)) return n; return this.own(kind, k, t); }
   private own(kind: string, k: AnyKind, t: object, i = -1): string { const had = this.given.get(kind)!; let n = had.get(t); if (n === undefined) had.set(t, (n = plain(k.id(t as never, i >= 0 ? i : [...(k.all() as Iterable<object>)].indexOf(t))))); return n; }
-  one(kind: string, name: string): object { const k = this.kinds.get(kind); if (!k) throw new LabError("unknown_kind", `there is no kind of thing called ${kind}`, near(kind, this.kinds.keys())); const short = k.names?.[name]; if (short) { const t = short(); if (!t) throw new LabError("not_there", `${kind}.${name} isn't here now`); this.kindOf_.set(t, kind); return t; } let i = 0; for (const t of k.all() as Iterable<object>) if (this.own(kind, k, t, i++) === name) { this.kindOf_.set(t, kind); return t; } throw new LabError("unknown_thing", `there is no ${kind}.${name}`, near(name, this.names(kind)).map((n) => `${kind}.${n}`)); }
+  one(kind: string, name: string): object { name = this.kinds.get(kind)?.names?.[name] ? name : plain(name); const k = this.kinds.get(kind); if (!k) throw new LabError("unknown_kind", `there is no kind of thing called ${kind}`, near(kind, this.kinds.keys())); const short = k.names?.[name]; if (short) { const t = short(); if (!t) throw new LabError("not_there", `${kind}.${name} isn't here now`); this.kindOf_.set(t, kind); return t; } let i = 0; for (const t of k.all() as Iterable<object>) if (this.own(kind, k, t, i++) === name) { this.kindOf_.set(t, kind); return t; } throw new LabError("unknown_thing", `there is no ${kind}.${name}`, near(name, this.names(kind)).map((n) => `${kind}.${n}`)); }
   /** What each is called. `every`: also the own names of those with a short one. */
   names(kind: string, every = false): string[] { const k = this.kinds.get(kind)!, o = Object.keys(k.names ?? {}).filter((n) => k.names![n]!()); let i = 0; const short = new Set(Object.values(k.names ?? {}).map((f) => f() as object | null)); for (const t of k.all() as Iterable<object>) { const n = this.own(kind, k, t, i++); if (every || !short.has(t)) o.push(n); } return o; }
   placeOf(t: object): { x: number; y: number; z: number } | null { const kind = this.kindOf_.get(t); return kind ? (this.kinds.get(kind)!.at?.(t as never) ?? null) : null; }
@@ -71,7 +71,7 @@ export class List {
   /** After each step. */ hold(): void { if (this.frozen.size) for (const [p, f] of this.frozen) try { f.row.write!(f.to as never); } catch { this.frozen.delete(p); } }
 
   // Doing.
-  /** What an action needs, from a path such as `lifts.th_a.press` or `sky.clear`. */
+  /** What an action needs, from a path such as `lifts.main.press` or `sky.clear`. */
   action(path: string): { act: Act<never>; of: object | null } { const [a, b, c] = path.split("."), s = this.singles.get(a!); if (s) { const x = s.does?.[b ?? ""]; if (x) return { act: x as Act<never>, of: null }; throw new LabError("unknown_action", `there is no action called ${path}`, near(b ?? "", Object.keys(s.does ?? {})).map((n) => `${a}.${n}`)); } const k = this.kinds.get(a!); if (!k) throw new LabError("unknown_action", `there is no action called ${path}`, near(a!, [...this.kinds.keys(), ...this.singles.keys()])); const t = this.one(a!, b ?? ""), x = k.does?.[c ?? ""]; if (!x) throw new LabError("unknown_action", `there is no action called ${path}`, near(c ?? "", Object.keys(k.does ?? {})).map((n) => `${a}.${b}.${n}`)); return { act: x, of: t }; }
   /** Does it, once what it takes has been looked at. */
   do(path: string, how: Record<string, unknown> = {}): unknown { const { act, of } = this.action(path); return act.run(of as never, this.fit(act, how, path) as never); }
@@ -84,7 +84,7 @@ export class List {
   eventsOf(kind: string): Record<string, Event_> { return this.kinds.get(kind)?.events ?? this.singles.get(kind)?.events ?? {}; }
   /** Every thing of a kind with some of its values: a table. */
   table(kind: string, o: { columns?: readonly string[] | undefined; sort?: string | undefined; most?: number | undefined; where?: ((t: object) => boolean) | undefined } = {}): { columns: string[]; rows: Record<string, unknown>[]; of: number } {
-    const k = this.kinds.get(kind)!, all = this.all(kind).filter((t) => !o.where || o.where(t)), columns = [...(o.columns?.length ? o.columns : (k.shows ?? Object.keys(k.values)))]; for (const c of columns) if (!k.values[c]) throw new LabError("unknown_path", `${kind} has no ${c}`, near(c, Object.keys(k.values)));
+    const k = this.kinds.get(kind)!, all = this.all(kind).filter((t) => !o.where || o.where(t)), columns = [...(o.columns?.length ? o.columns : (k.shows ?? Object.keys(k.values)))].filter((c) => c !== "name" || k.values.name); for (const c of columns) if (!k.values[c]) throw new LabError("unknown_path", `${kind} has no ${c}`, near(c, Object.keys(k.values)));
     let list = all; if (o.sort) { const down = o.sort.startsWith("-"), c = o.sort.replace(/^[-+]/, ""), v = k.values[c]; if (!v) throw new LabError("unknown_path", `${kind} has no ${c}`, near(c, Object.keys(k.values))); const by = new Map(all.map((t) => [t, v.get(t as never) as number])); list = [...all].sort((a, b) => { const x = by.get(a)!, y = by.get(b)!; return (x < y ? -1 : x > y ? 1 : 0) * (down ? -1 : 1); }); }
     return { columns, of: all.length, rows: list.slice(0, o.most ?? 1e9).map((t) => ({ name: this.nameOf(kind, t), ...Object.fromEntries(columns.map((c) => [c, this.said(k.values[c]!.get(t as never))])) })) };
   }
