@@ -5,7 +5,8 @@ import * as THREE from "three";
 import { clear } from "./rise.js"; import { gate } from "./liftriders.js"; import type { LiftSpec } from "./types.js";
 import type { Town } from "./town.js";
 /** As much of somebody as this needs: a passer-by, or whoever is played. */
-export interface Met { at: THREE.Vector3; vel: THREE.Vector3 }
+export interface Met { at: THREE.Vector3; vel: THREE.Vector3; /** Whoever is played: the way they are asked to go, metres a second. Brought to a stop against somebody they still ask, and that is when it counts. */ wants?: THREE.Vector3 }
+/** How they mean to go. */ const means = (o: Met): THREE.Vector3 => (o.wants && o.wants.lengthSq() > 0.05 ? o.wants : o.vel);
 export interface Giver extends Met { yaw: number; v: number }
 /** What somebody is doing about it: how fast they go aside, how far their shoulders are turned, for whom, which way, and for how long yet if that one is lost sight of; when to look round again, and where they are easing to. */
 export interface Give { x: number; z: number; twist: number; whom: Met["at"] | null; way: [number, number]; keep: number; look: number; ease: { x: number; z: number; far: number } | null }
@@ -45,7 +46,7 @@ export function giveWay(town: Town, p: Giver, g: Give, e: object, walks: boolean
   if (dt <= 0) return; const face = p.yaw - g.twist, fx = Math.sin(face), fz = Math.cos(face), go = walks ? Math.max(p.v, 0.7) : 0; let when = walks ? Math.min(SOON, Math.max(0, left - 0.3) / go) : SOON, whom: Met["at"] | null = null, ax = 0, az = 0, tx = 0, tz = 0, twist = 0;
   for (const o of others) {
     if (o.at === p.at || Math.abs(o.at.y - p.at.y) > 0.9) continue; const x = o.at.x - p.at.x, z = o.at.z - p.at.z, d = Math.hypot(x, z); if (d > 4) continue;
-    const wx = o.vel.x - fx * go, wz = o.vel.z - fz * go, w = Math.hypot(wx, wz), t = w < 0.2 ? -1 : -(x * wx + z * wz) / (w * w); /* Side by side with whoever they made room for: as they are until that one is by. */ if (o.at === g.whom && d < 0.75) { when = 0; whom = o.at; g.keep = 0.4; continue; }
+    const to = means(o), wx = to.x - fx * go, wz = to.z - fz * go, w = Math.hypot(wx, wz), t = w < 0.2 ? -1 : -(x * wx + z * wz) / (w * w); /* Side by side with whoever they made room for: as they are until that one is by. */ if (o.at === g.whom && d < 0.75) { when = 0; whom = o.at; g.keep = 0.4; continue; }
     if (t <= 0 || t >= when) continue; const cx = x + wx * t, cz = z + wz * t, m = Math.hypot(cx, cz); if (m >= PASS && o.at !== g.whom) continue; when = t; whom = o.at; if (o.at === g.whom) continue;
     /* Away from where the other goes by. Straight at one another, or nearly: each to their own left, as cars go. */ const ux = walks ? fx : -wx / w, uz = walks ? fz : -wz / w, on = cx * uz - cz * ux, s = on > 0.12 ? -1 : 1; ax = uz * s; az = -ux * s;
   }
@@ -63,9 +64,18 @@ export function giveWay(town: Town, p: Giver, g: Give, e: object, walks: boolean
   const v = Math.hypot(g.x, g.z), far = v * dt; if (v < 0.02) return; if (!room(town, e, p.at, g.x / v, g.z / v, far, others)) { g.x = g.z = 0; if (g.ease) { g.ease = null; g.look = 2; } return; }
   p.at.x += g.x * dt; p.at.z += g.z * dt; p.vel.x += g.x; p.vel.z += g.z; if (g.ease) g.ease.far -= far; /* Their feet go with it. */ if (!walks) p.v = Math.max(p.v, Math.min(v, 0.5));
 }
+/** Those who stand to an errand of their own (at a lift's button or doors, in its car, at a shelf or a till, about to get on a moving stair) let nobody else move them, but step aside for whoever is played, and go back to it once that one is by. */
+const STANDS = new Set(["plate", "wait", "ride", "queue", "pay"]);
+function aside(town: Town, p: Giver, g: Give, e: object, dt: number, others: readonly Met[], move: () => boolean): boolean | null {
+  const q = e as { does?: string; on?: boolean; sits?: boolean; local?: THREE.Vector3; cab?: { into(p: THREE.Vector3, to?: THREE.Vector3): THREE.Vector3 } | null }, rides = q.does === "ride"; const near = (far: number): Met[] => others.filter((o) => o.wants && o.wants.lengthSq() > 0.05 && Math.abs(o.at.y - p.at.y) < 0.9 && Math.hypot(o.at.x - p.at.x, o.at.z - p.at.z) < far);
+  if (q.sits || (q.does !== undefined ? !(STANDS.has(q.does) || (q.does === "stand" && "shop" in q)) || (rides && !q.cab) : q.on)) return null;
+  const me = near(2.6); if (!me.length) return null;
+  /* Out of the way already, they stay out of it; in a car they are carried whatever they do. */ let goes = true; p.yaw -= g.twist; if (rides || !g.whom) goes = move(); else { p.v = Math.max(0, p.v - 3.2 * dt); (p as { turn?: number }).turn = 0; p.vel.set(0, 0, 0); } p.yaw += g.twist; if (!goes) return false;
+  const x = p.at.x, z = p.at.z; g.look = 1; g.ease = null; giveWay(town, p, g, rides ? {} : e, false, dt, me); if (rides && (p.at.x !== x || p.at.z !== z)) { q.cab!.into(p.at, I); q.local!.x = I.x; q.local!.z = I.z; } return true;
+}
 /** The same for somebody on an errand, whatever it is: `move` is what moves them on, and says whether they are still about it. They are told of as they face, not as their shoulders are. */
 export function onErrand(town: Town, p: Giver, g: Give, e: object, dt: number, others: readonly Met[], move: () => boolean): boolean {
-  p.yaw -= g.twist; const goes = move(); p.yaw += g.twist; if (!goes || dt <= 0) return goes; const q = e as { does?: string; path?: { x: number; z: number }[] }, to = q.path?.[0];
+  if (dt > 0 && (!loose(e) || /* at a shelf they have a place of their own too */ "shop" in e)) { const done = aside(town, p, g, e, dt, others, move); if (done !== null) return done; } p.yaw -= g.twist; const goes = move(); p.yaw += g.twist; if (!goes || dt <= 0) return goes; const q = e as { does?: string; path?: { x: number; z: number }[] }, to = q.path?.[0];
   if (loose(e)) giveWay(town, p, g, e, q.does !== undefined ? q.does === "off" : to !== undefined, dt, others, to ? Math.hypot(to.x - p.at.x, to.z - p.at.z) : 0); else { const k = g.twist * (1 - Math.exp(-6 * dt)); g.twist -= k; p.yaw -= k; g.x = g.z = 0; g.whom = g.ease = null; } return goes;
 }
 /** May somebody be left standing at a place for good? Not in a doorway, or in a passage as narrow as one. */
