@@ -88,3 +88,4 @@ export class Solids {
   }
 }
 const LOW = 0.6;
+/** From the middle of somebody in the air to what is in front of them: a knee comes up ahead, and the shin swings out after it. */ export const KNEES = 0.52;
