@@ -8,6 +8,7 @@ import * as THREE from "three";
 import { addPatch } from "./patches.js";
 import { EMISSION_GLSL } from "../lighting/lights.js";
 import { CLASS, type SurfaceSpec } from "../../town/materials.js";
+import { past } from "../../app/pace.js";
 
 export interface SurfaceUniforms { schedule: THREE.IUniform; viewProj: THREE.IUniform<THREE.Matrix4>; prevViewProj: THREE.IUniform<THREE.Matrix4>; leafMap: THREE.IUniform; mipBias: THREE.IUniform<number> }
 /** What a patched material is, for a renderer that writes its own shaders (gpu/worldPass.ts). */
@@ -60,6 +61,7 @@ vec2 octEncode(vec3 n) { n /= abs(n.x) + abs(n.y) + abs(n.z); return n.z >= 0.0 
 vec3 octDecode(vec2 e) { vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y)); if (n.z < 0.0) n.xy = (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0); return normalize(n); }
 `;
 export function patchGbuffer(material: THREE.MeshStandardMaterial, u: SurfaceUniforms, prevModel?: THREE.IUniform<THREE.Matrix4>): void {
+  if (prevModel) past.add(prevModel, material);
   if (prevModel) facts.set(material, { ...surfaceOf(material), prev: prevModel });
   addPatch(material, {
     name: "gbuffer", key: `gbuffer:${prevModel ? "moves" : "still"}`,
