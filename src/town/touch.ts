@@ -5,11 +5,12 @@ import { MeshBVH } from "three-mesh-bvh";
 import type { CarPart } from "./car.js";
 import type { Built, Part } from "./types.js";
 import type { Block } from "./town.js";
+import type { Frames } from "./frames.js";
 export interface Hit { distance: number; normal: THREE.Vector3; mat: string; /** What it belongs to, if that can drive away. */ on: Block | null; /** Leaves: it gives. */ soft: boolean; glass: boolean }
 type Plain = { distance: number; normal: THREE.Vector3; mat: string };
 /** What there is to feel for: a town, or a few boxes in a test. */
 export interface Things {
-  cast(o: THREE.Vector3, d: THREE.Vector3, far: number): Plain | null; pane?(o: THREE.Vector3, d: THREE.Vector3, far: number): { distance: number; normal: THREE.Vector3 } | null; readonly blocks: Block[];
+  cast(o: THREE.Vector3, d: THREE.Vector3, far: number): Plain | null; pane?(o: THREE.Vector3, d: THREE.Vector3, far: number): { distance: number; normal: THREE.Vector3 } | null; readonly blocks: Block[]; /** Floors that move, where there are any (frames.ts). */ readonly frames?: Frames | null;
   readonly props?: { name: string; near: Part[]; quant: Built["quant"]; radius: number; at: { m: THREE.Matrix4; p: THREE.Vector3 }[] }[];
 }
 interface Mesh { bvh: MeshBVH; made: { mat: string; end: number }[] }

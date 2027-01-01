@@ -10,7 +10,7 @@ import { MOST } from "../engine/gpu/brushed.wgsl.js";
 import { CELLS, wideOf } from "../engine/gpu/glyphs.js";
 import type { Viewer } from "../engine/viewer.js";
 import { DOTS } from "../town/dots.js";
-import { Frame, type Frames } from "../town/frames.js";
+import { Frame, type Frames, type Rider } from "../town/frames.js";
 import { gate, slid } from "../town/liftriders.js";
 import { type Ask, LiftWorld, type Told } from "../town/liftworld.js";
 import { CLASS, specOf } from "../town/materials.js";
@@ -24,7 +24,7 @@ type Pair = Record<Mode, THREE.MeshStandardMaterial>;
 interface Mover { group: THREE.Group; prev: THREE.IUniform<THREE.Matrix4>; meshes: THREE.Mesh[]; frame: Frame; placed: Placed | null }
 /** Seven bars of a figure: top, the two on the right from the top, bottom, the two on the left from the bottom, middle. */
 const BARS: Record<string, number> = { "0": 63, "1": 6, "2": 91, "3": 79, "4": 102, "5": 109, "6": 125, "7": 7, "8": 127, "9": 111, B: 124, L: 56, R: 80, G: 61, E: 121, P: 115, U: 62, "-": 64 };
-const UP = new THREE.Vector3(0, 1, 0), DOWN = new THREE.Vector3(0, -1, 0), V = (a: readonly number[]): THREE.Vector3 => new THREE.Vector3(a[0], a[1], a[2]), A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3(), D = new THREE.Vector3();
+const UP = new THREE.Vector3(0, 1, 0), DOWN = new THREE.Vector3(0, -1, 0), V = (a: readonly number[]): THREE.Vector3 => new THREE.Vector3(a[0], a[1], a[2]), A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3(), D = new THREE.Vector3(), BEFORE = new THREE.Matrix4();
 /** Across and up a face that looks along `n`, as somebody facing it has them. */
 const axes = (n: THREE.Vector3): [THREE.Vector3, THREE.Vector3] => { const up = Math.abs(n.y) > 0.9 ? new THREE.Vector3(0, 0, -1) : UP.clone(), right = up.clone().cross(n).normalize(); return [right, n.clone().cross(right).normalize()]; };
 
@@ -207,6 +207,11 @@ export class Lifts implements Mountable {
       for (const [stop, k] of l.typed) { k.left -= dt; if (k.left > 0) continue; if (k.told || !this.send(l, stop, k.text, "keypad")) l.typed.delete(stop); } } while (w.tick + 1 <= this.clock * w.rate && n++ < 12) w.step((id) => this.of(id)?.blocked(bodies, w.cars.get(id)!.stop) ?? false); if (n > 12) this.clock = w.tick / w.rate; const ahead = Math.min(1, this.clock * w.rate - w.tick);
     for (const l of this.list) { const now = w.at(l.spec.id, ahead), c = w.cars.get(l.spec.id)!; l.v = now.v; if (now.v) l.went = Math.sign(now.v); l.pose(now.y, now.door, c.stop); }
     this.hear(w.told, dt); w.told = [];
+  }
+  /** Somebody in the air in a car, from a jump or a fall, goes where it goes: they left its floor with its own speed, and its walls are round them all the way. */
+  keeps(p: Person, r: Rider): boolean {
+    const a = p.walker.act; if (a !== "hop" && a !== "leap" && a !== "runjump" && a !== "fall") return false;
+    for (const l of this.list) { const c = l.spec.car; A.copy(p.walker.at).applyMatrix4(BEFORE.copy(l.car.frame.was).invert()); if (Math.abs(A.x) < c.w / 2 && Math.abs(A.z) < c.d / 2 && A.y > -0.4 && A.y < c.h) { r.frame = l.car.frame; return true; } } return false;
   }
   /** After the frames have settled. */
   after(dt: number, eye: THREE.Vector3): void { for (const l of this.list) { l.commit(this.first); l.light(dt, this.world, this.aim); const near = l.out([0, 1, 0], A).distanceTo(eye) < 110; for (const m of l.movers) m.group.visible = near; l.fixed.visible = near; } if (this.afoot()) { const feet = D.set(eye.x, eye.y - 1.55, eye.z).clone(), b = this.looked(feet), words = b ? `E presses the button: ${this.name(b).charAt(0).toLowerCase()}${this.name(b).slice(1)}.` : (this.handy(feet)?.words ?? ""); if (words !== this.said) { this.said = words; if (words) this.say(words); } } else if (!this.aim) this.said = ""; this.first = false; this.eye.copy(eye); this.lines(eye); }
