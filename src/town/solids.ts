@@ -3,10 +3,10 @@
 // Leaves stop nobody, except a hedge's.
 import * as THREE from "three";
 import type { Built, Part } from "./types.js";
-/** One upright piece of something, in its own frame: a post (`r`) or a box. `top` is TALL for whatever goes on up past a head. */
+/** One upright piece of something, in its own frame: a post (`r`) or a box. `top` is its own; while it is measured, TALL stands for whatever goes on up past a head. */
 export interface Shape { x: number; z: number; hx: number; hz: number; r: number; top: number }
 export interface Solid { x: number; z: number; y: number; top: number; /** Its turn, as a cosine and a sine. */ c: number; s: number; hx: number; hz: number; r: number; /** How far it reaches from its middle. */ far: number; /** Too narrow for a camera to mind. */ thin: boolean; mat: string }
-export const TALL = 99;
+const TALL = 99;
 const SOFT = /foliage|leaves|frond/, HEAD = 1.75, SIZE = 3;
 interface Cell { lo: number; hi: number; tall: boolean; x0: number; x1: number; z0: number; z1: number; done: boolean }
 
@@ -14,7 +14,7 @@ interface Cell { lo: number; hi: number; tall: boolean; x0: number; x1: number; 
 export function shapesOf(name: string, parts: Part[], q: Built["quant"], scale = 1): Shape[] {
   const high = q.min[1]! + q.size[1]!, cx = q.min[0]! + q.size[0]! / 2, cz = q.min[2]! + q.size[2]! / 2, hedge = /hedge/.test(name); if (high * scale < 0.2 || name.startsWith("esc.") /* walked on, not round: app/escalators.ts has what is solid of it */) return [];
   if (/shrub|grass/.test(name)) return /shrub/.test(name) && high * scale > 1.1 ? [{ x: cx, z: cz, hx: 0, hz: 0, r: Math.min(q.size[0]!, q.size[2]!) * 0.28, top: high * 0.7 }] : [];
-  if (hedge) return [{ x: cx, z: cz, hx: q.size[0]! * 0.46, hz: q.size[2]! * 0.42, r: 0, top: high > HEAD ? TALL : high * 0.92 }];
+  if (hedge) return [{ x: cx, z: cz, hx: q.size[0]! * 0.46, hz: q.size[2]! * 0.42, r: 0, top: high > HEAD ? high : high * 0.92 }];
   const tree = high > 2.8 && parts.some((p) => SOFT.test(p.mat)), hard = parts.filter((p) => !SOFT.test(p.mat)), from = tree ? 0.3 : 0.12, to = tree ? 1.5 : HEAD;
   for (let wide = 0.05; ; wide *= 1.7) {
     const cells = new Map<number, Cell>(), key = (i: number, j: number): number => (i + 2048) * 4096 + j + 2048;
@@ -47,7 +47,7 @@ export function shapesOf(name: string, parts: Part[], q: Built["quant"], scale =
         out.push({ x: (a0 + a1) / 2, z: (b0 + b1) / 2, hx: Math.max(0.01, (a1 - a0) / 2), hz: Math.max(0.01, (b1 - b0) / 2), r: 0, top: t });
       }
     }
-    if (out.length <= 14 || wide > 0.4) return out.filter((s) => s.top * scale > 0.2);
+    if (out.length <= 14 || wide > 0.4) return out.filter((s) => s.top * scale > 0.2).map((s) => (s.top === TALL ? { ...s, top: high } : s)) /* and no higher than it is: there may be another floor over it */;
   }
 }
 
