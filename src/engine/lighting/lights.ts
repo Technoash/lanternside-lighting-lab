@@ -33,7 +33,7 @@ export class LightField {
       const kind = glowKindOf(l.c[2]!), spec = KIND[kind]; if (!spec) continue;
       const id = [Math.round(l.at[0]! / 1.2), Math.round(l.at[1]! / 1.2), Math.round(l.at[2]! / 1.2), kind].join();
       const had = seen.get(id); if (had) { had.k = Math.min(1.6, had.k + 0.2); continue; }
-      const light: Light = { p: new THREE.Vector3(...(l.at as [number, number, number])), n: new THREE.Vector3(...(l.n as [number, number, number])).normalize(), kind, random: l.c[0]!, k: l.k ?? 1 };
+      const light: Light = { p: new THREE.Vector3(...(l.at as [number, number, number])), n: new THREE.Vector3(...(l.n as [number, number, number])).normalize(), kind, /* As fine as a corner of the lamp itself holds it: the shaders look that up, and the lamp must not be on without its light. */ random: Math.round(l.c[0]! * 255) / 255, k: l.k ?? 1 };
       seen.set(id, light); this.lights.push(light);
     }
     const rows = Math.max(1, Math.ceil((this.lights.length * 3) / LW));

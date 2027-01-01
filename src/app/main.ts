@@ -30,7 +30,7 @@ import { Afloat } from "./afloat.js";
 import { Mounts } from "./mounts.js";
 import { Boats } from "./boats.js";
 import type { Kind } from "../town/boats/craft.js";
-import { Town, type Mode } from "../town/town.js";
+import { byRoom } from "../town/roomlamps.js"; import type { Plans } from "../town/animals/indoors.js"; import { Town, type Mode } from "../town/town.js";
 import type { Manifest } from "../town/types.js";
 import { Controls, type Move } from "./controls.js";
 import { benchmark } from "./bench.js";
@@ -79,7 +79,7 @@ const P_SEEN = new THREE.Vector3(), P_GAZE = new THREE.Vector3(), REACH = new TH
 async function start(): Promise<void> {
   say("Fetching the town…");
   const here = world(), res = await fetch(new URL(`${here.folder}/town.json`, document.baseURI)); if (!res.ok) throw new Error(`The town file did not load (${res.status}).`);
-  const manifest = (await res.json()) as Manifest; /* A made world says for itself where its people and its car stand. */ if (manifest.stand) Object.assign(here, manifest.stand); const gpu = await openGpu(), v = new Viewer($("stage"), manifest.lamps, leafTexture(), typeof gpu === "string" ? null : gpu), gl = v.renderer.getContext();
+  const manifest = (await res.json()) as Manifest; { let plans: Plans | null = null; if (manifest.places) try { const r = await fetch(new URL(`${here.folder}/places.json`, document.baseURI)); if (r.ok) plans = (await r.json()) as Plans; } catch { /* Lamps as the town has them. */ } manifest.relit = byRoom(manifest, plans); } /* A made world says for itself where its people and its car stand. */ if (manifest.stand) Object.assign(here, manifest.stand); const gpu = await openGpu(), v = new Viewer($("stage"), manifest.lamps, leafTexture(), typeof gpu === "string" ? null : gpu), gl = v.renderer.getContext();
   const town = new Town(manifest, v.rays, v.surface, v.glassMaterial, Math.min(16, v.renderer.capabilities.getMaxAnisotropy()), () => new Worker(new URL("../town/tile.worker.ts", import.meta.url), { type: "module" }), here.folder);
   v.roots.keep(town.root); v.addGlass(town.glass); /* Floors that move, and who is on which (town/frames.ts). */ const frames = new Frames(), riders: Rider[] = [], carriedBy: Carried[] = []; town.frames = frames; /* And who is on one without being one of the two. */ const borne = new Afoot(frames); let lifts: Lifts | null = null; let escalators: Escalators | null = null; let doors: Doors | null = null; let gates: Gates | null = null; let trains: Trains | null = null; let written = 0; town.onChange = (a, b) => v.probes.touch(a, b);
   // The creek, the ponds and the sea.
