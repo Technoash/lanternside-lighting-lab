@@ -12,17 +12,16 @@ Where things stood on 31 December 2026, when work was paused. What works is in [
 
 ## Known faults
 
-**New movement (`?moves=learned`)**
+**New movement (on by default; `?moves=old` turns it off)**
 - Under random keys the drawn body strays more than 25 cm from where the game has it more often than before (520 times in 1,000 minutes, against 290), though never by more than 41 cm (it was 1.66 m).
 - Two goes in 1,000 bent a joint badly, and neither is understood.
 - Landing in front of a wall is a little worse than before (42% crossed, against 50%).
-- It stays off until people have tried it and said which of its four changes they like.
+- Nobody has settled yet which of its four changes in feel should stay.
 
 **People**
 - A ragged dark edge under the arms of coats in some light.
 - Skirts at a run on stairs, and in a turn under water, still open a little.
-- Hands stay half curled in the water, and handcuffed people can still shoot and drive.
-- In the canoe a rifle floats beside the hands.
+- Hands stay half curled in the water.
 
 **Lifts**
 - Steel is half a stop to a stop paler than real steel when you walk in.

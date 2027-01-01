@@ -1,0 +1,7 @@
+// What the lab opens with when nobody asks for anything: the made town if it is on this machine, the sample if not, and the new movement.
+import test, { after } from "node:test"; import assert from "node:assert/strict"; import fs from "node:fs"; import os from "node:os"; import path from "node:path"; import { Games } from "../../tools/lab/games.mjs"; import { has, open } from "./open.mjs";
+const town = has("v3") ? "v3" : "lanternside", { get } = await open("", { crowd: false }), alive = setInterval(() => {}, 1000); after(() => { clearInterval(alive); setTimeout(() => process.exit(process.exitCode ?? 0), 50); });
+test("the town", async () => assert.equal(await get("world.id"), town));
+test("the movement", async () => assert.equal(await get("world.moves"), process.env.MOVES || "learned"));
+test("the lab command starts with the same, and takes the others", () => { const games = (args) => new Games(process.cwd(), args).how(); assert.equal(games({}).world, town); assert.equal(games({}).moves, "learned"); const old = games({ world: "lanternside", moves: "old" }); assert.equal(old.world, "lanternside"); assert.equal(old.moves, "old"); });
+test("without the made town's files it is the sample town", () => { const root = fs.mkdtempSync(path.join(os.tmpdir(), "lab-")); fs.mkdirSync(path.join(root, "public/town"), { recursive: true }); fs.writeFileSync(path.join(root, "public/town/town.json"), "{}"); assert.equal(new Games(root).how().world, "lanternside"); fs.rmSync(root, { recursive: true }); });

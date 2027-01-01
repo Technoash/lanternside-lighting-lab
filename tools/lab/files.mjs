@@ -44,8 +44,9 @@ export class Files {
   get kept() { return path.join(this.root, "lab/tests"); }
   tests() { const of = (dir) => { try { return fs.readdirSync(dir).filter((n) => /^[a-z0-9-]+\.json$/.test(n)).map((n) => ({ name: n.slice(0, -5), file: path.join(dir, n) })); } catch { return []; } }; return [...of(this.kept), ...of(path.join(this.kept, "private"))]; }
   test(name) { const t = this.tests().find((x) => x.name === name); return t ? JSON.parse(fs.readFileSync(t.file, "utf8")) : null; }
-  own(world) { try { return new RegExp(`id:\\s*["'\`]${world}["'\`]`).test(fs.readFileSync(path.join(this.root, "src/app/worlds.private.ts"), "utf8")); } catch { return false; } }
+  own(world) { /* Whatever is not one of the lab's own towns is somebody's. */ if (world && !["lanternside", "scenes"].includes(world)) return true; try { return new RegExp(`id:\\s*["'\`]${world}["'\`]`).test(fs.readFileSync(path.join(this.root, "src/app/worlds.private.ts"), "utf8")); } catch { return false; } }
   keepTest(name, rec) { const n = slug(name), dir = this.own(rec.world) ? path.join(this.kept, "private") : this.kept, to = path.join(dir, `${n}.json`); within(path.join(this.root, "lab"), dir); fs.writeFileSync(`${to}.part`, JSON.stringify(rec)); fs.renameSync(`${to}.part`, to); return { name: n, file: path.relative(this.root, to) }; }
+  /** The town a game is in when none is asked for, as in the browser (src/app/defaults.ts). */ first() { return this.worlds().includes("v3") ? "v3" : "lanternside"; }
   /** The folders under public/ that hold a world. */
   worlds() { const dir = path.join(this.root, "public"); return fs.readdirSync(dir).filter((n) => fs.existsSync(path.join(dir, n, "town.json"))).sort(); }
 }

@@ -2,7 +2,7 @@
 import fs from "node:fs"; import path from "node:path"; import { fileURLToPath } from "node:url";
 import { build } from "../../tools/lab/build.mjs"; import { openPage } from "../../tools/lab/nopage.mjs";
 const root = path.resolve(process.env.LAB_ROOT ?? path.join(path.dirname(fileURLToPath(import.meta.url)), "../..")); export const has = (world) => world === "lanternside" || fs.existsSync(path.join(root, "public", world, "town.json"));
-/** `moves`: "learned" for the new way of moving, as ?moves=learned in the page's address. */
+/** `moves`: "old" for the way people moved before, as ?moves=old in the page's address. */
 export async function open(world, { moves = "", ...more } = {}) {
   const dir = await build(root); process.chdir(root); process.env.LAB_FILES = path.join(root, "public"); openPage({ html: path.join(root, "index.html"), files: path.join(root, "public"), threads: dir, world, search: moves ? `?moves=${moves}` : "" });
   globalThis.labHost = { draws: false, seed: 1, code: "test", worlds: fs.readdirSync(path.join(root, "public")).filter(has), crowd: false, ...more }; const warn = console.warn; console.warn = (...a) => { if (!String(a[0]).startsWith("[rays]")) warn(...a); };
@@ -21,4 +21,4 @@ export async function open(world, { moves = "", ...more } = {}) {
 /** Somebody put down somewhere, facing a way, with nothing held. */ export const stand = ({ g }, p, to, yaw) => { g.controls.keys.clear(); g.mounts.leave(p); p.place(to, yaw); p.step(0, { x: 0, y: 0 }); for (const r of g.riders) if (r) r.frame = null; g.controls.yaw = yaw + Math.PI; g.controls.follow.yaw = g.controls.yaw; };
 /** Made worlds on this machine that have some of a thing: `lifts`, `escalators`. */ export const made = (what) => fs.readdirSync(path.join(root, "public")).filter((w) => { try { return (JSON.parse(fs.readFileSync(path.join(root, "public", w, "town.json"), "utf8"))[what] ?? []).length > 0; } catch { return false; } });
 export const file = (world) => JSON.parse(fs.readFileSync(path.join(root, "public", world, "town.json"), "utf8"));
-/** Which way of moving a file is run with: MOVES=learned for the new one. */ export const moves = process.env.MOVES ?? "";
+/** Which way of moving a file is run with: MOVES=old for the one before. */ export const moves = process.env.MOVES ?? "";

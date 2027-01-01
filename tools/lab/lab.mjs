@@ -9,7 +9,8 @@
 //   npm run lab -- --do "jump; get people.me"              those words in a fresh game, then it ends
 //   --crowd no leaves the street empty, and the game is up in half the time
 //   --draws    in a hidden Chrome on this computer's graphics card, for pictures and films
-//   --moves learned turns the new movement on, as ?moves=learned does in the address
+//   Without --world it is in v3 if that is on this machine, or else in lanternside
+//   --moves old  everybody moves as before what was learned, as ?moves=old does in the address
 // Answers are plain text in a terminal, and one line of JSON each when something else reads them (or with --json).
 import path from "node:path"; import readline from "node:readline"; import { fileURLToPath } from "node:url"; import { Games, lines } from "./games.mjs"; import { begin, reach } from "./keeper.mjs"; import { HELP, plain } from "./words.mjs";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.."), args = {}, a = process.argv.slice(2), BARE = new Set(["json", "help", "draws", "own"]), take = (l) => { for (let i = 0; i < l.length; i++) { if (!l[i].startsWith("--")) { console.error(`lab doesn't take ${l[i]} there: see the top of tools/lab/lab.mjs`); process.exit(64); } const [k, v] = l[i].slice(2).split("="); args[k] = v ?? (BARE.has(k) ? true : l[++i]); } };

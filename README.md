@@ -12,6 +12,8 @@ Every light, shadow and reflection in these is traced as the frame is drawn, the
     npx tsc --noEmit                 # check
     npx vite build                   # into dist/
 
+**Where you start, and how everybody moves.** The lab opens in the town of `public/v3` if its files are on your machine (they aren't part of this repository), and otherwise in Lanternside, the sample town. People move in the new way. To choose yourself, in the address: `http://localhost:5173/#lanternside` for the sample town, `http://localhost:5173/?moves=old` for the movement from before, `http://localhost:5173/?moves=old#lanternside` for both. Towns are also under *Go somewhere*, and the movement is in the dev menu. The lab command takes `--world lanternside` and `--moves old`.
+
 WebGPU needs a recent Chrome or Edge. Pick a place at the top, then drive, walk as either person, or fly. The camera stays behind whoever you are and keeps out of walls; look about with the mouse at any time.
 
 **Every key and button** is in [docs/KEYS.md](docs/KEYS.md), for each thing you can be doing. The short of it: W A S D and the mouse, Shift to run, Space to jump, E to get on, in or off whatever you are beside, H for the keys of the moment. With a controller: left stick to move, right to look, A to jump, Y to get on, in or off, Menu for the panel, which can be worked with the controller from end to end.
