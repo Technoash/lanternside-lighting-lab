@@ -6,7 +6,7 @@ export class Help {
   open = false; private readonly root = document.createElement("div"); private readonly tab: HTMLElement; private was = "";
   constructor(private readonly lab: Lab, private readonly panel: HTMLElement) { this.tab = panel.closest<HTMLElement>("[data-tab]")!; const s = document.createElement("style"); s.textContent = CSS; document.head.append(s); this.root.id = "help"; this.root.hidden = true; document.body.append(this.root); }
   toggle(on = !this.open): void { this.open = on; this.root.hidden = !on; }
-  private fill(m: Mode, pad: boolean): void { const list = `<div class="list">${rows(this.lab, m, pad).map((r) => `<div><span>${r.caps.map((c) => `<kbd>${c}</kbd>`).join("")}</span><span>${r.words}</span></div>`).join("")}</div>`; this.root.innerHTML = `<h2>${m.name}</h2>${list}`; this.panel.innerHTML = `<h2>Keys: ${m.name.toLowerCase()}</h2>${list}`; }
+  private fill(m: Mode, pad: boolean): void { const list = `<div class="list">${rows(this.lab, m, pad, (c) => this.lab.controls.input.printed(c)).map((r) => `<div><span>${r.caps.map((c) => `<kbd>${c}</kbd>`).join("")}</span><span>${r.words}</span></div>`).join("")}</div>`; this.root.innerHTML = `<h2>${m.name}</h2>${list}`; this.panel.innerHTML = `<h2>Keys: ${m.name.toLowerCase()}</h2>${list}`; }
   /** Drawn again only when it can be seen and says something else. */
   step(): void { if (!this.open && this.tab.hidden) return; const m = modeOf(this.lab), pad = this.lab.controls.pad.last === "pad", k = `${m.id}|${pad}|${this.lab.arms()?.id ?? ""}`; if (k !== this.was) { this.was = k; this.fill(m, pad); } }
 }

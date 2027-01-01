@@ -13,6 +13,7 @@
     "test:surfaces": "node --experimental-strip-types --test tests/surfaces.test.ts",
     "keys": "node --experimental-strip-types scripts/keys-doc.mjs",
     "test:keys": "node --experimental-strip-types scripts/keys-doc.mjs --check && esbuild tests/keys.test.ts --bundle --platform=node --format=esm --packages=external --log-level=error --outfile=node_modules/.cache/keys.test.mjs && node node_modules/.cache/keys.test.mjs",
+    "test:input": "esbuild tests/input.test.ts --bundle --platform=node --format=esm --packages=external --log-level=error --outfile=node_modules/.cache/input.test.mjs && node node_modules/.cache/input.test.mjs",
     "test:frames": "esbuild tests/frames.test.ts --bundle --platform=node --format=esm --packages=external --log-level=error --outfile=node_modules/.cache/frames.test.mjs && node node_modules/.cache/frames.test.mjs",
     "test:lifts": "esbuild tests/lifts.test.ts --bundle --platform=node --format=esm --packages=external --log-level=error --outfile=node_modules/.cache/lifts.test.mjs && node node_modules/.cache/lifts.test.mjs",
     "test:doorway": "esbuild tests/doorway.test.ts --bundle --platform=node --format=esm --packages=external --log-level=error --outfile=node_modules/.cache/doorway.test.mjs && node node_modules/.cache/doorway.test.mjs",

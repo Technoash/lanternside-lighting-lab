@@ -41,12 +41,17 @@ export class Arms {
   /** Whether it is they who hold something up and look along it: a face shows that. */ aims(p: Person): boolean { return this.id !== null && (this.ask.aim || this.pad.aim) && this.played === p; }
   private get played(): Person | null { const m = this.controls.mode; return this.people[m === "her" ? 0 : m === "him" ? 1 : -1] ?? null; }
   private listen(el: HTMLElement): void {
-    const typing = (e: Event): boolean => (e.target as HTMLElement).matches?.("input,select,textarea") ?? false, held = (): boolean => document.pointerLockElement === el;
+    const held = (): boolean => document.pointerLockElement === el, { input } = this.controls;
     const lock = (): void => { try { void (el.requestPointerLock({ unadjustedMovement: true } as never) as unknown as Promise<void> | undefined)?.catch(() => el.requestPointerLock()); } catch { /* Turned by dragging, then. */ } };
-    el.addEventListener("pointerdown", (e) => { if (!this.played || e.pointerType !== "mouse" || (!this.id && !this.first)) return; if (!held()) { lock(); return; } if (e.button === 0) this.ask.fire = true; if (e.button === 2) this.ask.aim = true; }); addEventListener("mousedown", (e) => { if (!held()) return; if (e.button === 0) this.ask.fire = true; if (e.button === 2) this.ask.aim = true; }); addEventListener("mouseup", (e) => { if (e.button === 0) this.ask.fire = false; if (e.button === 2) this.ask.aim = false; }); el.addEventListener("contextmenu", (e) => { if (this.id || held()) e.preventDefault(); });
-    document.addEventListener("pointerlockchange", () => { if (!held()) this.ask.fire = this.ask.aim = false; }); addEventListener("mousemove", (e) => { if (!held()) return; const k = 0.0021 * this.fine; this.controls.turn(-e.movementX * k, -e.movementY * k); });
-    el.addEventListener("wheel", (e) => { if (!this.played || !this.id) return; e.preventDefault(); const l = this.order, i = l.indexOf(this.next ?? this.id); this.equip(l[(i + (e.deltaY > 0 ? 1 : l.length - 1)) % l.length]!); }, { passive: false });
-    addEventListener("keydown", (e) => { if (e.repeat || e.metaKey || e.ctrlKey || typing(e) || !this.played) return; const n = /^Digit([0-9])$/.exec(e.code); if (n) { const id = this.order[(Number(n[1]) + 9) % 10]; if (id) this.equip(id === this.id ? null : id); } else if (e.code === "KeyH") this.equip(null); else if (e.code === "KeyV") this.view(!this.first); else if (e.code === "KeyR") this.reload(); else if (e.code === "KeyT") this.play("inspect"); else if (e.code === "KeyN") this.play("check"); else if (e.code === "KeyQ") { /* In water it is the way down. */ if (!this.played.walker.swim?.on) this.jab(); } else if (e.code === "KeyG") this.nade(true); else if (e.code === "KeyX") this.nextNade(); }); addEventListener("keyup", (e) => { if (e.code === "KeyG") this.nade(false); }); addEventListener("blur", () => this.nade(false));
+    input.on("click", (c) => { if (c.down && !c.locked) { if (this.played && (this.id || this.first)) lock(); } else if (c.button === 0) this.ask.fire = c.down; else if (c.button === 2) this.ask.aim = c.down; }); el.addEventListener("contextmenu", (e) => { if (this.id || held()) e.preventDefault(); });
+    document.addEventListener("pointerlockchange", () => { if (!held()) this.ask.fire = this.ask.aim = false; }); input.on("drag", (d) => { if (d.by !== "locked") return; const k = 0.0021 * this.fine; this.controls.turn(-d.x * k, -d.y * k); });
+    input.on("wheel", (by) => { if (!this.played || !this.id) return; const l = this.order, i = l.indexOf(this.next ?? this.id); this.equip(l[(i + (by > 0 ? 1 : l.length - 1)) % l.length]!); });
+  }
+  /** A key that the table has for the hands. One that is held is told when it comes up. */
+  key(code: string, down = true): void {
+    if (code === "KeyG") { this.nade(down); return; } if (!down || !this.played) return; const n = /^Digit([0-9])$/.exec(code);
+    if (n) { const id = this.order[(Number(n[1]) + 9) % 10]; if (id) this.equip(id === this.id ? null : id); return; }
+    switch (code) { case "KeyH": this.equip(null); break; case "KeyV": this.view(!this.first); break; case "KeyR": this.reload(); break; case "KeyT": this.play("inspect"); break; case "KeyN": this.play("check"); break; case "KeyQ": this.jab(); break; case "KeyX": this.nextNade(); }
   }
   get onFoot(): boolean { return this.played !== null; }
   /** A controller's button, if it means something with a weapon in hand. */

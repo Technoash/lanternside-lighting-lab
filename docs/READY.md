@@ -30,7 +30,7 @@ That leaves about 14 ms of the 40 a frame has at 25 a second, on a wet night, fo
 | Trees, firs, bushes and planters: leaves, light through them, wind | `town/leaves.ts`, `details.ts` | `trees.mjs`: pictures, and how much they change from frame to frame |
 | Strand hair, and cloth that goes round a leg | `gpu/extras.ts`, `gpu/people.ts` | `cloth.mjs`, `steps.mjs` |
 | Walking, stairs and feet that stay put | `town/walker.ts` | `feet.ts`, `steps.mjs` |
-| The camera behind whoever is played, and a controller | `app/follow.ts`, `app/pad.ts`, `app/padmenu.ts`, `app/rumble.ts` | `camera.mjs`, `pad.mjs` |
+| The camera behind whoever is played, and a controller | `app/follow.ts`, `app/input.ts` (whose a press is), `app/pads.ts` (which controller), `app/pad.ts` (how it feels), `app/padmenu.ts`, `app/rumble.ts` | `camera.mjs`, `pad.mjs`, `npm run test:input` |
 | The film crew: shots, cuts, dissolves, focus | `app/director.ts` | `crew.mjs`, `director.mjs` |
 | Wading, swimming, diving, coming ashore, on the waves that are drawn | `town/swim.ts`, `strokes.ts`, `water.ts`, `app/afloat.ts` | `swim.mjs` |
 | Getting up, over and down anything by its real shape, to 3 m: bins, benches, hedges, fences, walls, cars parked or driving | `town/climb.ts` (when), `moves.ts` (what), `holds.ts` and `touch.ts` (the shape), `score.ts` (playing it) | `climb.ts`, and `climb.ts town` for the sample town's own things; `climb-look.ts` for pictures without a graphics card |
