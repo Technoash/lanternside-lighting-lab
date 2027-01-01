@@ -61,8 +61,13 @@ export class Climber {
   catchEdge(way: V, go: V, falling: boolean): boolean {
     /* Lower than the walk's own wall probes (0.5 m), the point goes on over the edge by itself. */
     const w = this.p.walker; if (this.score || this.feel.hit(vec(w.at.x, w.at.y + 0.45, w.at.z), way, 1.15) === null) return false;
-    const h = this.feel.find(w.at, way, 1.15, 1.5, this.body.tall, false); if (!h || h.beyond || h.glass || h.soft || h.on || h.stand === null || h.near > (N.leapCatch > 0 && w.act === "leap" ? 0.75 : 1.05) || h.high > 1.4 || h.high < 0.5) return false;
+    const h = this.feel.find(w.at, way, 1.15, 1.5, this.body.tall, false); if (!h || h.beyond || h.glass || h.soft || h.on || h.stand === null || h.near > (N.leapCatch > 0 && w.act === "leap" ? 0.75 : 1.05) || h.high > 1.4 || h.high < 0.5 || this.stairs(way, h)) return false;
     /* With the hips already over the edge there is nothing to hang from: hands on it and a knee up. */ this.start(this.p.J[0]!.y > h.at.y + 0.1 ? "mount" : "catch", h, vec(go.x * 0.7, falling ? -1 : 0, go.z * 0.7)); return true;
+  }
+  /** A step further up the stair they are jumping on: the feet get there by themselves, and hands on it would drag them down through the steps between. */
+  private stairs(way: V, h: Hold): boolean {
+    const { x, y, z } = this.p.walker.at, floor = (d: number, from: number): number => { const g = this.feel.down(x + way.x * d, from + 0.7, z + way.z * d, 2.5); return g ? from + 0.7 - g.distance : -99; };
+    let was = floor(0, y); for (let d = 0.05; d < h.near + 0.15; d += 0.05) { const f = floor(d, was); if (Math.abs(f - was) > 0.3) return false; was = f; } return was > h.at.y - 0.1;
   }
   /** What is there that way. Come at by a corner, whichever of its sides there is more of is the one they turn to. */
   private look(at: V, way: V, reach: number, highest: number, tall: number, over: boolean): Hold | null {
