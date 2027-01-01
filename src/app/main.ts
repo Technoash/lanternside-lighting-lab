@@ -70,6 +70,7 @@ import { footOf, GRIP, tyreOf } from "../town/surfaces.js";
 import { MOST as LONGEST, Pace, past, share } from "./pace.js";
 import { MOVING, POINT } from "../engine/gpu/points.js";
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
+/** How far round everything is built before anybody is let in, metres. */ const NEARBY = 130;
 const say = (t: string): void => { $("load").textContent = t; };
 /** Fingers rather than a mouse: this decides which controls are shown, and nothing about the picture. */
 const coarse = matchMedia("(pointer: coarse)").matches || /[#&]touch\b/.test(location.hash);
@@ -320,7 +321,9 @@ async function start(): Promise<void> {
   park(); v.settings.shore = Boolean(here.shore); setMode("rays"); setScale(720); setUpscaler(v.settings.upscaler); setBackend("webgpu"); setRate("smart"); extra("haze", true); extra("glow", true); extra("grass", true); extra("camera", true); setWeather("dry"); extra("person", people.length > 0); extra("crowd", people.length > 0); if (people.length && host?.crowd !== false) peopled = library().then((lib) => crowd.fill(lib, manifest.people ?? 36, people[0]!.by)).catch((e: Error) => console.error("the crowd did not come", e)); press("wind", "1.6"); press("clouds", "0.46"); press("hair", v.settings.hair.join()); press("speed", "0"); tick(0.016, true); say("Compiling shaders. The first time takes a few seconds…"); await new Promise((r) => setTimeout(r, 30));
   if (v.gpu) try { await v.gpu.ready(); } catch (e) { console.error(e); v.gpu.lost = `Its shaders did not compile here (${(e as Error).message.slice(0, 160)}).`; }
   const noGpu = typeof gpu === "string" ? gpu : v.gpu!.lost; if (noGpu) { setBackend("webgl"); $<HTMLButtonElement>("backend").querySelector("button")!.disabled = true; $("nogpu").textContent = noGpu; $("nogpu").hidden = false; }
-  if (people.length) takeOver("her"); tick(0.016, true); v.render(); const err = gl.getError(); if (err) console.warn("gl", err); $("load").parentElement!.hidden = true; $("panel").hidden = false; if (coarse) document.documentElement.classList.add("touch");
+  /* Whoever comes in finds the streets as they will be: the people in them, and every building near. A little time goes by for everybody to be on their way somewhere, and from here on nobody comes or goes where they could be seen to. */
+  if (peopled) { say("Bringing the passers-by in…"); await peopled; } say("Building what is near…"); for (let i = 0; i < 1500 /* one that will not come keeps nobody out for ever */ && !town.near_(v.camera.position, NEARBY); i++) { town.stream(v.camera.position); await new Promise((r) => setTimeout(r, 20)); }
+  if (people.length) takeOver("her"); if (peopled) { for (let i = 0; i < 60 || (i < 600 && crowd.mixing); i++) tick(1 / 60, i < 2); crowd.settled(); } tick(0.016, true); v.render(); const err = gl.getError(); if (err) console.warn("gl", err); $("load").parentElement!.hidden = true; $("panel").hidden = false; if (coarse) document.documentElement.classList.add("touch");
 
   // What this device made of it, in words that can be sent to somebody.
   const about = async (): Promise<void> => {
