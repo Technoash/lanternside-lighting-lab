@@ -18,7 +18,7 @@ import { GLASS, MATERIAL_FLOATS, worldWgsl } from "./world.wgsl.js";
 const LOOSE = 8192, MATERIALS = 4096;
 interface Slot { buffer: GPUBuffer; offset: number }
 /** The same corners with what lies in one buffer bound once: `slots` for each, in the order of `layouts`. */ interface Joined { slots: Slot[]; layouts: GPUVertexBufferLayout[] }
-interface Shape { buffers: Slot[]; layouts: GPUVertexBufferLayout[]; /** For the world's own pass, without the leaves' place on their card and with it. */ plain: Joined; whole: Joined; /** Clothes of people in the street, with where each corner is on the cutter's paper. */ sewn: Joined | null; key: string; /** A number for that key. */ id: number; index: GPUBuffer | null; wide: boolean; count: number; /** Which writing of a moving one the card has. */ live?: number }
+interface Shape { /** The geometry's own notes. */ user?: Record<string, unknown>; buffers: Slot[]; layouts: GPUVertexBufferLayout[]; /** For the world's own pass, without the leaves' place on their card and with it. */ plain: Joined; whole: Joined; /** Clothes of people in the street, with where each corner is on the cutter's paper. */ sewn: Joined | null; key: string; /** A number for that key. */ id: number; index: GPUBuffer | null; wide: boolean; count: number; /** Which writing of a moving one the card has. */ live?: number }
 interface Draw { mesh: THREE.Mesh; shape: Shape; slots: Slot[]; pipeline: GPURenderPipeline; first: number; copies: number; late: boolean; order: number }
 const over = { srcFactor: "src-alpha", dstFactor: "one-minus-src-alpha" } as const, OVER = { color: over, alpha: over };
 type Attribute = THREE.BufferAttribute | THREE.InterleavedBufferAttribute;
@@ -99,7 +99,7 @@ export class WorldPass {
     /* Clothes of people in the street (town/crowd.ts): where each corner is at rest and on the cutter's paper. One table for every moment of a body, so it stays by itself, to be bound beside the rest, and is kept until the last of them goes. */
     const cut = g.getAttribute("sewn") as THREE.BufferAttribute | undefined; if (cut) { const had = this.sewn.get(cut) ?? { buffer: this.buffer(cut.array as Uint8Array, GPUBufferUsage.VERTEX), users: 0 }; had.users++; this.sewn.set(cut, had); s.key += "sewn"; s.sewn = { slots: [...s.plain.slots, { buffer: had.buffer, offset: 0 }], layouts: [...s.plain.layouts, { arrayStride: 28, attributes: [{ shaderLocation: 5, offset: 0, format: "float32x2" }, { shaderLocation: 6, offset: 8, format: "unorm8x4" }, { shaderLocation: 7, offset: 12, format: "unorm8x4" }, { shaderLocation: 3, offset: 16, format: "float32x3" }] }] }; }
     s.id = this.named(s.key);
-    if (g.index) { s.index = this.buffer(g.index.array, GPUBufferUsage.INDEX); s.wide = g.index.array instanceof Uint32Array; s.count = g.index.count; } else s.count = count;
+    s.user = g.userData; if (g.index) { s.index = this.buffer(g.index.array, GPUBufferUsage.INDEX); s.wide = g.index.array instanceof Uint32Array; s.count = g.index.count; } else s.count = count;
     const kept = s; g.addEventListener("dispose", () => { for (const b of kept.buffers) b.buffer.destroy(); if (cut) { const had = this.sewn.get(cut)!; if (--had.users === 0) { had.buffer.destroy(); this.sewn.delete(cut); } } kept.index?.destroy(); this.shapes.delete(g); }); this.shapes.set(g, s); return s;
   }
   private named(key: string): number { let i = this.keys.get(key); if (i === undefined) this.keys.set(key, (i = this.keys.size)); return i; }
@@ -163,7 +163,7 @@ export class WorldPass {
   get hasGlass(): boolean { return this.panes.length > 0; }
   /** What is bound already in this pass, so as not to say it again. */ private readonly bound: (Slot | null)[] = []; private indexed: GPUBuffer | null = null;
   private one(pass: GPURenderPassEncoder, s: Shape, first: number, copies: number, slots: Slot[], many = slots.length): void {
-    for (let i = 0; i < many; i++) { const b = slots[i]!; if (this.bound[i] !== b) { pass.setVertexBuffer(i, b.buffer, b.offset); this.bound[i] = b; } } if (s.index) { if (this.indexed !== s.index) pass.setIndexBuffer((this.indexed = s.index), s.wide ? "uint32" : "uint16"); pass.drawIndexed(s.count, copies, 0, 0, first); } else pass.draw(s.count, copies, 0, first);
+    for (let i = 0; i < many; i++) { const b = slots[i]!; if (this.bound[i] !== b) { pass.setVertexBuffer(i, b.buffer, b.offset); this.bound[i] = b; } } if (s.index) { if (this.indexed !== s.index) pass.setIndexBuffer((this.indexed = s.index), s.wide ? "uint32" : "uint16"); const runs = s.user?.runs as [number, number][] | undefined; if (runs) { /* A cut mesh: only its large things and the blocks in sight (town/loading.ts). */ for (const [a, n] of runs) { pass.drawIndexed(n, copies, a, 0, first); this.drawn.calls++; this.drawn.triangles += (n / 3) * copies; } return; } pass.drawIndexed(s.count, copies, 0, 0, first); } else pass.draw(s.count, copies, 0, first);
     this.drawn.calls++; this.drawn.triangles += (s.count / 3) * copies;
   }
   /** `through`: the view in a scope (optic.ts), which leaves out what is held in front of the eye. */

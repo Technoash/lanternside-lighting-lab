@@ -5,6 +5,7 @@ import { MeshoptDecoder } from "meshoptimizer";
 import { buildStructure, pack565, type Quant, type Structure } from "../engine/rays/format.js";
 import { hemmed, hems, type Hem } from "./hems.js";
 import { feathered, leafOut, regrow, squared, thinned } from "./leaves.js";
+import { cut } from "./blocks.js";
 import { relight, reprop } from "./roomlamps.js";
 import { CLASS, isClearGlass, isDecal, isWorn, specOf } from "./materials.js";
 import { GOODS } from "../engine/gpu/goods.js";
@@ -132,6 +133,8 @@ self.onmessage = async (e: MessageEvent<Request>) => {
     if (!kept) await cachePut(cacheKey, keep);
     // Handed over, not copied: a tile is some megabytes, and copying it would hold up a frame.
     const give = new Set<Transferable>(), add = (a: ArrayBufferView | null | undefined): void => { if (a) give.add(a.buffer as ArrayBuffer); };
+    /* Last of all, when rays and collision have been made from the order as it was: a building's small things are put block by block. Leaves and glass stay whole, since a hole would show where one was left out. */ if (collide) for (const b of out) for (const p of b.parts) if (specOf(p.mat).class !== CLASS.leaf && p.mat !== "furniture.foliage" && !isClearGlass(p.mat) && p.mat !== "water") p.cut = cut(p, b.quant);
+    /* Last of all, when rays and collision have been made from the order as it was: a building's small things are put block by block. Leaves and glass stay whole, since a hole would show where one was left out. */ if (collide) for (const b of out) for (const p of b.parts) if (specOf(p.mat).class !== CLASS.leaf && p.mat !== "furniture.foliage" && !isClearGlass(p.mat) && p.mat !== "water") p.cut = cut(p, b.quant);
     for (const b of out) { for (const p of b.parts) { p.shown = unpacked(p); add(p.vertices); add(p.index); add(p.shown.normal); add(p.shown.tint); add(p.shown.leafUv); } if (b.structure) { add(b.structure.nodes); add(b.structure.tris); } if (b.collision) { for (const r of b.collision.roots) give.add(r); add(b.collision.order); add(b.collision.positions); add(b.collision.index); } }
     postMessage({ id, built: out }, { transfer: [...give] });
   } catch (error) { postMessage({ id, error: String(error) }); }
