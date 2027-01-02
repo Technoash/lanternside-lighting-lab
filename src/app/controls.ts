@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { Town } from "../town/town.js";
 import { glide } from "../town/glide.js";
 import { BASE, Follow } from "./follow.js";
+import { Input } from "./input.js";
 import { Pad } from "./pad.js";
 import type { Car } from "./vehicles.js";
 import type { Person } from "../town/person.js";
@@ -12,11 +13,10 @@ const DOWN = new THREE.Vector3(0, -1, 0);
 export const lensOf = (mm: number, aspect: number): number => (Math.atan((aspect < 1 ? 17.3 : 13) / mm) * 360) / Math.PI;
 export class Controls {
   /** Another lens than the usual, in millimetres, until it is put back. */ lens: number | null = null;
-  readonly keys = new Set<string>(); /** A thumb's push, -1 to 1 each way; pushed right out it runs. */ readonly stick = { x: 0, y: 0 }; /** Where the camera that walks with nobody seen is going, 1 long, or nowhere. */ readonly walks = new THREE.Vector3(); mode: Move = "drive"; readonly follow = new Follow(); readonly pad = new Pad(); yaw = 0; pitch = -0.08; private orbit = 0; private lift = 0; private idle = 9; private vy = 0; private readonly chase = new THREE.Vector3(); private snap = true;
+  readonly keys = new Set<string>(); /** A thumb's push, -1 to 1 each way; pushed right out it runs. */ readonly stick = { x: 0, y: 0 }; /** Where the camera that walks with nobody seen is going, 1 long, or nowhere. */ readonly walks = new THREE.Vector3(); mode: Move = "drive"; readonly follow = new Follow(); /** Whatever the player touches (input.ts). */ readonly input: Input; readonly pad: Pad; yaw = 0; pitch = -0.08; private orbit = 0; private lift = 0; private idle = 9; private vy = 0; private readonly chase = new THREE.Vector3(); private snap = true;
   constructor(el: HTMLElement) {
-    addEventListener("keydown", (e) => { if ((e.target as HTMLElement).matches("input,select,button") && !e.code.startsWith("Key") && !e.code.startsWith("Arrow")) return; this.press(e.code); if (/^(Arrow|Space)/.test(e.code)) e.preventDefault(); }); addEventListener("keyup", (e) => this.release(e.code)); addEventListener("blur", () => { this.keys.clear(); this.unseen.clear(); this.tapped.clear(); });
-    let last: PointerEvent | null = null; el.addEventListener("pointerdown", (e) => { if (last || document.pointerLockElement /* it is turned by whoever holds it (arms/arms.ts) */) return; last = e; el.setPointerCapture(e.pointerId); (document.activeElement as HTMLElement | null)?.blur(); });
-    el.addEventListener("pointermove", (e) => { if (!last || e.pointerId !== last.pointerId) return; const by = e.pointerType === "mouse" ? 1 : 1.35, dx = (e.clientX - last.clientX) * 0.0042 * by, dy = (e.clientY - last.clientY) * 0.0036 * by; last = e; if (this.mode === "drive") { this.orbit -= dx; this.lift = Math.max(-0.25, Math.min(1.1, this.lift + dy)); this.idle = 0; } else this.turn(-dx, -dy); }); for (const t of ["pointerup", "pointercancel"]) el.addEventListener(t, (e) => { if (last && (e as PointerEvent).pointerId === last.pointerId) last = null; });
+    this.input = new Input(el); this.pad = new Pad(this.input); this.input.on("press", (p) => { if (p.by === "pad") return; if (p.down) this.press(p.code); else if (p.lost) this.drop(p.code); else this.release(p.code); });
+    this.input.on("drag", ({ x, y, by }) => { if (by === "locked") return; /* It is turned by whoever holds it (arms/arms.ts). */ const k = by === "mouse" ? 1 : 1.35, dx = x * 0.0042 * k, dy = y * 0.0036 * k; if (this.mode === "drive") { this.orbit -= dx; this.lift = Math.max(-0.25, Math.min(1.1, this.lift + dy)); this.idle = 0; } else this.turn(-dx, -dy); });
   }
   /** Turn the view, whoever asks: a mouse, a thumb or a stick. */
   turn(x: number, y: number): void { if (this.mode === "her" || this.mode === "him") { this.follow.look(x, y); this.yaw = this.follow.yaw; this.pitch = this.follow.pitch; return; } this.yaw += x; this.pitch = Math.max(-1.45, Math.min(1.45, this.pitch + y)); }
@@ -30,7 +30,7 @@ export class Controls {
   /** Asked to get out while it still goes too fast: braking first, until somebody puts a foot down on the pedal again. */ halt = false; /** Whoever is to drive is still getting in; a foot on the pedal, put there since, is a sign to hurry. */ boarding: (() => void) | null = null; private eased = false; /** Looking behind, in a car. */ private back = false;
   cut(): void { this.snap = true; this.vy = 0; this.follow.cut(); }
   /** Pressed since the world last took a step, and of those the ones let go of again already: a tap between two pictures counts for one step, or on a slow computer half of all taps would do nothing. */ private readonly unseen = new Set<string>(); private readonly tapped = new Set<string>(); private readonly over = new Set<string>();
-  press(k: string): void { if (!this.keys.has(k)) this.unseen.add(k); this.keys.add(k); this.tapped.delete(k); this.over.delete(k); } release(k: string): void { if (this.unseen.has(k)) this.tapped.add(k); else { this.keys.delete(k); this.over.delete(k); } }
+  press(k: string): void { if (!this.keys.has(k)) this.unseen.add(k); this.keys.add(k); this.tapped.delete(k); this.over.delete(k); } release(k: string): void { if (this.unseen.has(k)) this.tapped.add(k); else { this.keys.delete(k); this.over.delete(k); } } /** Not held any more, and not a tap either. */ private drop(k: string): void { for (const s of [this.keys, this.unseen, this.tapped, this.over]) s.delete(k); }
   /** One step sees each tap. */ private taps(): void { for (const k of this.over) this.keys.delete(k); this.over.clear(); for (const k of this.tapped) this.over.add(k); this.tapped.clear(); this.unseen.clear(); }
   update(dt: number, cam: THREE.PerspectiveCamera, car: Car, town: Town): void { this.taps();
     this.walks.set(0, 0, 0);

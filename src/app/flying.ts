@@ -33,9 +33,7 @@ export class Flying {
   now: Aircraft | null = null; look: Look = "chase"; from: From = "ground"; readonly fleet = new Map<CraftKind, Aircraft>(); private field: Field | null = null; private vapour: Vapour | null = null; private readonly hands: Hands = still(); private readonly asked: Hands = still(); private readonly was: THREE.Vector3[] = []; private far: MeshBVH | null | undefined; private time = 0; /** Seconds since it came to grief. */ private ended = 0; private readonly parked = new Map<CraftKind, number>();
   /** Who that is, if it is one of the two; a drone is flown from their hands. */ holder: Person | null = null; private remote: Remote | null = null; private faces = 0;
   /** Where whoever was being played stands, and what to go back to. */ readonly pilot = new THREE.Vector3(); /** Somewhere being loaded: nothing flies until it is there. */ wait: THREE.Vector3 | null = null; onEnd: (why: string) => void = () => {}; onLeave: () => void = () => {}; onNote: (text: string) => void = () => {};
-  constructor(private readonly v: Viewer, private readonly town: Town, private readonly controls: Controls, private readonly sea: Sea | null, private readonly hour: () => number) {
-    addEventListener("keydown", (e) => { if (controls.mode !== "air" || e.repeat || e.metaKey || e.ctrlKey || (e.target as HTMLElement).matches("input,select")) return; this.key(e.code); });
-  }
+  constructor(private readonly v: Viewer, private readonly town: Town, private readonly controls: Controls, private readonly sea: Sea | null, private readonly hour: () => number) {}
   private get plane(): PlaneFlight | null { const f = this.now?.flight; return f?.type === "plane" ? (f as PlaneFlight) : null; }
   private get quad(): QuadFlight | null { const f = this.now?.flight; return f?.type === "quad" ? (f as QuadFlight) : null; }
   private build(kind: CraftKind): Aircraft { let a = this.fleet.get(kind); if (!a) { a = kind === "police" ? new AirUnit(this.v) : new Aircraft(this.v, kind); this.fleet.set(kind, a); this.v.roots.keep(a.root); this.v.addGlass(a.glass); } return a; }

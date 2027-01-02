@@ -12,17 +12,15 @@ export class Caption {
   constructor(private readonly lab: Lab) {
     const s = document.createElement("style"); s.textContent = CSS; document.head.append(s); this.root.id = "lastkey"; this.root.setAttribute("aria-hidden", "true"); document.body.append(this.root);
     // Heard before anybody acts on it, so that the words are about how things stood when it was pressed.
-    const typing = (e: Event): boolean => { const t = e.target as HTMLElement; return t.matches?.("input,select,textarea") ?? false; };
-    addEventListener("keydown", (e) => { if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || typing(e) || !KNOWN.test(e.code) || ((e.target as HTMLElement).matches?.("button") && e.code === "Space")) return; this.press(e.code); }, true); addEventListener("keyup", (e) => this.free(e.code), true);
-    addEventListener("mousedown", (e) => { const t = e.target as HTMLElement; if (e.button !== 1 && (t.tagName === "CANVAS" || document.pointerLockElement)) this.press(`Mouse${e.button}`); }, true); addEventListener("mouseup", (e) => this.free(`Mouse${e.button}`), true); addEventListener("wheel", (e) => { if ((e.target as HTMLElement).tagName === "CANVAS") { this.press("Wheel"); this.free("Wheel"); } }, { capture: true, passive: true });
-    addEventListener("blur", () => { for (const x of this.list) x.down = false; }); lab.controls.pad.onDown = (b) => this.press(b, true); lab.controls.pad.onUp = (b) => this.free(b, true);
+    const input = lab.controls.input; input.on("press", (p) => { if (p.by === "touch") return; const pad = p.by === "pad"; if (!p.down) this.free(p.code, pad); else if (pad || KNOWN.test(p.code)) this.press(p.code, pad); }, true);
+    input.on("click", (c) => { if (!c.down) this.free(`Mouse${c.button}`); else if (c.button !== 1) this.press(`Mouse${c.button}`); }, true); input.on("wheel", () => { this.press("Wheel"); this.free("Wheel"); }, true);
   }
   /** What is on show, for the checks. */ get said(): { cap: string; words: string }[] { return this.list.map((x) => ({ cap: x.el.firstElementChild!.textContent!, words: x.said })); }
   clear(): void { for (const x of this.list) x.el.remove(); this.list = []; }
   press(code: string, pad = false): void {
     if (!this.on) return; const l = this.lab, mode = modeOf(l), line = lineFor(l, mode, code, pad); if (!line && /^(Mouse|Wheel)/.test(code)) return; /* A click on the picture is only a click. */
     const said = !line ? NOTHING : line.now ? (line.now(l, code) ?? NOTHING) : line.words; let x = this.list.find((q) => q.code === code && q.pad === pad);
-    if (!x) { const el = document.createElement("span"), cap = document.createElement("kbd"), words = document.createElement("b"); words.style.fontWeight = "500"; cap.textContent = pad ? padCap(code as PadCode) : capOf(code); el.append(cap, words); this.root.append(el); x = { code, pad, line, mode, el, words, said: "", down: true, fresh: true, left: 0 }; this.list.push(x); while (this.list.length > MOST) { const old = this.list.find((q) => !q.down) ?? this.list[0]!; old.el.remove(); this.list.splice(this.list.indexOf(old), 1); } }
+    if (!x) { const el = document.createElement("span"), cap = document.createElement("kbd"), words = document.createElement("b"); words.style.fontWeight = "500"; const own = l.controls.input.printed(code); cap.textContent = pad ? padCap(own as PadCode) : capOf(own); el.append(cap, words); this.root.append(el); x = { code, pad, line, mode, el, words, said: "", down: true, fresh: true, left: 0 }; this.list.push(x); while (this.list.length > MOST) { const old = this.list.find((q) => !q.down) ?? this.list[0]!; old.el.remove(); this.list.splice(this.list.indexOf(old), 1); } }
     x.line = line; x.mode = mode; x.down = x.fresh = true; x.left = line?.hold && said !== NOTHING ? HELD : STAY; x.el.classList.remove("gone"); this.tell(x, said);
   }
   free(code: string, pad = false): void { for (const x of this.list) if (x.code === code && x.pad === pad) x.down = false; }
