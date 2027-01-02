@@ -211,7 +211,7 @@ fn mirrored(p: Pixel) -> vec4f {
   // A sharp mirror: the colour of the thing it shows is kept apart (shown_) and what is stored is the light on that thing, which the smoothing then spreads over neighbours
   // that show the same thing facing the same way. So the light settles as it does on a wall looked at straight, and what is seen stays sharp.
   if (own == 0.0 && !p.wet && !p.water && m.t < 120.0 && dot(glow_, vec3f(1.0)) == 0.0 && max(m.albedo.r, max(m.albedo.g, m.albedo.b)) > 0.03) { shown_ = vec4f(m.albedo, facing32(m.normal)); return vec4f(min(seen, vec3f(most * 4.0)) * share, 1.0 + m.t); }
-  return vec4f(lamps + mix(min(m.albedo * seen + emissionOf(m), vec3f(most)), skyRadiance(normalize(vec3f(r.x, 0.03, r.z))), 1.0 - exp(-m.t * 0.0002)) * share, 1.0 + m.t);
+  return vec4f(lamps + mix(min(m.albedo * seen + emissionOf(m), vec3f(most)), skyRadiance(normalize(vec3f(r.x, 0.03, r.z))), 1.0 - exp(-m.t * (0.00003 + 0.00017 * F.probeOrigin[2].w))) * share, 1.0 + m.t);
 }`;
 const HEAD = `@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3u) {\n  if (any(id.xy >= vec2u(F.size.xy))) { return; } let at = vec2i(id.xy); let vUv = (vec2f(id.xy) + 0.5) / F.size.xy;`;
 const traced = SURFACE_WGSL + RAYS_WGSL() + PIXEL;

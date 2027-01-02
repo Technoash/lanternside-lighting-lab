@@ -45,7 +45,7 @@ struct Frame {
   clock: vec4f,      // seconds this frame stands for, and the last one; whether somebody was moved by hand; whose hair is out of sight, 1 the first's and 2 the second's
   rain: vec4f,       // how hard it falls, whether the sea lies at nought, how wet each of the two people is
   head: array<mat4x4f, 2>, // carries what is fixed to a head from the body at rest into the world
-  probeOrigin: array<vec4f, 3>, // the last of the first: how much of a room by day the eye is in, 0 to 1; of the second: how much under a roof, day or night
+  probeOrigin: array<vec4f, 3>, // the last of the first: how much of a room by day the eye is in, 0 to 1; of the second: how much under a roof, day or night; of the third: how hazy the air is, 1 as thick as it ever gets by itself (time/haze.ts)
   aloft: array<vec4f, 3>, // where the eye was when each map of the clouds was begun; how much of the clouds is drawn as a volume and not from the maps, and how far the eye is inside one; the middles of the two squares of their shade
   shot: vec4f,       // what is in focus: one over how far off it is (0, whatever is in the middle), how wide the lens is open; how much of the held picture shows; how dark
   sea: vec4f,        // how big the waves are, whether there is a sea, how far under it the camera is, and whether to forget what it carried
@@ -119,11 +119,11 @@ fn paneRadiance(random: f32, occupancy: f32) -> vec3f {
 export const SKY_WGSL = DOME_WGSL + /* wgsl */ `
 fn skyRadiance(d: vec3f) -> vec3f { let c = textureSampleLevel(skyMap, skySamp, domeOf(d), 0.0).rgb; if (d.y < 0.0) { return mix(c, F.ground.rgb, min(1.0, -d.y * 6.0)); } return c; }
 fn skyOpen() -> f32 { return textureLoad(skyMap, vec2i(64), 0).a; }`;
-/** Air between here and there, by height: haze lies low and is thin a mile up, what makes the sky blue reaches four times as high. Together they are as thick on the ground as they look from a street. Needs SKY_WGSL, NIGHT_WGSL and `airMap`. */
+/** Air between here and there, by height: haze lies low and is thin a mile up, what makes the sky blue reaches four times as high. How much haze there is goes by the day, the hour and the weather (time/haze.ts); what makes the sky blue is always the same. Needs SKY_WGSL, NIGHT_WGSL and `airMap`. */
 export const AIR_LEFT_WGSL = /* wgsl */ `
 fn column(y: f32, up: f32, dist: f32, H: f32) -> f32 { let x = up * dist / H; return exp(-max(y, 0.0) / H) * dist * select((1.0 - exp(-max(x, -40.0))) / x, 1.0 - 0.5 * x, abs(x) < 1e-3); }
 /** What is left of a colour after \`dist\` metres, from a height, along a way that climbs \`up\` a metre. */
-fn airLeft(y: f32, up: f32, dist: f32) -> vec3f { return exp(-vec3f(0.000129, 0.000151, 0.000182) * mix(1.0, 0.72, smoothstep(150.0, 900.0, y)) /* a day to go flying on */ * column(y, up, dist, 1250.0) - vec3f(0.000006, 0.000014, 0.000033) * column(y, up, dist, 8000.0)); }
+fn airLeft(y: f32, up: f32, dist: f32) -> vec3f { return exp(-vec3f(0.000129, 0.000151, 0.000182) * F.probeOrigin[2].w * mix(1.0, 0.72, smoothstep(150.0, 900.0, y)) /* a day to go flying on */ * column(y, up, dist, 1250.0) - vec3f(0.000006, 0.000014, 0.000033) * column(y, up, dist, 8000.0)); }
 `;
 export const AIR_WGSL = AIR_LEFT_WGSL + /* wgsl */ `
 /** What the air gives of its own in its place: the sky low down on that side, or on all sides when looking straight down. */
