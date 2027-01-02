@@ -1,4 +1,4 @@
-node_modules/
+node_modules
 dist/
 __pycache__/
 *.pyc
@@ -17,3 +17,9 @@ public/v3-market/
 public/v3-baths/
 public/v3-parking/
 public/v3-train/
+runs/
+lab/mine/
+lab/tests/private/
+lab/panel.json
+lab/rebuild.json
+lab/rolls.json

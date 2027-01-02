@@ -5,13 +5,14 @@ import { Wayside } from "./wayside.js";
 import { Country } from "./country.js";
 import * as THREE from "three";
 import { MeshBVH } from "three-mesh-bvh";
+import { needOf } from "../engine/rays/fit.js";
 import type { Placed, RayScene } from "../engine/rays/rayScene.js";
 import { patchGbuffer, patchSurface, type SurfaceUniforms } from "../engine/render/surface.js";
 import { detailTexture } from "./details.js";
 import { lampOf } from "../engine/lighting/lamps.js";
 import { boardsIn, Signs } from "./signs.js";
 import { type Place, placesOf, seatOf } from "./seats.js";
-import { shapesOf, Solids } from "./solids.js";
+import { KNEES, shapesOf, Solids } from "./solids.js";
 import { isClearGlass, isDecal, isWorn, specOf } from "./materials.js";
 import type { CarPart } from "./car.js";
 import { Touch } from "./touch.js";
@@ -27,7 +28,7 @@ export interface Proto { name: string; /** Where wayside.ts has put more of them
 /** Lanternside's tiles, 100 m, lettered from its west edge; another world says its own in its manifest. */
 const GRID = { x0: -400, z0: -400, size: 100, nx: 8, nz: 8 };
 
-/** Tiles held at once: more than either of these towns has, and as many as the rays' tables have room for. */
+/** Tiles held at once: more than any of these towns has. The rays' tables are made to hold the largest so many. */
 const KEPT = 72;
 /** A place on the side of a wall or a railing, and which way it faces. */
 export interface Side { x: number; z: number; nx: number; nz: number }
@@ -49,7 +50,7 @@ export class Town {
   constructor(readonly manifest: Manifest, private readonly rays: RayScene, private readonly u: SurfaceUniforms, private readonly glassMaterial: THREE.Material, private readonly anisotropy: number, makeWorker: () => Worker, private readonly folder = "town") {
     this.grid = manifest.grid ?? GRID; for (const [x, y, z, high, face] of manifest.seats ?? []) this.places.push({ x: x!, y: y!, z: z!, high: high!, face: face!, back: true, taken: false, mate: null });
     this.workers = Array.from({ length: Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 2)) }, () => { const w = makeWorker(); w.onmessage = (e) => { const j = this.waiting.get(e.data.id)!; this.waiting.delete(e.data.id); this.busy--; if (e.data.error) j.fail(new Error(e.data.error)); else j.done(e.data.built); }; w.onerror = (e) => { for (const j of this.waiting.values()) j.fail(new Error(e.message || "a loader script could not start")); this.waiting.clear(); }; return w; });
-    this.root.matrixAutoUpdate = false; this.root.add(this.lettering);
+    this.root.matrixAutoUpdate = false; this.root.add(this.lettering); rays.reserve(needOf(manifest, KEPT + 5 /* and those on their way */));
   }
   private words(g: THREE.BufferGeometry, name: string): void { const pair = this.material("letters"), m = new THREE.Mesh(g, pair[this.mode]); m.userData.pair = pair; m.userData.tile = name; m.matrixAutoUpdate = false; this.drawn.add(m); this.lettering.add(m); }
   /** Street names on their plates: the road each stands nearest. */
@@ -91,9 +92,9 @@ export class Town {
 
   async loadProps(): Promise<void> {
     this.plates();
-    const list = this.manifest.protos, leafy = (p: { name: string }, l: "near" | "far"): { leafy?: "near" | "far" } => (/hedge/.test(p.name) ? {} : { leafy: l }) /* a clipped hedge keeps its flat sides */, near = list.map((p) => ({ spec: p.near, rays: true, ...leafy(p, "near") })), far = list.flatMap((p) => (p.far ? [{ spec: p.far, rays: false, ...leafy(p, "far") }] : []));
+    const list = this.manifest.protos, leafy = (p: { name: string }, l: "near" | "far"): { leafy?: "near" | "far" } => (/hedge/.test(p.name) ? {} : { leafy: l }) /* a clipped hedge keeps its flat sides */, reds = this.manifest.relit?.props, own = (i: number): { red?: number } => (reds?.has(i) ? { red: reds.get(i)! } : {}), near = list.map((p, i) => ({ spec: p.near, rays: true, ...leafy(p, "near"), ...own(i) })), far = list.flatMap((p, i) => (p.far ? [{ spec: p.far, rays: false, ...leafy(p, "far"), ...own(i) }] : []));
     const built = await this.ask({ url: this.url(this.manifest.props.file), key: this.manifest.props.hash, packs: [...near, ...far], collide: false }); let f = near.length;
-    const traced = built.slice(0, near.length).filter((b) => b.structure), slots = this.rays.placeAll(traced.map((b) => ({ structure: b.structure!, quant: b.quant })));
+    const traced = built.slice(0, near.length).filter((b) => b.structure), slots = this.rays.placeAll(traced.map((b) => ({ structure: b.structure!, quant: b.quant })), "the town's trees and furniture");
     list.forEach((spec, i) => {
       { const k = spec.at[0]?.[4] ?? 1, shapes = shapesOf(spec.name, built[i]!.parts, built[i]!.quant, k); for (const [x, y, z, yaw, s] of spec.at) this.solids.add(shapes, spec.near.meshes[0]!.mat, x!, y!, z!, yaw!, s ?? 1); if (/bench/.test(spec.name)) { const seat = seatOf(built[i]!.parts, built[i]!.quant, 1); if (seat) for (const [x, y, z, yaw, s] of spec.at) this.places.push(...placesOf(seat, x!, y!, z!, yaw!, s ?? 1)); } }
       const b = built[i]!, back = spec.far ? built[f++]! : null, at = spec.at.map(([x, y, z, yaw, s]) => ({ m: new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw!), new THREE.Vector3(s, s, s)), p: new THREE.Vector3(x, y, z), tile: this.nameAt(x!, z!) }));
@@ -112,15 +113,16 @@ export class Town {
     this.wayside = new Wayside(c, (m) => this.material(m), this.rays, () => WILD.map((w) => this.protos.filter((p) => w.test(p.name) && p.placed)) as [Proto[], Proto[]], () => this.at.set(1e9, 1e9, 1e9)); for (const m of this.wayside.meshes) { this.drawn.add(m); this.root.add(m); }
   }
 
+  /** Those of a tile whose number its rooms decide. */ private lampsIn(s: TileSpec): { lamps?: [number, number, number, number, number][] } { const l = this.manifest.relit?.moved.filter((q) => [0, 1, 2].every((k) => q[k as 0]! > s.min[k]! - 2 && q[k as 0]! < s.min[k]! + s.size[k]! + 2)); return l?.length ? { lamps: l } : {}; }
   private async load(spec: TileSpec): Promise<void> {
     this.pending.add(spec.name); const extra = this.extras.get(spec.name);
     try {
-      const [b] = await this.ask({ url: this.url(spec.file), key: spec.hash, packs: [{ spec, rays: true, leafy: "near" }], collide: true, ...(this.manifest.closed ? { closed: true } : { cell: cellOf(spec, this.grid), ends: [this.grid.x0, this.grid.z0, this.grid.x0 + this.grid.nx * this.grid.size, this.grid.z0 + this.grid.nz * this.grid.size] }), ...(extra && { extra }) });
+      const [b] = await this.ask({ url: this.url(spec.file), key: spec.hash, packs: [{ spec, rays: true, leafy: "near" }], collide: true, ...(this.manifest.closed ? { closed: true } : { cell: cellOf(spec, this.grid), ends: [this.grid.x0, this.grid.z0, this.grid.x0 + this.grid.nx * this.grid.size, this.grid.z0 + this.grid.nz * this.grid.size] }), ...(extra && { extra }), ...this.lampsIn(spec) });
       const group = new THREE.Group(); group.matrixAutoUpdate = false; const interiors: THREE.Mesh[] = []; let triangles = 0;
       for (const p of b!.parts) { triangles += p.index.length / 3; if (isClearGlass(p.mat)) { const m = this.mesh(p, b!.quant, { rays: this.glassMaterial, maps: this.glassMaterial }); this.drawn.delete(m); this.glass.add(m); m.userData.tile = spec.name; continue; } const m = this.mesh(p, b!.quant, isDecal(p.layer) ? this.decal(p.mat) : this.material(p.mat)); if (isDecal(p.layer)) { m.castShadow = false; m.renderOrder = 1; } if (p.layer === "interior") interiors.push(m); group.add(m); }
       const old = this.tiles.get(spec.name); if (old) this.drop(spec.name);
       const boards = b!.parts.filter((p) => p.mat === "signage.face" || p.mat === "glow").flatMap((p) => boardsIn(p.vertices, p.mat === "glow" ? p.index.filter((_, i) => lampOf(p.vertices[p.index[i - (i % 3)]! * 16 + 10]! / 255) === "board") : p.index, b!.quant.min, b!.quant.size)).filter((x) => x.w > 0.9); const set = boards.map((board) => { const words = Signs.shop(board.at, this.manifest.buildings); return { board, words, face: Signs.face(words) }; }).sort((a, c) => c.board.w * c.board.h - a.board.w * a.board.h), kept: typeof set = []; for (const s of set) if (!kept.some((k) => k.words === s.words && k.board.n.dot(s.board.n) > 0.5 && k.board.at.distanceTo(s.board.at) < 14)) kept.push(s); if (kept.length) this.words(this.signs.letter(kept), spec.name);
-      const placed = b!.structure ? this.rays.place(b!.structure, b!.quant) : null; this.built.ms += b!.ms; this.built.tiles++; if (b!.cached) this.built.cached++;
+      const placed = b!.structure ? this.rays.place(b!.structure, b!.quant, spec.name) : null; this.built.ms += b!.ms; this.built.tiles++; if (b!.cached) this.built.cached++;
       let collision: Loaded["collision"] = null;
       if (b!.collision) { const c = b!.collision, g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(c.positions, 3)); g.setIndex(new THREE.BufferAttribute(c.index, 1)); const bvh = MeshBVH.deserialize({ roots: c.roots, index: c.index, indirectBuffer: c.order } as never, g, { setIndex: false } as never); const glass = b!.parts.filter((p) => isClearGlass(p.mat) && p.index.length); let panes: MeshBVH | null = null;
         if (glass.length) { const at = new Float32Array(glass.reduce((n, p) => n + p.index.length, 0) * 3); let i = 0; for (const p of glass) { const u = new Uint16Array(p.vertices.buffer, p.vertices.byteOffset); for (const v of p.index) for (let k = 0; k < 3; k++) at[i++] = b!.quant.min[k]! + (u[v * 8 + k]! / 65535) * b!.quant.size[k]!; } const pg = new THREE.BufferGeometry(); pg.setAttribute("position", new THREE.BufferAttribute(at, 3)); panes = new MeshBVH(pg); }
@@ -136,6 +138,7 @@ export class Town {
     for (const m of this.lettering.children.filter((c) => c.userData.tile === name)) { this.lettering.remove(m); this.drawn.delete(m as THREE.Mesh); (m as THREE.Mesh).geometry.dispose(); } if (t.placed) this.rays.release(t.placed); this.rays.setStatic(name, null); this.tiles.delete(name); this.counted();
   }
   private distance(s: TileSpec, p: THREE.Vector3): number { const dx = Math.max(s.min[0]! - p.x, 0, p.x - s.min[0]! - s.size[0]!), dz = Math.max(s.min[2]! - p.z, 0, p.z - s.min[2]! - s.size[2]!); return Math.hypot(dx, dz); }
+  /** Is every tile so near there? */ near_(p: THREE.Vector3, far: number): boolean { return this.manifest.tiles.every((t) => this.distance(t, p) > far || this.tiles.has(t.name)); }
   /** Ask for what is near, let go of what is far. */
   stream(eye: THREE.Vector3): void {
     // Seen from the air every tile counts, so what has been loaded stays, up to a number; then the furthest goes.
@@ -193,12 +196,13 @@ export class Town {
   /** Is any of the town in a box, however it is turned? */
   filled(m: THREE.Matrix4, half: THREE.Vector3): boolean { const r = half.length(), b = this.bin.setFromCenterAndSize(this.o.set(0, 0, 0), half.clone().multiplyScalar(2)), x = m.elements[12]!, y = m.elements[13]!, z = m.elements[14]!; for (const t of this.tiles.values()) { const c = t.collision; if (!c || x < c.box.min.x - r || x > c.box.max.x + r || y < c.box.min.y - r || y > c.box.max.y + r || z < c.box.min.z - r || z > c.box.max.z + r) continue; if (c.bvh.intersectsBox(b, m) || c.panes?.intersectsBox(b, m)) return true; } return false; }
   /** Keep a body its own width from the furniture and other people: it is moved out, no faster than it could walk, and what it was doing toward them is taken off its speed. What comes no higher than a step is stepped on. Gives back the side of what it stands against, for its feet. */
-  apart(p: THREE.Vector3, v: THREE.Vector3, dt: number, me: unknown): Side | null {
+  apart(p: THREE.Vector3, v: THREE.Vector3, dt: number, me: unknown, /** In a jump the knees go first: what is straight ahead stops them that much sooner. */ jumps = false): Side | null {
     let side: Side | null = null;
     const most = (Math.hypot(v.x, v.z) + 1.5) * dt, off = (x: number, z: number, deep: number): void => { let k = Math.min(deep, most); const into = v.x * x + v.z * z; /* Not into a wall on the other side. */ for (const up of [0.5, 1.2]) k = Math.min(k, Math.max(0, (this.wall(OUT.set(p.x, p.y + up, p.z), WAY.set(x, 0, z), k + 0.22) ?? 9) - 0.22)); p.x += x * k; p.z += z * k; if (into < 0) { v.x -= x * into; v.z -= z * into; } };
-    for (const q of this.solids.near(p.x, p.z, REACH)) { if (q.top < p.y + 0.26 || q.y > p.y + 1.6) continue; const deep = REACH - Solids.gap(q, p.x, p.z); if (deep <= 0) continue; const n = Solids.out(q, p.x, p.z, this.o); off(n.x, n.z, deep); }
+    const short = (x: number, z: number, l: number): void => { const s = Math.hypot(v.x, v.z), into = -(v.x * x + v.z * z); if (jumps && l < KNEES && into > 0.8 * s && s > 0.1) off(x, z, Math.min(KNEES - l, (into + 0.8) * dt)); };
+    for (const q of this.solids.near(p.x, p.z, jumps ? KNEES : REACH)) { if (q.top < p.y + 0.26 || q.y > p.y + 1.6) continue; const l = Solids.gap(q, p.x, p.z); let deep = REACH - l; if (deep <= 0) { if (jumps && l < KNEES) { const n = Solids.out(q, p.x, p.z, this.o); short(n.x, n.z, l); } continue; } const n = Solids.out(q, p.x, p.z, this.o); /* Past the side of what comes no higher than the thighs only the legs have to go: between a couch and its table there is no more room than that. */ if (q.top < p.y + LOW) { const l = Math.hypot(v.x, v.z), to = l > 0.1 ? Math.abs(v.x * n.x + v.z * n.z) / l : 0; deep -= (REACH - LEGS) * (1 - THREE.MathUtils.smoothstep(to, 0.5, 0.95)); if (deep <= 0) continue; } off(n.x, n.z, deep); }
     // Bars, which rays go between: as far off as from a wall. High enough that no step of a stair is in the way.
-    for (const up of [0.72, 1.05]) { const q = this.near(OUT.set(p.x, p.y + up, p.z), 0.34, this.o); if (!q) continue; const x = p.x - q.x, z = p.z - q.z, l = Math.hypot(x, z); if (l > 0.02 && Math.abs(q.y - p.y - up) < l) { side ??= { x: q.x, z: q.z, nx: x / l, nz: z / l }; if (l < 0.28) off(x / l, z / l, 0.28 - l); } }
+    for (const up of [0.72, 1.05]) { const q = this.near(OUT.set(p.x, p.y + up, p.z), jumps ? KNEES : 0.34, this.o); if (!q) continue; const x = p.x - q.x, z = p.z - q.z, l = Math.hypot(x, z); if (l > 0.02 && Math.abs(q.y - p.y - up) < l) { if (l < 0.34) side ??= { x: q.x, z: q.z, nx: x / l, nz: z / l }; if (l < 0.28) off(x / l, z / l, 0.28 - l); else short(x / l, z / l, l); } }
     for (const b of this.bodies) { if (b.who === me || Math.abs(b.at.y - p.y) > 1.6) continue; const x = p.x - b.at.x, z = p.z - b.at.z, l = Math.hypot(x, z), deep = b.r + 0.3 - l; if (deep > 0 && l > 1e-4) off(x / l, z / l, deep); }
     return side;
   }
@@ -240,9 +244,9 @@ export class Town {
     for (const b of this.bodies) { if (!b.stays || y < b.at.y - 0.1 || y > b.at.y + 2.05) continue; const r = b.r + 0.30, px = o.x - b.at.x, pz = o.z - b.at.z, e = (px * d.x + pz * d.z) / l, c = px * px + pz * pz - r * r, h = e * e - c; if (c <= 0 || h <= 0 || e >= 0) continue; const s = Math.sqrt(h); if (far * l > -e - s && far * l < -e + s) best = Math.min(best, (-e - s) / l); } return best;
   }
 }
-/** From the middle of somebody walking to the side of a thing. */ const REACH = 0.28;
+/** From the middle of somebody walking to the side of a thing. */ const REACH = 0.28; /** The same for legs alone, past the side of a low thing; and how high over the floor that comes. */ const LEGS = 0.17, LOW = 0.7;
 const DOWN = new THREE.Vector3(0, -1, 0), OUT = new THREE.Vector3(), WAY = new THREE.Vector3();
 /** Somebody afoot, as a post as thick as they are. */
-export interface Body { at: THREE.Vector3; r: number; who: unknown; /** Not one going by: somebody who stands where they were left, for a camera to keep out of. */ stays?: true; /** On a bench: nobody who could make way. */ sits?: boolean; /** The left hand, for whoever has something in it. */ hand?: THREE.Vector3; /** Something hit them, going this way. */ struck?: (m: { way: THREE.Vector3; gave: number }) => "hit"; /** A loud noise from there. */ hear?: (from: THREE.Vector3, far: number) => void }
+export interface Body { at: THREE.Vector3; r: number; who: unknown; /** Not one going by: somebody who stands where they were left, for a camera to keep out of. */ stays?: true; /** On a bench: nobody who could make way. */ sits?: boolean; /** On the way to a lift or a moving stair, on it, or in a shop. */ rides?: boolean; /** Metres their dog is behind, if they have one. */ dog?: number | null; /** The left hand, for whoever has something in it. */ hand?: THREE.Vector3; /** Something hit them, going this way. */ struck?: (m: { way: THREE.Vector3; gave: number }) => "hit"; /** A loud noise from there. */ hear?: (from: THREE.Vector3, far: number) => void }
 /** Something that moves and is solid, as boxes in its own frame (its front is -z). */
-export interface Block { root: THREE.Object3D; heading: number; speed: number; boxes: [number[], number[]][]; /** Too thin to keep a camera away. */ readonly thin?: boolean; /** Who has hold of it: they don't bump into each other. */ readonly own?: unknown; /** Its skin as it is drawn, for hands and feet (touch.ts), and where the glass in it is. */ readonly shell?: { body: CarPart[]; glass: readonly number[] }; /** What this stands for, when it is only asking. */ self?: Block }
+export interface Block { root: THREE.Object3D; heading: number; speed: number; boxes: [number[], number[]][]; /** Too thin to keep a camera away. */ readonly thin?: boolean; /** Who has hold of it: they don't bump into each other. */ readonly own?: unknown; /** Its skin as it is drawn, for hands and feet (touch.ts), and where the glass in it is. */ readonly shell?: { body: CarPart[]; glass: readonly number[]; /** What of it opens: drawn on its own, and shut while it has not moved. */ leaves?: readonly { body: CarPart[]; on: THREE.Object3D }[] }; /** What this stands for, when it is only asking. */ self?: Block }

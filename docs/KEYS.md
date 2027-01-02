@@ -116,7 +116,7 @@ Written by `npm run keys` from the one table the game itself reads, `src/app/hud
 | Up, down | E Space Q | RT, LT |
 | Faster | Shift | Click L stick |
 | Be her or him |  | View |
-| Take the car |  | Y |
+| Take the car, if near |  | Y |
 | Look about |  | R stick |
 | Move the sun |  | LB, RB |
 | Another place |  | D-pad ←, D-pad → |
@@ -131,7 +131,7 @@ Written by `npm run keys` from the one table the game itself reads, `src/app/hud
 | Run | Shift | Click L stick |
 | Open, ring, press | E |  |
 | Fly about |  | View |
-| Take the car |  | Y |
+| Take the car, if near |  | Y |
 | Look about |  | R stick |
 | Move the sun |  | LB, RB |
 | Another place |  | D-pad ←, D-pad → |
@@ -345,7 +345,7 @@ And whatever is under *Something in hand*.
 | Film crew | C |  |
 | Fill the screen | F |  |
 | Show the keys | H |  |
-| Open the panel |  | Menu |
+| Open or close the panel |  | Menu |
 
 ## In the panel, with a controller
 

@@ -9,6 +9,7 @@ import { Fit, type Pose, read, solve } from "./ride.js";
 import type { Person } from "./person.js";
 import { clamp, type Cue, lerp, middle, newPose, type Score, smooth, vec } from "./score.js";
 import type { Block } from "./town.js";
+import type { Frame } from "./frames.js";
 import type { Touch } from "./touch.js";
 type V = THREE.Vector3; type Kind = "step" | "bound" | "mount" | "climb" | "vault" | "slide" | "hurdle" | "over" | "cross" | "lower" | "fall" | "reach" | "catch";
 const MOVES: Record<Kind, (s: Begin) => Score> = { step: stepUp, bound, mount, climb: scale, vault, slide, hurdle, over, cross, lower, fall, reach: refuse, catch: (s: Begin) => scale(s, true) }, UP = vec(0, 1), DOWN = vec(0, -1), wrap = (a: number): number => a - Math.PI * 2 * Math.round(a / (Math.PI * 2));
@@ -18,6 +19,10 @@ const DECKS = new WeakMap<Block, boolean>(), isDeck = (b: Block): boolean => { l
 export class Climber {
   readonly feel: Feeler; readonly fit: Fit; readonly body: Build; /** What is being done, and how far on it is. */ score: Score | null = null; t = 0; hold: Hold | null = null; kind: Kind | null = null; /** Meant, and not begun yet: they are still on their way to it. */ next: { kind: Kind; hold: Hold; off: number; left: number; way: V; stuck: number; /** A thin thing met at an angle, as it is square on (vaultAlong). */ slant?: Hold } | null = null; /** What was last made of the key, for the checks. */ last: Kind | null = null;
   /** The thing's own place: the edge, or the edge as the car it is on carries it. */ private readonly own = new THREE.Matrix4(); private readonly at = vec(); private yaw = 0; private on: Block | null = null; private readonly now = newPose(); private readonly shown = newPose(); private readonly hip = vec(); private against = 0;
+  /** What all of this is done in, where that moves: a lift's car, a train's. A hold in it, or its floor to come down on, goes where it goes, and so does the whole of the move (frames.ts takes them along, app/main.ts). */ base: Frame | null = null;
+  private carrier(h: Hold): Frame | null { const f = h.on ? null : this.feel.touch.things.frames; if (!f) return null; const own = (x: Frame | null | undefined): Frame | null => (x && !/^(door|gate|escalator):/.test(x.id) ? x : null); const a = own(f.under(this.p.walker.at)); if (a && V1.copy(h.at).clamp(a.box.min, a.box.max).distanceTo(h.at) < 0.3) return a; const g = f.cast(V1.copy(h.at).setY(h.at.y + 0.3), DOWN, 0.45); return own(g?.frame); }
+  /** What it is done in has moved, and them with it. */
+  taken(m: THREE.Matrix4, turn: number): void { const n = this.next; if (n) { n.hold.at.applyMatrix4(m); n.hold.yaw += turn; n.way.applyAxisAngle(UP, turn); } if (!this.score) return; for (const v of [this.at, this.hip, ...this.eased.slice(0, 5).map((e) => e.was)]) v.applyMatrix4(m); for (const J of [this.J0, this.J1]) for (const j of J) j.applyMatrix4(m); this.yaw += turn; if (this.hold) { this.hold.at.applyMatrix4(m); this.hold.yaw += turn; } }
   /** A car they stand on, and where it was. */ private under: Block | null = null; private readonly was = new THREE.Matrix4(); /** Up on something of the street's: feet go by its real shape. */ up = false;
   /** Something touched: for sound, and for leaves to stir. */ onTouch: ((c: Cue, at: V, h: Hold | null) => void) | null = null;
   constructor(private readonly p: Person, touch: Touch) { this.feel = new Feeler(touch, () => p); this.fit = new Fit(p); this.body = build(this.fit, p.body.head.eyes[0]![1] + 0.13); }
@@ -27,13 +32,15 @@ export class Climber {
   get busy(): boolean { return this.score !== null; }
   /** How high they could get from here, going this fast: a stretch and a jump, or a run and a foot on the wall. */
   limit(v: number): number { const b = this.body; return lerp(Math.min(CLIMB.highest, b.reach + N.reachMore + b.spring), CLIMB.highest, smooth(v, 1.9, 3.3)); }
-  stop(): void { this.score = null; this.next = null; this.kind = null; this.under = null; }
+  stop(): void { this.score = null; this.base = null; this.next = null; this.kind = null; this.under = null; }
   /** The key. True if it was for climbing, or something is being done already. */
   ask(): boolean {
     if (this.score) return true; const { p, body: b } = this, w = p.walker, f = vec(Math.sin(w.yaw), 0, Math.cos(w.yaw)), v = Math.hypot(w.vel.x, w.vel.z), wish = Math.hypot(w.want.x, w.want.z), way = wish > 0.4 ? w.want.clone().setY(0).normalize() : f; if (this.next) return true; if (way.dot(f) < 0.2) way.copy(f); const wet = Boolean(w.swim && (w.swim.on || w.swim.depth > 0.75));
     /* Climbing down is for somebody slow or still at the edge, or with no way asked for: above `edgeSlow` with the stick pushed, the key is a jump. From a thin top, what is higher ahead comes first. */ const perched = N.thinTop > 0 && w.thin, higher = perched && wish > 0.4 ? this.look(w.at, way, 1.2, this.limit(v), b.tall, false) : null; const low = v < 2.7 && !wet && !(higher && this.choose(higher, v, wet)) && (v < N.edgeSlow || wish < 0.4) ? this.edge(way) : null; if (low) { this.next = null; this.start("lower", low); return true; }
     if (N.vaultAlong > 0 && !wet && this.askAlong(way, v, wish)) return true;
-    let h = this.lookUp(way, Math.max(1.05, 0.95 + v * 0.55), this.limit(Math.max(v, wish > 3.4 && v > 1 ? 3 : 0)), b.tall, v > 1.7); let k = h && this.choose(h, v, wet); if (!h || !k) return false; if (N.ledgeCatch > 0 && v > 1.7 && !wet && this.across(way, h.near)) return false; /* At a walk too: else he walks off the edge on his way to it. */ if (N.leapCatch > 0 && v > 0.5 && v <= 1.7 && !wet && this.across(way, h.near, 0.45)) return false; if (v > 1.7 && !PAST.has(k)) { /* Not going by: they turn to face it. */ const g = this.facing(way, Math.max(1.05, 0.95 + v * 0.55), v, wish, wet); if (g) [h, k] = g; } this.last = k;
+    let h = this.lookUp(way, Math.max(1.05, 0.95 + v * 0.55), this.limit(Math.max(v, wish > 3.4 && v > 1 ? 3 : 0)), b.tall, v > 1.7);
+    /* The glass of a car they already stand on slopes up to its roof: that is run up, or jumped, and no wall to put a hand to. */ if (h?.glass && h.on && !wet && this.feel.down(w.at.x, w.at.y + 0.3, w.at.z, 0.8)?.on === h.on) return false;
+    let k = h && this.choose(h, v, wet); if (!h || !k) return false; if (N.ledgeCatch > 0 && v > 1.7 && !wet && this.across(way, h.near)) return false; /* At a walk too: else he walks off the edge on his way to it. */ if (N.leapCatch > 0 && v > 0.5 && v <= 1.7 && !wet && this.across(way, h.near, 0.45)) return false; if (v > 1.7 && !PAST.has(k)) { /* Not going by: they turn to face it. */ const g = this.facing(way, Math.max(1.05, 0.95 + v * 0.55), v, wish, wet); if (g) [h, k] = g; } this.last = k;
     const off = this.begins(k, h, v); if (h.near <= off + 0.03 || wet || perched /* there is nowhere to take a step to */) this.start(k, h); else if (k === "reach") return false; else this.next = { kind: k, hold: h, off, left: 1.6, stuck: 0, way: vec(Math.sin(h.yaw), 0, Math.cos(h.yaw)) }; return true;
   }
   // ---- A thin thing met at an angle is gone over along the way they go, not square to it (vaultAlong). ----
@@ -59,8 +66,13 @@ export class Climber {
   catchEdge(way: V, go: V, falling: boolean): boolean {
     /* Lower than the walk's own wall probes (0.5 m), the point goes on over the edge by itself. */
     const w = this.p.walker; if (this.score || this.feel.hit(vec(w.at.x, w.at.y + 0.45, w.at.z), way, 1.15) === null) return false;
-    const h = this.feel.find(w.at, way, 1.15, 1.5, this.body.tall, false); if (!h || h.beyond || h.glass || h.soft || h.on || h.stand === null || h.near > (N.leapCatch > 0 && w.act === "leap" ? 0.75 : 1.05) || h.high > 1.4 || h.high < 0.5) return false;
+    const h = this.feel.find(w.at, way, 1.15, 1.5, this.body.tall, false); if (!h || h.beyond || h.glass || h.soft || h.on || h.stand === null || h.near > (N.leapCatch > 0 && w.act === "leap" ? 0.75 : 1.05) || h.high > 1.4 || h.high < 0.5 || this.stairs(way, h)) return false;
     /* With the hips already over the edge there is nothing to hang from: hands on it and a knee up. */ this.start(this.p.J[0]!.y > h.at.y + 0.1 ? "mount" : "catch", h, vec(go.x * 0.7, falling ? -1 : 0, go.z * 0.7)); return true;
+  }
+  /** A step further up the stair they are jumping on: the feet get there by themselves, and hands on it would drag them down through the steps between. */
+  private stairs(way: V, h: Hold): boolean {
+    const { x, y, z } = this.p.walker.at, floor = (d: number, from: number): number => { const g = this.feel.down(x + way.x * d, from + 0.7, z + way.z * d, 2.5); return g ? from + 0.7 - g.distance : -99; };
+    let was = floor(0, y); for (let d = 0.05; d < h.near + 0.15; d += 0.05) { const f = floor(d, was); if (Math.abs(f - was) > 0.3) return false; was = f; } return was > h.at.y - 0.1;
   }
   /** What is there that way. Come at by a corner, whichever of its sides there is more of is the one they turn to. */
   private look(at: V, way: V, reach: number, highest: number, tall: number, over: boolean): Hold | null {
@@ -98,7 +110,7 @@ export class Climber {
     const h = this.feel.find(vec(w.at.x + way.x * (b + 0.5), g, w.at.z + way.z * (b + 0.5)), way.clone().negate(), 0.9, y - g + 0.15, this.body.tall, false); return h && !h.beyond && !h.soft && Math.abs(h.at.y - y) < 0.2 ? h : null; }
   /** Begin, from however they are this moment. */
   private start(k: Kind, h: Hold, speed: V | null = null): void {
-    const w = this.p.walker; this.next = null; this.kind = this.last = k; this.hold = h; this.on = h.on; this.at.copy(h.at); this.yaw = h.yaw; if (k === "reach") { h.at.y = w.at.y; h.high = 0; h.top.forEach((_, i) => (h.top[i] = i * 0.05 - 0.6 >= 0 ? 4 : 0)); this.at.copy(h.at); } if (this.on) { this.own.makeRotationY(h.yaw).setPosition(h.at); this.own.premultiply(M.copy(this.matrix(this.on)).invert()); }
+    const w = this.p.walker; this.next = null; this.kind = this.last = k; this.hold = h; this.on = h.on; this.base = this.carrier(h); this.at.copy(h.at); this.yaw = h.yaw; if (k === "reach") { h.at.y = w.at.y; h.high = 0; h.top.forEach((_, i) => (h.top[i] = i * 0.05 - 0.6 >= 0 ? 4 : 0)); this.at.copy(h.at); } if (this.on) { this.own.makeRotationY(h.yaw).setPosition(h.at); this.own.premultiply(M.copy(this.matrix(this.on)).invert()); }
     const s = this.begin(h, speed); if (THIN.has(h)) s.go = 0; w.thin = false; const score = MOVES[k](s), skew = this.skew.get(h); if (skew) for (const hand of score.hand) for (const key of hand.keys) if (key.on === "edge" && key.t > 0) key.p.z += clamp(key.p.x * skew, -0.35, 0.35); this.score = score.ready(s.now); this.lifts = N.legClear > 0 && (k === "vault" || k === "hurdle") && h.depth < 0.35 ? this.legs(this.score, h) : null; this.t = 0; this.against = 0; this.under = null; w.act = k === "vault" || k === "hurdle" ? "vault" : k === "fall" ? "fall" : "climb"; w.idle = false; this.hip.copy(this.toWorld(vec(...(s.now.hip.toArray() as [number, number, number])))); w.swim?.stop(); this.end.copy(this.score.pose(this.score.long, this.now).hip); this.place(0); }
   // ---- Legs over a thin thing (legClear). The score's own keeping out is smoothed over time, and a fence at a run is passed in less than that. ----
   /** How much higher each ankle is carried, every 1/LIFTS s of the move. */ private lifts: Float32Array[] | null = null;

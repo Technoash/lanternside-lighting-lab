@@ -1,0 +1,24 @@
+// Games kept ready in the background, so that `npm run lab -- <words>` answers at once and a new game is there in no time. Whoever is signed in on this computer can talk to them, and nobody else: a socket in a folder only they can open.
+import { spawn } from "node:child_process"; import { createHash } from "node:crypto"; import fs from "node:fs"; import net from "node:net"; import os from "node:os"; import path from "node:path"; import { fileURLToPath } from "node:url";
+import { Games } from "./games.mjs"; import { Wrong } from "./words.mjs";
+/** Where the keeper of this copy of the lab is to be found. */
+const place = (root) => { const id = createHash("sha256").update(path.resolve(root)).digest("hex").slice(0, 10); if (process.platform === "win32") return { dir: null, at: `\\\\.\\pipe\\lab-${os.userInfo().username}-${id}` }; const dir = path.join(os.tmpdir(), `lab-${process.getuid()}-${id}`); return { dir, at: path.join(dir, "s") }; };
+const each = (socket, then) => { let left = ""; socket.setEncoding("utf8"); socket.on("data", (d) => { left += d; for (let i; (i = left.indexOf("\n")) >= 0; left = left.slice(i + 1)) if (left.slice(0, i).trim()) then(JSON.parse(left.slice(0, i))); }); };
+/** Talk to the keeper, or null if there is none. */
+export const reach = (root) => new Promise((ok) => { const s = net.connect(place(root).at); s.once("error", () => ok(null)); s.once("connect", () => { let on = null; each(s, (m) => { if (m.hint !== undefined) on?.hint(m.hint); else { const f = on; on = null; f?.ok(m.answer ?? null); } }); s.on("close", () => on?.no(new Error("the kept games have ended"))); ok({ say: (line, hint) => new Promise((yes, no) => { on = { ok: yes, no, hint }; s.write(`${JSON.stringify({ line })}\n`); }), end: () => s.end() }); }); });
+/** Start one that goes on when this command is over, and wait until its first game is up. */
+export async function begin(root, args, hint) {
+  if (await reach(root)) throw new Wrong("games are kept already: npm run lab -- stop ends them"); const log = path.join(root, "runs/keeper.log"); fs.mkdirSync(path.dirname(log), { recursive: true }); const to = fs.openSync(log, "w"), child = spawn(process.execPath, [fileURLToPath(import.meta.url), JSON.stringify({ root, args })], { detached: true, stdio: ["ignore", to, to], cwd: root }); let over = null; child.on("exit", (c) => { over = c; }); child.unref();
+  for (;;) { const k = await reach(root); if (k) { const r = await k.say("kept", hint); k.end(); return r; } if (over !== null) throw new Error(`it ended at once: ${fs.readFileSync(log, "utf8").trim().slice(-400) || "see runs/keeper.log"}`); await new Promise((r) => setTimeout(r, 100)); }
+}
+async function serve({ root, args }) {
+  const { dir, at } = place(root); if (dir) { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); const s = fs.lstatSync(dir); if (!s.isDirectory() || s.uid !== process.getuid() || (s.mode & 0o77) !== 0) throw new Error(`${dir} isn't this user's own`); if (fs.existsSync(at)) fs.unlinkSync(at); }
+  const told = new Set(), hint = (s) => { for (const f of told) f(s); }, games = new Games(root, args, hint), name = args.name ?? "lab", idle = Number(args.idle ?? 120) * 60000; let last = Date.now(), busy = 0; const quit = async () => { server.close(); await games.end(); process.exit(0); };
+  const how = games.how(), first = games.start(name, how, hint).then((r) => { games.mb = games.games.get(name).memory; games.want = args.spares === undefined ? 1 : Number(args.spares); void games.fill(how); return r; }); first.catch((e) => { console.error(e.message); setTimeout(() => process.exit(1), 1500); });
+  const server = net.createServer((s) => {
+    const to = { current: name, hint: (m) => tell({ hint: m }) }, tell = (m) => { if (!s.destroyed) s.write(`${JSON.stringify(m)}\n`); }; let line = Promise.resolve(); s.on("error", () => {}); s.on("close", () => told.delete(to.hint));
+    each(s, (m) => { line = line.then(async () => { busy++; last = Date.now(); let a; try { told.add(to.hint); const r = await first; told.delete(to.hint); if (m.line === "kept") a = { ...r, spares: games.want }; else { a = await games.hear(m.line, to); if (!games.games.has(to.current)) to.current = [...games.games.keys()][0] ?? name; } } catch (e) { a = { ok: false, code: e.code ?? "failed", says: e.message, ...(e.near?.length && { near: e.near }), step: 0, time: 0 }; } busy--; last = Date.now(); if (a?.stop) { tell({ answer: { ...a, says: "nothing is kept any more" } }); return quit(); } tell({ answer: a }); }); });
+  });
+  server.listen(at, () => { if (dir) fs.chmodSync(at, 0o600); }); setInterval(() => { void games.look(); if (!busy && Date.now() - last > idle) void quit(); }, 2000); for (const k of ["SIGINT", "SIGTERM"]) process.on(k, quit);
+}
+if (process.argv[1] === fileURLToPath(import.meta.url)) await serve(JSON.parse(process.argv[2]));

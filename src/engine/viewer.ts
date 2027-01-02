@@ -18,9 +18,10 @@ import { ProbeCache } from "./lighting/probes.js";
 import { newSkyUniforms, setSky } from "./lighting/sky.glsl.js";
 import { TracePass } from "./lighting/trace.js";
 import { RayScene } from "./rays/rayScene.js";
+import { went } from "./gpu/device.js";
 import { RawTexture } from "./rays/raw.js";
 import type { Gpu } from "./gpu/device.js";
-import { GpuFrame } from "./gpu/gpuFrame.js";
+import { GpuFrame } from "./gpu/gpuFrame.js"; import { type Card, noCard } from "./gpu/none.js";
 import { ShadowFit } from "./shadows.js";
 import { newDayState, skyAt } from "./time/day.js";
 import { Fsr3Upscaler } from "./upscale/fsr3.js";
@@ -43,13 +44,13 @@ export class Viewer {
   // The game's own shadow maps, for "maps" mode.
   readonly sun = new THREE.DirectionalLight(0xffffff, 1); private readonly fill = new THREE.HemisphereLight(0xffffff, 0x3a3226, 1); private readonly shadowFit = new ShadowFit(); private shadowsBuilt = false;
   private readonly spots: THREE.SpotLight[] = []; readonly glassMaterial: THREE.ShaderMaterial; private readonly glassScene = new THREE.Scene();
-  private readonly windNow = new THREE.Vector3(); /** Added to the wind: what somebody at speed feels. */ readonly draught = new THREE.Vector3(); clockNow = 0;
-  readonly gpu: GpuFrame | null; private wasOnGpu = false; private scaleNow = 1;
+  private readonly windNow = new THREE.Vector3(); /** Added to the wind: what somebody at speed feels. */ readonly draught = new THREE.Vector3(); /** The game's own seconds: waves, animals and cloth read it. It goes on with the steps, drawn or not (tick, app/main.ts). */ clockNow = 0;
+  readonly gpu: GpuFrame | null; /** What people and animals write to: the card, or something that takes it all and does nothing. */ readonly card: Card; private wasOnGpu = false; private scaleNow = 1;
   constructor(readonly container: HTMLElement, lamps: LampSpec[], leafMap: THREE.Texture, gpu: Gpu | null) {
     RawTexture.device = gpu?.device ?? null;
     const r = (this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance" }));
     r.shadowMap.enabled = true; r.shadowMap.autoUpdate = false; r.shadowMap.type = THREE.PCFSoftShadowMap; r.toneMapping = THREE.NoToneMapping; r.info.autoReset = false; this.scene.matrixWorldAutoUpdate = false; container.prepend(r.domElement);
-    this.pipeline = new FramePipeline(r); this.rays = new RayScene(r, { min: [-2048, -60, -2048], max: [2048, 2400, 2048] }); this.lights = new LightField(r, lamps);
+    this.pipeline = new FramePipeline(r); this.rays = new RayScene(r, { min: [-2048, -60, -2048], max: [2048, 2400, 2048] }); this.rays.tell = (m) => { console.warn(m); went(m); }; this.lights = new LightField(r, lamps);
     this.surface = { schedule: this.lights.uniforms.schedule!, viewProj: { value: new THREE.Matrix4() }, prevViewProj: { value: new THREE.Matrix4() }, leafMap: { value: leafMap }, mipBias: { value: 0 } };
     const shared = { ...this.rays.uniforms, ...this.lights.uniforms, ...this.sky, sunRadius: { value: 0.00465 } };
     this.probes = new ProbeCache(shared); this.trace = new TracePass({ ...shared, ...this.probes.uniforms, invViewProj: this.cam.invViewProj, eye: this.cam.eye });
@@ -61,7 +62,7 @@ export class Viewer {
     this.glassScene.matrixWorldAutoUpdate = false;
     this.sun.castShadow = true; this.sun.shadow.mapSize.set(2048, 2048);
     for (let i = 0; i < 8; i++) { const s = new THREE.SpotLight(0xffffff, 0, 28, 1.08, 0.75, 2); s.matrixAutoUpdate = true; this.spots.push(s); }
-    this.gpu = gpu ? new GpuFrame(gpu, this.rays, this.lights, this.probes) : null; if (this.gpu) r.domElement.after(this.gpu.canvas);
+    this.gpu = gpu ? new GpuFrame(gpu, this.rays, this.lights, this.probes) : null; if (this.gpu) r.domElement.after(this.gpu.canvas); this.card = this.gpu ?? noCard();
     this.passes(); new ResizeObserver(() => this.resize()).observe(container); this.resize();
   }
   addGlass(g: THREE.Object3D): void { this.glassScene.add(g); }
@@ -128,7 +129,7 @@ export class Viewer {
     if (this.settings.mode === "rays") { const { x, y } = this.surfaceFrame.resolution; jitterAt(this.frame, this.scaleNow, this.jitter); c.projectionMatrix.elements[8]! -= (2 * this.jitter.x) / x; c.projectionMatrix.elements[9]! -= (2 * this.jitter.y) / y; } else this.aimSpots();
     c.projectionMatrixInverse.copy(c.projectionMatrix).invert(); this.cam.invViewProj.value.multiplyMatrices(c.matrixWorld, c.projectionMatrixInverse); this.cam.eye.value.copy(c.position); this.cam.nearFar.value.set(c.near, c.far);
     this.rays.update(); const on = this.onGpu; if (on !== this.wasOnGpu) { this.wasOnGpu = on; if (this.gpu) this.gpu.canvas.hidden = !on; if (on) this.gpu!.wake(); else { this.probes.forget(); this.reset(); this.surface.prevViewProj.value.copy(still); } }
-    if (on) { const s = this.settings, [W, H] = this.outSize(), { x, y } = this.surfaceFrame.resolution; this.gpu!.render({ scene: this.scene, glass: this.glassScene, camera: c, stillVP: still, prevVP: this.surface.prevViewProj.value, prevDepthRow: this.cam.prevDepthRow.value, jitter: this.jitter, frame: this.frame, sky: this.sky, sun: this.day.sunDirection, sunRadius: 0.00465, exposure: 0.78 * this.day.exposure, sharpen: s.sharpen, view: s.view, mirrors: s.mirrors, bounce: s.bounce, samples: s.samples, tight: s.tightLight, steps: s.denoise, mipBias: this.surface.mipBias.value, split: s.split, bounceRate: s.bounceRate, smart: s.smart, keep: this.probes.active ? s.follow[1]! : 28, shared: s.shared, wet: s.wet, rain: s.rain, shore: s.shore, haze: s.haze * (1 + 0.8 * Math.max(0, this.day.exposure - 1)), glow: s.glow, grass: s.grass, tracks: this.tracks, faces: this.faces, play: this.play, bones: this.bones, grips: this.grips, heads: this.heads, dt: this.dt, jump: this.jump, camera_: s.camera ? s.finish : [0, 1, 1, 0], meter: s.camera ? [s.meter[0]!, s.meter[1]!, s.meter[2]!, /* Night should stay night. */ s.meter[3]! * (1 - 0.3 * Math.min(1, Math.max(0, this.day.exposure - 1)))] : [0.2, 0.6, 0.4, 2 * 0.78 * this.day.exposure], wind: this.windNow.set(0.8, 0.06, 0.6).multiplyScalar(s.wind).add(this.draught), person: s.person, hairColour: s.hair, time: (this.clockNow = this.clockNow + this.dt), width: x, height: y, shownWidth: W, shownHeight: H }); this.jump = false; c.projectionMatrix.copy(this.stillProjection); c.projectionMatrixInverse.copy(c.projectionMatrix).invert(); return; }
+    if (on) { const s = this.settings, [W, H] = this.outSize(), { x, y } = this.surfaceFrame.resolution; this.gpu!.render({ scene: this.scene, glass: this.glassScene, camera: c, stillVP: still, prevVP: this.surface.prevViewProj.value, prevDepthRow: this.cam.prevDepthRow.value, jitter: this.jitter, frame: this.frame, sky: this.sky, sun: this.day.sunDirection, sunRadius: 0.00465, exposure: 0.78 * this.day.exposure, sharpen: s.sharpen, view: s.view, mirrors: s.mirrors, bounce: s.bounce, samples: s.samples, tight: s.tightLight, steps: s.denoise, mipBias: this.surface.mipBias.value, split: s.split, bounceRate: s.bounceRate, smart: s.smart, keep: this.probes.active ? s.follow[1]! : 28, shared: s.shared, wet: s.wet, rain: s.rain, shore: s.shore, haze: s.haze * (1 + 0.8 * Math.max(0, this.day.exposure - 1)), glow: s.glow, grass: s.grass, tracks: this.tracks, faces: this.faces, play: this.play, bones: this.bones, grips: this.grips, heads: this.heads, dt: this.dt, jump: this.jump, camera_: s.camera ? s.finish : [0, 1, 1, 0], meter: s.camera ? [s.meter[0]!, s.meter[1]!, s.meter[2]!, /* Night should stay night. */ s.meter[3]! * (1 - 0.3 * Math.min(1, Math.max(0, this.day.exposure - 1)))] : [0.2, 0.6, 0.4, 2 * 0.78 * this.day.exposure], wind: this.windNow.set(0.8, 0.06, 0.6).multiplyScalar(s.wind).add(this.draught), person: s.person, hairColour: s.hair, time: this.clockNow, width: x, height: y, shownWidth: W, shownHeight: H }); this.jump = false; c.projectionMatrix.copy(this.stillProjection); c.projectionMatrixInverse.copy(c.projectionMatrix).invert(); return; }
     const ctx: PassContext = { renderer: r, scene: this.scene, camera: c, roots: this.roots, frame: this.frame }; this.pipeline.render(ctx);
     c.projectionMatrix.copy(this.stillProjection); c.projectionMatrixInverse.copy(c.projectionMatrix).invert();
   }

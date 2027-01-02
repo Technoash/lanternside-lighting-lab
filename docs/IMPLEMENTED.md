@@ -27,7 +27,7 @@ The sample town that comes with the lab uses the first two parts. The third part
 |---|---|
 | Two people to play, with strand hair, simulated clothes and moving faces | seen |
 | Walking, stairs, climbing, vaulting, swimming, diving | seen, tested |
-| **New movement**, off unless the page's address has `?moves=learned` | tested on 552 courses, seen in films |
+| **New movement**, on unless the page's address has `?moves=old` | tested on 552 courses, seen in films |
 | Bicycle, car, boats, six kinds of aircraft, weapons | seen, tested |
 | Dogs, cats and birds; in a made world, those on their own stay out of buildings | seen, tested |
 | The crowd makes room in corridors, waits out of doorways, uses lifts, escalators and trains | seen, tested |
@@ -45,7 +45,7 @@ It changes four things you feel in the hand:
 3. Pulling the stick back as a climb begins calls it off.
 4. On a narrow ledge you walk along it. Jump to leave.
 
-It isn't better everywhere: see [LEFT.md](LEFT.md). To turn it on, add it before the `#`: `http://localhost:5173/?moves=learned`.
+It is how everybody moves now. It isn't better everywhere: see [LEFT.md](LEFT.md). To go back to the old movement, add it before the `#`: `http://localhost:5173/?moves=old`, or pick *As before* in the dev menu. The lab command takes `--moves old`.
 
 ## Buildings and transport, for made worlds
 

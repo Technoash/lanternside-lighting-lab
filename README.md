@@ -12,9 +12,11 @@ Every light, shadow and reflection in these is traced as the frame is drawn, the
     npx tsc --noEmit                 # check
     npx vite build                   # into dist/
 
+**Where you start, and how everybody moves.** The lab opens in the town of `public/v3` if its files are on your machine (they aren't part of this repository), and otherwise in Lanternside, the sample town. People move in the new way. To choose yourself, in the address: `http://localhost:5173/#lanternside` for the sample town, `http://localhost:5173/?moves=old` for the movement from before, `http://localhost:5173/?moves=old#lanternside` for both. Towns are also under *Go somewhere*, and the movement is in the dev menu. The lab command takes `--world lanternside` and `--moves old`.
+
 WebGPU needs a recent Chrome or Edge. Pick a place at the top, then drive, walk as either person, or fly. The camera stays behind whoever you are and keeps out of walls; look about with the mouse at any time.
 
-**Every key and button** is in [docs/KEYS.md](docs/KEYS.md), for each thing you can be doing. The short of it: W A S D and the mouse, Shift to run, Space to jump, E to get on, in or off whatever you are beside, H for the keys of the moment. With a controller: left stick to move, right to look, A to jump, Y to get on, in or off, Menu for the panel, which can be worked with the controller from end to end.
+**Every key and button** is in [docs/KEYS.md](docs/KEYS.md), for each thing you can be doing. The short of it: W A S D and the mouse, Shift to run, Space to jump, E to get on, in or off whatever you are beside, H for the keys of the moment. With a controller: left stick to move, right to look, A to jump, Y to get on, in or off whatever is in reach, Menu for the panel, which can be worked with the controller from end to end, and Menu again to shut it. While a page of the panel is open the controller is the panel's, and the keys are still the game's.
 
 **Controller.** Plug it in and press something. How far the left stick is pushed sets how fast you walk; the names on the screen go over to the buttons when you touch it and back when you touch the keys. It shakes with the road, knocks, slides, shots and hard landings; *Controller* under *Move around* sets how much, or none. Filling the screen has to be asked for with a key or a click: browsers do not take it from a controller.
 
@@ -46,7 +48,7 @@ The hour runs, clouds take the sun away and give it back, and rain wets the stre
 - `tools/person/` how bodies, clothes, hair and recordings are packed
 - `src/audio/` the sound: made in code, placed in the town, mixed at `/desk.html` ([docs/SOUND.md](docs/SOUND.md))
 - `src/arms/` weapons, modelled in code: the hands on them, how they move, rounds and what those meet, their sounds; `scripts/arms.mts` checks the sums without a browser, `scripts/arms-keys.mjs` the keys and the controller with one
-- `src/app/` the camera, the film crew, the controller and the panel
+- `src/app/` the camera, the film crew, the controller and the panel; every key, mouse button and controller button comes in through `input.ts`, which settles whose it is and what it does by the table in `hud/keys.ts` (`npm run test:input`)
 - `scripts/film.mjs` and `scripts/clip.mjs` pictures and films without a screen; `scripts/walk.ts` and `scripts/bike.ts` test walking and riding without a graphics card; `camera.mjs`, `places.mjs`, `solid.mjs`, `crew.mjs`, `steps.mjs`, `swim.mjs`, `clouds.mjs` and `cloudstep.mjs` (do they go by evenly?) each check one thing, and `scenarios.mjs` thirty moments of light and weather, against a running server
 
 See [NOTICE.md](NOTICE.md) for the work of others in here.

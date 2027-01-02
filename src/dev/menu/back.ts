@@ -1,0 +1,6 @@
+// Loading the page again without losing one's place: whoever played stands where they stood (door.ts reads it back). `search`: another address to come back at, such as one with ?moves=old.
+import { MOVES, movesIn } from "../../app/defaults.js";
+import type { Lab } from "../open.js";
+export function comeBack(lab: Lab, search?: string): void { const g = lab.game, me = g.people[g.controls.mode === "him" ? 1 : 0]!, on_foot = g.controls.mode === "her" || g.controls.mode === "him"; sessionStorage.setItem("lab.back", JSON.stringify({ world: g.here.id, mode: on_foot ? g.controls.mode : "", at: (on_foot ? me.at : g.v.camera.position).toArray(), yaw: g.controls.yaw, pitch: g.controls.pitch, hour: g.hour })); if (search === undefined || search === location.search) location.reload(); else location.assign(`${location.pathname}${search}${location.hash}`); }
+/** The ways of moving that the address can ask for (town/learned.ts). */ export const moving = (): string => movesIn(location.search);
+export const movingAs = (how: string): string => { const q = new URLSearchParams(location.search); if (how !== MOVES) q.set("moves", how); else q.delete("moves"); const s = q.toString().replace(/%2C/g, ","); return s ? `?${s}` : ""; };

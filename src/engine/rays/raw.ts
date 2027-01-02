@@ -26,8 +26,12 @@ export class RawTexture {
     props.__webglTexture = this.handle; props.__webglInit = true;
     renderer.state.unbindTexture();
   }
+  /** Give it all back: something of another size takes its place. */
+  free(): void { this.buffer?.destroy(); this.gl.deleteTexture(this.handle); }
   /** Write whole rows from `row`; `data` must be a multiple of the row length. */
   write(row: number, data: Uint32Array | Uint16Array | Float32Array): void {
+    // Beyond the last row both cards would drop it and go on.
+    if (row + data.length / 4 / this.width > this.height) throw new Error(`the rays' table has ${this.height} rows, and row ${row + data.length / 4 / this.width} was written`);
     if (this.buffer) RawTexture.device!.queue.writeBuffer(this.buffer, (row * this.width * this.bytes) / this.width / this.height, data as Uint32Array<ArrayBuffer>);
     const gl = this.gl;
     this.renderer.state.activeTexture(gl.TEXTURE0);

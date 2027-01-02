@@ -1,0 +1,3 @@
+// All the tests of this folder in one game, one after another: WORLD=v3 node tests/world/all.mjs [names]
+import test from "node:test"; let done; const played = new Promise((r) => { done = r; }); /* What each found is looked at once all have been played, in this one's wake: a run that has nothing left to look at ends. */ test("played through", () => played);
+const want = process.argv.slice(2); for (const n of ["arrive", "stairs", "weather", "rays", "buttons", "past", "escalators", "dogs"]) if (!want.length || want.includes(n)) { const t = process.hrtime.bigint(); try { await import(`./${n}.test.mjs`); } catch (e) { test(n, () => { throw e; }); } console.log(`# ${n}: ${Math.round(Number(process.hrtime.bigint() - t) / 1e9)} s`); } done();

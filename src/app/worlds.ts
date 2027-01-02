@@ -1,3 +1,5 @@
+import { host } from "../dev/host.js";
+import { made, TOWN } from "./defaults.js";
 import type { Hold } from "../town/stance.js";
 import type { Sit } from "./seated.js";
 // The towns the lab can stand in, and where to stand in each. Which one is loaded is in the address (#its id).
@@ -11,7 +13,7 @@ export interface InCar extends Sit { car?: [number, number] }
 const SAMPLE: World[] = [
   { id: "lanternside", name: "Lanternside", folder: "town", people: [[24.2, 214, -0.75], [24.75, 214.52, -0.95]], car: [11.75, 224.48, 12.49, 229.42], rooms: { "The Anchor pub": "The Anchor", "Copper Kettle café": "Copper Kettle", Library: "Merrowport Library" }, streets: { "High Street": [-150, 78, -100, 76.4] }, air: [60, 95, 330, 0.45, -0.38], sea: 1500, shore: true, jetty: [40, 374, 0], tests: [["Street, day", "High Street", 15.5], ["Street, night", "High Street", 21], ["Pub, day", "The Anchor pub", 14], ["Two people, close", "The people", 16.5], ["Over town", "Over the town", 17]] },
 ];
-/** Towns of one's own go in worlds.private.ts beside this, which stays out of the repository, and stand in for the sample. */
+/** Towns of one's own go in worlds.private.ts beside this, which stays out of the repository. */
 const MINE = Object.values(import.meta.glob<{ MINE: World[] }>("./worlds.private.ts", { eager: true })).flatMap((m) => m.MINE);
 /** Small places side by side, each to see one kind of light in (scripts/scenes-world.mjs). */
 const SCENES: World = { id: "scenes", name: "Scenes", folder: "scenes", people: [[-300, 148.2, 0.1], [-298.9, 141.6, 2.6]], car: [-304, 177, -304, 190], rooms: {}, streets: {}, air: [-300, 26, 188, 0, -0.42], sea: 4000, tests: [["Market, night", "Night market", 20], ["Riverside", "Riverside", 15.5], ["Main street", "Main street", 14.3], ["Harbour slip", "Harbour slip", 18.3]], shots: {
@@ -30,5 +32,8 @@ const SCENES: World = { id: "scenes", name: "Scenes", folder: "scenes", people: 
   "Back of a car": { eye: [598.80, 1.16, 130.74], yaw: 1.80, pitch: -0.12, lens: 18, hour: 11, weather: "dry", clouds: 0.5, wind: 0.5, people: [[597.94, 131.0, 3.14], [592.4, 126.6, 0.6]], sit: [{ car: [-0.36, 1.0], lean: 0.22, ahead: 0.50, turn: -0.14, look: -0.55, slump: 0.3, side: -0.03, step: 0.09, hands: [0.5, 0.66] }, null], wear: ["wear-breeze.3.2", "wear-warm.1.2"], groom: ["ponytail", "crop"], shoes: ["sandals", "shoes"], car: [598.3, 130, 598.3, 140] },
   "White room": { eye: [459.9, 1.45, 42.1], yaw: 0.02, pitch: -0.12, lens: 26, hour: 9.6, weather: "dry", clouds: 0.9, wind: 0.4, people: [[459.52, 38.27, 0.12], [460.12, 38.27, -0.1]], sit: [{ soft: 0.03, lean: 0.24, ahead: 0.52, turn: 0.32, look: 0.55, slump: 0.3, side: 0.04, step: 0.12, hands: [0.5, 0.72] }, { soft: 0.03, lean: 0.3, ahead: 0.60, apart: 0.17, turn: -0.10, look: -0.5, slump: 0.42, side: -0.07, step: -0.17, knees: 0.5, hands: [0.48, 0.74] }], wear: ["wear-stroll.1.0", "wear-weekday.0.1"], groom: ["bun", "crop"], shoes: ["sandals", "clogs"] },
 } };
-export const WORLDS: World[] = [...(MINE.length && !location.hash.includes("lanternside") ? MINE : SAMPLE), SCENES];
-export const world = (): World => WORLDS.find((w) => w.id === location.hash.slice(1).split("&")[0]) ?? WORLDS[0]!;
+/** Found on this machine by whoever started the game (dev/host.ts), or by Vite: made worlds say for themselves where everything stands. */
+const FOUND: World[] = (host?.worlds ?? made()).map((f) => ({ id: f, name: f, folder: f, people: [], car: [0, 0, 0, 1], rooms: {}, streets: {}, air: [0, 60, 0, 0, -0.4], sea: 1500, tests: [] }));
+export const WORLDS: World[] = [...MINE, ...SAMPLE, SCENES, ...FOUND.filter((w) => ![...MINE, ...SAMPLE, SCENES].some((x) => x.id === w.id || x.folder === w.folder))];
+/** The one the address names; then the one to start in (defaults.ts), a town of one's own, the sample. */
+export const world = (): World => WORLDS.find((w) => w.id === location.hash.slice(1).split("&")[0]) ?? WORLDS.find((w) => w.id === TOWN) ?? WORLDS[0]!;

@@ -17,7 +17,8 @@ export class Mounts {
   /** One more kind of thing to get onto. */ join(m: Mountable): void { this.list.push(m); }
   private on(p: Person): Mountable | undefined { return this.list.find((m) => m.holds(p)); }
   private nearest(p: Person, most = Infinity): Mountable | undefined { if (p.walker.act) return undefined; let best: Mountable | undefined; for (const m of this.list) { const g = m.gap(p); if (g < most) { most = g; best = m; } } return best; }
-  key(p: Person | undefined, most?: number): boolean { return Boolean(p && (this.on(p) ?? this.nearest(p, most))?.key(p)); }
+  /** Their hands are not free, and it has been said why (handcuffs): nothing new is got onto or into. A lift's button can be pushed all the same. */ tied: (p: Person) => boolean = () => false;
+  key(p: Person | undefined, most?: number): boolean { if (!p) return false; const on = this.on(p), m = on ?? this.nearest(p, most); return !m ? false : (!on && m.what !== "lift" && this.tied(p)) || m.key(p); }
   /** The same for whichever has them or is nearest; `pad`: only what the controller's button would reach. */ words(p: Person | undefined, pad = false): string | null { return (p && (this.on(p) ?? this.nearest(p, pad ? BESIDE : undefined))?.words?.(p)) ?? null; }
   /** The key that is down has been answered already: it is not for a bicycle that happens to stand there. */ answered(): void { this.down = true; }
   button(p: Person | undefined, b: string): boolean { return b === "y" ? this.key(p, BESIDE) : Boolean(p && this.on(p)?.button(p, b)); }

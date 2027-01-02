@@ -1,0 +1,9 @@
+// How a value is written for somebody to read.
+import type { Shape } from "../kinds.js"; import type { List } from "../list.js";
+export const number = (n: number): string => { if (!Number.isFinite(n)) return "-"; const a = Math.abs(n); if (Number.isInteger(n) && a < 1e4) return String(n); return a >= 1e3 ? Math.round(n).toLocaleString("en-US") : n.toFixed(a >= 100 ? 1 : a >= 10 ? 2 : a >= 0.1 || a === 0 ? 2 : 3); };
+const short = (x: unknown, deep = 0): string => { if (typeof x === "number") return number(x); if (x === null || x === undefined) return "-"; if (typeof x === "boolean") return x ? "yes" : "no"; if (typeof x !== "object") return String(x); if (Array.isArray(x)) return x.length > 6 || deep ? `${x.length} of them` : x.map((v) => short(v, 1)).join(", "); const o = x as Record<string, unknown>; if ("x" in o && "z" in o) return `${number(o.x as number)}, ${number(o.y as number)}, ${number(o.z as number)}`; return Object.entries(o).slice(0, 6).map(([k, v]) => `${k} ${short(v, 1)}`).join(", "); };
+export const said = (list: List, x: unknown, s?: Shape | null): string => { const t = short(list.said(x)); return s?.unit && typeof x === "number" ? `${t} ${s.unit}` : t; };
+/** The last word of a path, as people write: `floorsMissed` is "floors missed". */
+export const plainly = (path: string): string => { const w = path.split(".").at(-1)!.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ").toLowerCase(); return w[0]!.toUpperCase() + w.slice(1); };
+/** A value as it goes in a command. */
+export const quoted = (x: unknown): string => { const s = typeof x === "object" && x !== null && "x" in x ? `${(x as { x: number }).x},${(x as unknown as { y: number }).y},${(x as unknown as { z: number }).z}` : String(x); return /[\s;"']/.test(s) || !s ? `"${s.replace(/"/g, "'")}"` : s; };
