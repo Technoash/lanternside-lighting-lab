@@ -4,22 +4,23 @@ import { blockOf } from "./blocks.js";
 import { type Index, read, suits, unsqueeze } from "./lists.js";
 import type { Manifest } from "./types.js";
 
+/** What a list could name and none does: never on, so not drawn. */ const UNLISTED = 0x40000000;
 /** Seconds ahead that are looked at, nearest first. */ const AHEAD = [0.5, 1, 2, 3];
 export class Sight {
   private index: Index | null = null; private readonly squares = new Map<string, Map<number, Int32Array> | "coming">();
   /** A tile's blocks, by the number of the block. */ private readonly blocks = new Map<string, Map<number, number>>(); private next = 0;
-  /** Tiles that are no longer as they were when the lists were made. */ private readonly stale = new Set<string>();
+  /** Tiles that are no longer as they were when the lists were made. */ private readonly stale = new Set<string>(); /** Those the lists were made from. */ private readonly made = new Set<string>(); private waiting = false;
   /** Goes up when a square arrives. */ version = 0;
   constructor(private readonly manifest: Pick<Manifest, "protos" | "tiles">, private readonly url: (path: string) => string) {
     void this.open().catch(() => { /* No lists: everything is drawn by distance. */ });
   }
   private async open(): Promise<void> {
     const r = await fetch(this.url("sight/index.json")); if (!r.ok) return; const x = (await r.json()) as Index; if (!suits(x, this.manifest)) return;
-    const hash = new Map(this.manifest.tiles.map((t) => [t.name, t.hash])); for (const [name, h] of x.tiles) if (hash.get(name) !== h) this.stale.add(name); this.index = x;
+    const hash = new Map(this.manifest.tiles.map((t) => [t.name, t.hash])); for (const [name, h] of x.tiles) this.made.add(name); for (const [name, h] of x.tiles) if (hash.get(name) !== h) this.stale.add(name); this.index = x;
   }
   /** A tile that has had something added. */ spoil(tile: string): void { this.stale.add(tile); }
-  /** The number of a block of a tile, if any list names it; a prop's number is below zero. */
-  block(tile: string, no: number): number | undefined { return this.stale.has(tile) ? undefined : this.blocks.get(tile)?.get(no); }
+  /** The number of a block of a tile (a prop's is below zero); undefined where the lists cannot say, and it is drawn. */
+  block(tile: string, no: number): number | undefined { return this.stale.has(tile) || !this.made.has(tile) ? undefined : (this.blocks.get(tile)?.get(no) ?? UNLISTED); }
   static prop(i: number): number { return -i - 1; }
   private square(name: string): Map<number, Int32Array> | null {
     const s = this.squares.get(name); if (s) return s === "coming" ? null : s; const file = this.index!.files[name]; if (!file) return null; this.squares.set(name, "coming");
@@ -35,12 +36,12 @@ export class Sight {
     return null;
   }
   private place(i: number, j: number, k: number): Int32Array | undefined {
-    const { cell, square } = this.index!; return this.square(`${Math.floor((i * cell[0]!) / square)}_${Math.floor((k * cell[2]!) / square)}`)?.get(blockOf(i, j, k));
+    const { cell, square } = this.index!; const name = `${Math.floor((i * cell[0]!) / square)}_${Math.floor((k * cell[2]!) / square)}`, s = this.square(name); if (!s && this.index!.files[name]) this.waiting = true; /* not here yet */ return s?.get(blockOf(i, j, k));
   }
   private joined(x: number, y: number, z: number, into: Set<number>): boolean {
-    const c = this.index!.cell, i = Math.floor(x / c[0]!), j = Math.floor(y / c[1]!), k = Math.floor(z / c[2]!), own = this.place(i, j, k); let all = true;
+    const c = this.index!.cell, i = Math.floor(x / c[0]!), j = Math.floor(y / c[1]!), k = Math.floor(z / c[2]!); this.waiting = false; const own = this.place(i, j, k);
     for (let dy = -1; dy < 2; dy++) for (let dz = -1; dz < 2; dz++) for (let dx = -1; dx < 2; dx++) { const l = this.place(i + dx, j + dy, k + dz); if (l) for (const t of l) into.add(t); }
-    if (!own) all = false; return all;
+    return !!own && !this.waiting;
   }
   /** What can be seen from about here, and from where the eye is going; null where there is no list to go by. */
   from(x: number, y: number, z: number, vx: number, vy: number, vz: number): { now: Set<number>; soon: Set<number> } | null {

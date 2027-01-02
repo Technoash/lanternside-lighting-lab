@@ -13,7 +13,7 @@ const WAYS = {
 const o = await open(world), { g } = o, { town, v } = g, cam = v.camera, realNow = process.hrtime.bigint, sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let clock = performance.now(); performance.now = () => clock;
 const ms = (f) => { const t = realNow(); f(); return Number(realNow() - t) / 1e6; };
-const step = town.cullProps ? (e) => { town.stream(e); town.cullProps(e); } : (e) => town.stream(e);
+const step = (e) => town.stream(e);
 v.camera.updateProjectionMatrix(); const F = new (await import("three")).Frustum(), M = new (await import("three")).Matrix4();
 /** As the card is given it (gpu/worldPass.ts): what the camera faces, and in how many draws. */
 const sent = () => { cam.updateMatrixWorld(true); F.setFromProjectionMatrix(M.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)); const own = new Set([...town.tiles.values()].map((t) => t.group)), r = { tris: 0, draws: 0, building: 0, props: 0 }; const go = (x, tile) => { if (!x.visible) return; if (x.isMesh) { const inst = x.isInstancedMesh, n = inst ? x.count : 1; if (n && (!x.frustumCulled || F.intersectsObject(x))) { const c = x.geometry.index?.count ?? x.geometry.getAttribute("position").count, runs = x.geometry.userData.runs, k = runs ? runs.reduce((s, q) => s + q[1], 0) : c; const t = (k / 3) * n, d = runs ? runs.length : 1; r.tris += t; r.draws += d; if (tile) r.building += t; else if (inst) r.props += t; } } for (const c of x.children) go(c, tile || own.has(x)); }; go(town.root, false); return r; };

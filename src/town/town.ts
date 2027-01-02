@@ -1,3 +1,5 @@
+import { Chooser, LEAVES, runsOf } from "./loading.js";
+import { Sight } from "./sight.js";
 // The streamed town: tiles arrive nearest first, are drawn, traced and collided
 // with, and are given back when they fall out of range.
 import type { Waters } from "./water.js";
@@ -24,12 +26,13 @@ export type Mode = "rays" | "maps";
 interface Loaded { spec: TileSpec; group: THREE.Group; placed: Placed | null; collision: { bvh: MeshBVH; box: THREE.Box3; made: { mat: string; end: number }[]; /** Its clear glass, which light goes through and people do not. */ panes: MeshBVH | null } | null; interiors: THREE.Mesh[]; triangles: number }
 /** What of the town's grows wild out in the country too, near by: trees, then hedges (wayside.ts). */
 const WILD = [/^tree_broadleaf/, /^hedge_.*_length_2_?$/];
-export interface Proto { name: string; /** Where wayside.ts has put more of them. */ wild: { m: THREE.Matrix4; p: THREE.Vector3 }[]; near: Part[]; quant: Built["quant"]; placed: Placed | null; radius: number; sets: { meshes: THREE.InstancedMesh[]; from: number; to: number }[]; at: { m: THREE.Matrix4; p: THREE.Vector3; tile: string }[] }
+export interface Proto { name: string; /** Where wayside.ts has put more of them. */ wild: { m: THREE.Matrix4; p: THREE.Vector3 }[]; near: Part[]; quant: Built["quant"]; placed: Placed | null; /** Its first place in the count of all props, as the lists have them. */ first: number; radius: number; sets: { meshes: THREE.InstancedMesh[]; from: number; to: number }[]; at: { m: THREE.Matrix4; p: THREE.Vector3; tile: string }[] }
 /** Lanternside's tiles, 100 m, lettered from its west edge; another world says its own in its manifest. */
 const GRID = { x0: -400, z0: -400, size: 100, nx: 8, nz: 8 };
 
 /** Tiles held at once: more than any of these towns has. The rays' tables are made to hold the largest so many. */
 const KEPT = 72;
+/** What stands in for a prop that is not in sight: its box, in a few colours. Steps each way. */ const SHADES = 3;
 /** A place on the side of a wall or a railing, and which way it faces. */
 export interface Side { x: number; z: number; nx: number; nz: number }
 export class Town {
@@ -41,7 +44,9 @@ export class Town {
   readonly tiles = new Map<string, Loaded>(); /** Those with something to walk into, in the same order: every ray on the processor goes through them. */ private solid: { c: NonNullable<Loaded["collision"]>; panes: MeshBVH | null }[] = [];
   private counted(): void { this.solid = []; for (const t of this.tiles.values()) if (t.collision) this.solid.push({ c: t.collision, panes: t.collision.panes }); }
   /** Whether a box is further off along one side than a ray is long. */ private static beyond(b: THREE.Box3, o: THREE.Vector3, far: number): boolean { const f = far + 0.01; return b.min.x - o.x > f || o.x - b.max.x > f || b.min.z - o.z > f || o.z - b.max.z > f || b.min.y - o.y > f || o.y - b.max.y > f; }
-  private readonly pending = new Set<string>(); private readonly workers: Worker[]; private next = 0; private readonly waiting = new Map<number, { done: (b: Built[]) => void; fail: (e: Error) => void }>(); private busy = 0;
+  private readonly pending = new Set<string>(); private readonly workers: Worker[]; private readonly waiting = new Map<number, { done: (b: Built[]) => void; fail: (e: Error) => void; worker: number }>(); private busy = 0; /** What each loader has in hand. */ private readonly load_: number[] = []; private ids = 0;
+  /** What is in sight (sight.ts, loading.ts): the lists, what of them is drawn now, and where the eye is going. */ private sight: Sight | null = null; private readonly chosen = new Chooser(); private lists = false; private shown = ""; private readonly was = new THREE.Vector3(1e9); private readonly going = new THREE.Vector3(); private seen = 0;
+  private readonly boxes: THREE.InstancedMesh[] = []; private readonly boxOf = new Map<Proto, number>(); private readonly boxFit = new Map<Proto, THREE.Matrix4>();
   private readonly materials = new Map<string, { rays: THREE.Material; maps: THREE.Material }>(); readonly drawn = new Set<THREE.Mesh>();
   /** Where people can sit. */ readonly places: Place[] = []; protos: Proto[] = []; private readonly extras = new Map<string, ExtraBox[]>();
   mode: Mode = "rays"; rayRadius = 420; drawnTriangles = 0;
@@ -49,7 +54,8 @@ export class Town {
   onChange: (min: number[], max: number[]) => void = () => {};
   constructor(readonly manifest: Manifest, private readonly rays: RayScene, private readonly u: SurfaceUniforms, private readonly glassMaterial: THREE.Material, private readonly anisotropy: number, makeWorker: () => Worker, private readonly folder = "town") {
     this.grid = manifest.grid ?? GRID; for (const [x, y, z, high, face] of manifest.seats ?? []) this.places.push({ x: x!, y: y!, z: z!, high: high!, face: face!, back: true, taken: false, mate: null });
-    this.workers = Array.from({ length: Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 2)) }, () => { const w = makeWorker(); w.onmessage = (e) => { const j = this.waiting.get(e.data.id)!; this.waiting.delete(e.data.id); this.busy--; if (e.data.error) j.fail(new Error(e.data.error)); else j.done(e.data.built); }; w.onerror = (e) => { for (const j of this.waiting.values()) j.fail(new Error(e.message || "a loader script could not start")); this.waiting.clear(); }; return w; });
+    this.workers = Array.from({ length: Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 2)) }, () => { const w = makeWorker(); w.onmessage = (e) => { const j = this.waiting.get(e.data.id)!; this.waiting.delete(e.data.id); this.busy--; this.load_[j.worker]!--; if (e.data.error) j.fail(new Error(e.data.error)); else j.done(e.data.built); }; w.onerror = (e) => { for (const j of this.waiting.values()) j.fail(new Error(e.message || "a loader script could not start")); this.waiting.clear(); this.load_.fill(0); }; return w; });
+    this.load_ = this.workers.map(() => 0); this.sight = new Sight(manifest, (p) => this.url(p));
     this.root.matrixAutoUpdate = false; this.root.add(this.lettering); rays.reserve(needOf(manifest, KEPT + 5 /* and those on their way */));
   }
   private words(g: THREE.BufferGeometry, name: string): void { const pair = this.material("letters"), m = new THREE.Mesh(g, pair[this.mode]); m.userData.pair = pair; m.userData.tile = name; m.matrixAutoUpdate = false; this.drawn.add(m); this.lettering.add(m); }
@@ -59,7 +65,7 @@ export class Town {
     if (out.length) this.words(this.signs.letter(out), "");
   }
   private url(p: string): string { return new URL(`${this.folder}/${p}`, document.baseURI).href; }
-  private ask(r: Omit<Request, "id">): Promise<Built[]> { const id = this.next++; this.busy++; return new Promise((done, fail) => { this.waiting.set(id, { done, fail }); this.workers[id % this.workers.length]!.postMessage({ ...r, id }); }); }
+  private ask(r: Omit<Request, "id">): Promise<Built[]> { const id = this.ids++, worker = this.load_.indexOf(Math.min(...this.load_)); this.busy++; this.load_[worker]!++; return new Promise((done, fail) => { this.waiting.set(id, { done, fail, worker }); this.workers[worker]!.postMessage({ ...r, id }); }); }
 
   material(mat: string): { rays: THREE.Material; maps: THREE.Material } {
     let m = this.materials.get(mat); if (m) return m; const s = specOf(mat), detail = detailTexture(s.detail, this.anisotropy);
@@ -75,7 +81,7 @@ export class Town {
     g.setAttribute("position", new THREE.InterleavedBufferAttribute(u16, 3, 0, true)); const n = p.vertices.length / 16, w = p.shown!;
     g.setAttribute("normal", new THREE.BufferAttribute(w.normal, 4, true)); g.setAttribute("tint", new THREE.BufferAttribute(w.tint, 4, true)); if (w.leafUv) g.setAttribute("leafUv", new THREE.BufferAttribute(w.leafUv, 2));
     g.setIndex(new THREE.BufferAttribute(n < 65536 ? new Uint16Array(p.index) : p.index, 1));
-    g.boundingBox = new THREE.Box3(new THREE.Vector3(...w.min), new THREE.Vector3(...w.max)); g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere()); void q; return g;
+    g.boundingBox = new THREE.Box3(new THREE.Vector3(...w.min), new THREE.Vector3(...w.max)); g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere()); void q; if (p.cut) g.userData.cut = p.cut; return g;
   }
   /** Quantised positions reach world space through the mesh's own matrix; normals must not be stretched by it, so they are pre-scaled there. */
   private mesh(p: Part, q: Built["quant"], pair: { rays: THREE.Material; maps: THREE.Material }): THREE.Mesh {
@@ -95,14 +101,16 @@ export class Town {
     const list = this.manifest.protos, leafy = (p: { name: string }, l: "near" | "far"): { leafy?: "near" | "far" } => (/hedge/.test(p.name) ? {} : { leafy: l }) /* a clipped hedge keeps its flat sides */, reds = this.manifest.relit?.props, own = (i: number): { red?: number } => (reds?.has(i) ? { red: reds.get(i)! } : {}), near = list.map((p, i) => ({ spec: p.near, rays: true, ...leafy(p, "near"), ...own(i) })), far = list.flatMap((p, i) => (p.far ? [{ spec: p.far, rays: false, ...leafy(p, "far"), ...own(i) }] : []));
     const built = await this.ask({ url: this.url(this.manifest.props.file), key: this.manifest.props.hash, packs: [...near, ...far], collide: false }); let f = near.length;
     const traced = built.slice(0, near.length).filter((b) => b.structure), slots = this.rays.placeAll(traced.map((b) => ({ structure: b.structure!, quant: b.quant })), "the town's trees and furniture");
+    let propsBefore = 0;
     list.forEach((spec, i) => {
       { const k = spec.at[0]?.[4] ?? 1, shapes = shapesOf(spec.name, built[i]!.parts, built[i]!.quant, k); for (const [x, y, z, yaw, s] of spec.at) this.solids.add(shapes, spec.near.meshes[0]!.mat, x!, y!, z!, yaw!, s ?? 1); if (/bench/.test(spec.name)) { const seat = seatOf(built[i]!.parts, built[i]!.quant, 1); if (seat) for (const [x, y, z, yaw, s] of spec.at) this.places.push(...placesOf(seat, x!, y!, z!, yaw!, s ?? 1)); } }
       const b = built[i]!, back = spec.far ? built[f++]! : null, at = spec.at.map(([x, y, z, yaw, s]) => ({ m: new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw!), new THREE.Vector3(s, s, s)), p: new THREE.Vector3(x, y, z), tile: this.nameAt(x!, z!) }));
       const radius = Math.hypot(...b.quant.size) * 0.5 * (spec.at[0]?.[4] ?? 1), swap = back ? (spec.swap ?? 55) : 1e9, reach = Math.min(900, 60 + radius * 170); this.stride = Math.min(this.stride, Math.max(1, swap / 4));
       for (const p of b.parts) if (isClearGlass(p.mat)) for (const a of at) { const m = this.mesh(p, b.quant, { rays: this.glassMaterial, maps: this.glassMaterial }); this.drawn.delete(m); m.matrix.premultiply(a.m); m.matrixWorld.copy(m.matrix); this.glass.add(m); }
       const instanced = (q: Built): THREE.InstancedMesh[] => (at.length || WILD.some((w) => w.test(spec.name)) ? q.parts : []).filter((p) => !isClearGlass(p.mat)).map((p) => { const pair = this.material(p.mat), g = this.geometry(p, q.quant), m = new THREE.InstancedMesh(g, pair[this.mode], at.length + (WILD.some((w) => w.test(spec.name)) ? 700 : 0)); m.userData.pair = pair; m.userData.fit = new THREE.Matrix4().makeScale(q.quant.size[0]!, q.quant.size[1]!, q.quant.size[2]!).setPosition(q.quant.min[0]!, q.quant.min[1]!, q.quant.min[2]!); m.frustumCulled = false; m.castShadow = m.receiveShadow = true; const dm = this.depthFor(p.mat); if (dm) m.customDepthMaterial = dm; m.matrixAutoUpdate = false; m.count = 0; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); this.drawn.add(m); this.root.add(m); return m; });
-      this.protos.push({ name: spec.name, wild: [], near: b.parts, quant: b.quant, placed: b.structure ? (slots?.[traced.indexOf(b)] ?? null) : null, radius, at, sets: [{ meshes: instanced(b), from: 0, to: Math.min(swap, reach) }, ...(back ? [{ meshes: instanced(back), from: swap, to: reach }] : [])] });
+      this.protos.push({ name: spec.name, first: (propsBefore += spec.at.length) - spec.at.length, wild: [], near: b.parts, quant: b.quant, placed: b.structure ? (slots?.[traced.indexOf(b)] ?? null) : null, radius, at, sets: [{ meshes: instanced(b), from: 0, to: Math.min(swap, reach) }, ...(back ? [{ meshes: instanced(back), from: swap, to: reach }] : [])] });
     });
+    this.makeBoxes(); this.shown = "";
   }
   /** The land beyond the tiles, to the horizon. */ country: Country | null = null;
   wayside: Wayside | null = null;
@@ -127,25 +135,41 @@ export class Town {
       if (b!.collision) { const c = b!.collision, g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(c.positions, 3)); g.setIndex(new THREE.BufferAttribute(c.index, 1)); const bvh = MeshBVH.deserialize({ roots: c.roots, index: c.index, indirectBuffer: c.order } as never, g, { setIndex: false } as never); const glass = b!.parts.filter((p) => isClearGlass(p.mat) && p.index.length); let panes: MeshBVH | null = null;
         if (glass.length) { const at = new Float32Array(glass.reduce((n, p) => n + p.index.length, 0) * 3); let i = 0; for (const p of glass) { const u = new Uint16Array(p.vertices.buffer, p.vertices.byteOffset); for (const v of p.index) for (let k = 0; k < 3; k++) at[i++] = b!.quant.min[k]! + (u[v * 8 + k]! / 65535) * b!.quant.size[k]!; } const pg = new THREE.BufferGeometry(); pg.setAttribute("position", new THREE.BufferAttribute(at, 3)); panes = new MeshBVH(pg); }
         collision = { bvh, panes, made: c.made, box: new THREE.Box3(new THREE.Vector3(...b!.quant.min), new THREE.Vector3(...b!.quant.min.map((v, k) => v + b!.quant.size[k]!))) }; }
-      this.tiles.set(spec.name, { spec, group, placed, collision, interiors, triangles }); this.counted(); this.root.add(group);
+      if (extra) this.sight?.spoil(spec.name); this.tiles.set(spec.name, { spec, group, placed, collision, interiors, triangles }); this.shown = ""; this.counted(); this.root.add(group);
       this.rays.setStatic(spec.name, [...(placed ? [{ structure: placed, matrix: new THREE.Matrix4() }] : []), ...this.protos.flatMap((p) => (p.placed ? p.at.filter((a) => a.tile === spec.name).map((a) => ({ structure: p.placed!, matrix: a.m })) : []))]);
       this.onChange(b!.quant.min, b!.quant.min.map((v, k) => v + b!.quant.size[k]!));
     } finally { this.pending.delete(spec.name); }
   }
   private drop(name: string): void {
+    this.shown = "";
     const t = this.tiles.get(name); if (!t) return; this.root.remove(t.group); t.group.traverse((o) => { if (o instanceof THREE.Mesh) { this.drawn.delete(o); o.geometry.dispose(); } });
     for (const g of [...this.glass.children]) if (g.userData.tile === name) { this.glass.remove(g); (g as THREE.Mesh).geometry.dispose(); }
     for (const m of this.lettering.children.filter((c) => c.userData.tile === name)) { this.lettering.remove(m); this.drawn.delete(m as THREE.Mesh); (m as THREE.Mesh).geometry.dispose(); } if (t.placed) this.rays.release(t.placed); this.rays.setStatic(name, null); this.tiles.delete(name); this.counted();
   }
   private distance(s: TileSpec, p: THREE.Vector3): number { const dx = Math.max(s.min[0]! - p.x, 0, p.x - s.min[0]! - s.size[0]!), dz = Math.max(s.min[2]! - p.z, 0, p.z - s.min[2]! - s.size[2]!); return Math.hypot(dx, dz); }
   /** Is every tile so near there? */ near_(p: THREE.Vector3, far: number): boolean { return this.manifest.tiles.every((t) => this.distance(t, p) > far || this.tiles.has(t.name)); }
-  /** Ask for what is near, let go of what is far. */
-  stream(eye: THREE.Vector3): void {
+  /** The one call, every frame: ask for what is near or will be, let go of what is far, and choose what is drawn (loading.ts). */
+  stream(eye: THREE.Vector3, seconds = performance.now() / 1000): void {
+    // Which way the eye is going, smoothed over a few frames. A jump is not a way.
+    const dt = seconds - this.seen; this.seen = seconds; if (eye.distanceTo(this.was) > LEAVES) this.going.set(0, 0, 0); else if (dt > 1e-3) this.going.lerp(this.step_.subVectors(eye, this.was).divideScalar(dt), Math.min(1, dt * 4)); this.was.copy(eye);
     // Seen from the air every tile counts, so what has been loaded stays, up to a number; then the furthest goes.
     if (this.tiles.size > KEPT) { let worst = "", most = this.rayRadius + 80; for (const [name, t] of this.tiles) { const d = this.distance(t.spec, eye); if (d > most && !this.pending.has(name)) { most = d; worst = name; } } if (worst) this.drop(worst); }
-    if (this.busy >= this.workers.length + 1) return;
-    let want: TileSpec | null = null, best = 1e9; for (const t of this.manifest.tiles) { const d = this.distance(t, eye); if (d < best && !this.tiles.has(t.name) && !this.pending.has(t.name)) { best = d; want = t; } }
-    if (want && (best < this.rayRadius || (this.busy === 0 && this.tiles.size < KEPT))) void this.load(want).catch((e: Error) => console.error(e));
+    // Tiles by where the eye will be, one to each loader that is free: nothing queues up behind places already passed.
+    const ahead = this.step_.copy(eye).addScaledVector(this.going, 3);
+    while (this.busy < this.workers.length) {
+      let want: TileSpec | null = null, best = 1e9; for (const t of this.manifest.tiles) { const d = Math.min(this.distance(t, eye), this.distance(t, ahead) + 20 /* what is here comes before what will be */); if (d < best && !this.tiles.has(t.name) && !this.pending.has(t.name)) { best = d; want = t; } }
+      if (!want || !(best < this.rayRadius || (this.busy === 0 && this.tiles.size < KEPT))) break; void this.load(want).catch((e: Error) => console.error(e));
+    }
+    this.choose(eye, seconds);
+  }
+  /** What of the loaded tiles' small things and of the props is drawn, for where the eye is. */
+  private choose(eye: THREE.Vector3, seconds: number): void {
+    this.wayside?.step(eye);
+    const seen = this.mode === "rays" ? (this.sight?.from(eye.x, eye.y, eye.z, this.going.x, this.going.y, this.going.z) ?? null) : null; this.lists = !!seen; if (seen) this.chosen.update(seconds, eye.x, eye.y, eye.z, seen.now, seen.soon);
+    // Where there is no list, everything is drawn, as by distance.
+    const now = seen ? `${this.chosen.version}:${this.sight!.version}` : "all";
+    if (now !== this.shown) { this.shown = now; for (const [name, t] of this.tiles) for (const o of t.group.children) { const g = (o as THREE.Mesh).geometry, c = g.userData.cut as Part["cut"]; if (c) g.userData.runs = seen ? runsOf(c, (b) => { const id = this.sight!.block(name, b); return id === undefined || this.chosen.has(id); }) : undefined; } this.at.set(1e9, 1e9, 1e9); }
+    this.cullProps(eye);
   }
   get progress(): [number, number] { return [this.tiles.size, this.manifest.tiles.length]; }
   get idle(): boolean { return this.busy === 0; }
@@ -158,13 +182,24 @@ export class Town {
 
   /** How far the eye may go before forms are chosen again: a quarter of the shortest swap, so a far form is never looked at from beside it. */
   private stride = 4;
-  private readonly at = new THREE.Vector3(1e9); private readonly m = new THREE.Matrix4();
-  /** Which props to draw, and at which detail, for where the eye is. */
-  cullProps(eye: THREE.Vector3): void {
-    this.wayside?.step(eye);
-    for (const t of this.tiles.values()) { const near = this.distance(t.spec, eye) < 70; for (const m of t.interiors) m.visible = near; }
+  private readonly at = new THREE.Vector3(1e9); private readonly step_ = new THREE.Vector3(); private readonly m = new THREE.Matrix4();
+  /** Which props to draw, at which detail, and which only as their boxes. */
+  private cullProps(eye: THREE.Vector3): void {
     if (eye.distanceTo(this.at) < Math.max(this.stride, eye.y * 0.04)) return; this.at.copy(eye); /* From the air a tree is seen from further off: no wall hides it. */ const up = Math.min(1, Math.max(0, (eye.y - 40) / 260)), more = 1 + 3 * up * up * (3 - 2 * up);
-    for (const p of this.protos) for (const s of p.sets) { if (!s.meshes.length) continue; /* a thing all of clear glass is drawn with the glass, not here */ let n = 0; const to = s.to > 55 && p.radius > 0.9 ? s.to * more : s.to, from2 = s.from * s.from, to2 = to * to; for (const a of p.wild.length && s.from === 0 ? [...p.at, ...p.wild] : p.at) { if (n >= s.meshes[0]!.instanceMatrix.count) break; const d = a.p.distanceToSquared(eye); if (d < from2 || d >= ("tile" in a ? to2 : 4e4 /* one far off in the open shows that the plainer shape's crown floats over its trunk */)) continue; for (const mesh of s.meshes) mesh.setMatrixAt(n, this.m.multiplyMatrices(a.m, mesh.userData.fit as THREE.Matrix4)); n++; } for (const mesh of s.meshes) { mesh.count = n; mesh.visible = n > 0; mesh.instanceMatrix.needsUpdate = true; } }
+    for (const m of this.boxes) m.count = 0;
+    for (const p of this.protos) for (const s of p.sets) { if (!s.meshes.length) continue; /* a thing all of clear glass is drawn with the glass, not here */ let n = 0, i = -1; const to = s.to > 55 && p.radius > 0.9 ? s.to * more : s.to, from2 = s.from * s.from, to2 = to * to; for (const a of p.wild.length && s.from === 0 ? [...p.at, ...p.wild] : p.at) { i++; if (n >= s.meshes[0]!.instanceMatrix.count) break; const d = a.p.distanceToSquared(eye); if (d < from2 || d >= ("tile" in a ? to2 : 4e4 /* one far off in the open shows that the plainer shape's crown floats over its trunk */)) continue;
+      if (this.lists && i < p.at.length && !this.chosen.has(Sight.prop(p.first + i))) { this.box(p, a.m); continue; }
+      for (const mesh of s.meshes) mesh.setMatrixAt(n, this.m.multiplyMatrices(a.m, mesh.userData.fit as THREE.Matrix4)); n++; } for (const mesh of s.meshes) { mesh.count = n; mesh.visible = n > 0; mesh.instanceMatrix.needsUpdate = true; } }
+    for (const m of this.boxes) { m.visible = m.count > 0; m.instanceMatrix.needsUpdate = true; }
+  }
+  /** A prop not in sight, as its box: never in sight where the prop was not (scripts/sight.ts). */
+  private box(p: Proto, at: THREE.Matrix4): void { const m = this.boxes[this.boxOf.get(p) ?? -1]; if (!m || m.count >= m.instanceMatrix.count) return; m.setMatrixAt(m.count++, this.m.multiplyMatrices(at, this.boxFit.get(p)!)); }
+  /** One instanced box for each of a few colours, with room for every prop of that colour. */
+  private makeBoxes(): void {
+    const of = new Map<number, Proto[]>();
+    for (const p of this.protos) { let r = 0, g = 0, b = 0, n = 0; for (const part of p.near) { const c = specOf(part.mat).colour; for (let v = 0; v < part.vertices.length; v += 16 * 7, n++) { r += c[0]! * (part.vertices[v + 8]! / 255) ** 2; g += c[1]! * (part.vertices[v + 9]! / 255) ** 2; b += c[2]! * (part.vertices[v + 10]! / 255) ** 2; } } if (!n) continue; const step = (x: number): number => Math.min(SHADES - 1, Math.floor(Math.sqrt(x / n) * SHADES)), key = step(r) * SHADES * SHADES + step(g) * SHADES + step(b); const l = of.get(key); if (l) l.push(p); else of.set(key, [p]);
+      const q = p.quant; this.boxFit.set(p, new THREE.Matrix4().makeScale(q.size[0]!, q.size[1]!, q.size[2]!).setPosition(q.min[0]!, q.min[1]!, q.min[2]!)); }
+    for (const [key, list] of of) { const colour = [Math.floor(key / SHADES / SHADES), Math.floor(key / SHADES) % SHADES, key % SHADES].map((v) => Math.round((255 * (v + 0.5)) / SHADES)), pair = this.material("paint"), mesh = new THREE.InstancedMesh(cube(colour), pair[this.mode], list.reduce((n, p) => n + p.at.length, 0)); mesh.userData.pair = pair; mesh.frustumCulled = false; mesh.matrixAutoUpdate = false; mesh.count = 0; mesh.visible = false; mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); for (const p of list) this.boxOf.set(p, this.boxes.length); this.boxes.push(mesh); this.drawn.add(mesh); this.root.add(mesh); }
   }
   private readonly ray = new THREE.Ray(); private readonly met = new THREE.Vector3();
   /** The nearest thing along a ray, through three-mesh-bvh on the CPU, and the material it is made of (surfaces.ts says what that means underfoot). */
@@ -243,6 +278,12 @@ export class Town {
     // Nor in the shoulder of whoever was left standing there: from that close it is a dark curve over a corner of the picture.
     for (const b of this.bodies) { if (!b.stays || y < b.at.y - 0.1 || y > b.at.y + 2.05) continue; const r = b.r + 0.30, px = o.x - b.at.x, pz = o.z - b.at.z, e = (px * d.x + pz * d.z) / l, c = px * px + pz * pz - r * r, h = e * e - c; if (c <= 0 || h <= 0 || e >= 0) continue; const s = Math.sqrt(h); if (far * l > -e - s && far * l < -e + s) best = Math.min(best, (-e - s) / l); } return best;
   }
+}
+/** A box from 0 to 1 each way, in the town's own form of a mesh, all of one colour (bytes, the square roots of the colour). */
+function cube(colour: number[]): THREE.BufferGeometry {
+  const at = new Uint16Array(24 * 4), normal = new Int8Array(24 * 4), tint = new Uint8Array(24 * 4), index: number[] = [];
+  for (let f = 0; f < 6; f++) { const k = f >> 1, far = f & 1, a = (k + 1) % 3, b = (k + 2) % 3; for (let c = 0; c < 4; c++) { const v = f * 4 + c; at[v * 4 + k] = far * 65535; at[v * 4 + a] = (c === 1 || c === 2 ? 1 : 0) * 65535; at[v * 4 + b] = (c > 1 ? 1 : 0) * 65535; normal[v * 4 + k] = far ? 127 : -127; tint.set(colour, v * 4); } const o = f * 4; index.push(...(far ? [o, o + 1, o + 2, o, o + 2, o + 3] : [o, o + 2, o + 1, o, o + 3, o + 2])); }
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.InterleavedBufferAttribute(new THREE.InterleavedBuffer(at, 4), 3, 0, true)); g.setAttribute("normal", new THREE.BufferAttribute(normal, 4, true)); g.setAttribute("tint", new THREE.BufferAttribute(tint, 4, true)); g.setIndex(index); g.boundingBox = new THREE.Box3(new THREE.Vector3(), new THREE.Vector3(1, 1, 1)); g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere()); return g;
 }
 /** From the middle of somebody walking to the side of a thing. */ const REACH = 0.28; /** The same for legs alone, past the side of a low thing; and how high over the floor that comes. */ const LEGS = 0.17, LOW = 0.7;
 const DOWN = new THREE.Vector3(0, -1, 0), OUT = new THREE.Vector3(), WAY = new THREE.Vector3();

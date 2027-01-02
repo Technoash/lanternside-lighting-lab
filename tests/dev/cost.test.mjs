@@ -82,10 +82,10 @@ test("places are things of the list too", async () => {
 test("left out for a moment, a place's triangles go, and come back", async () => {
   const id = (await ask({ do: "cost", most: 1 })).rows[0].id, was = cost.count(true).get(id).n.triangles, all = drawn();
   const w = window.lab.lab.without(id);
-  g.town.cullProps(g.v.camera.position);
+  g.town.stream(g.v.camera.position);
   const now = cost.count(true).get(id)?.n.triangles ?? 0;
   w.back();
-  g.town.cullProps(g.v.camera.position);
+  g.town.stream(g.v.camera.position);
   assert.ok(now < was * 0.35, `${was} down to ${now}`);
   assert.ok(Math.abs(drawn() - all) < 1, `${all} before, ${drawn()} after`);
 });

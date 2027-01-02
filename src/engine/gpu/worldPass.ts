@@ -15,7 +15,7 @@ import { MARK } from "../../arms/steel.wgsl.js";
 import { isWear, WEAR, WEAR_BLEND, wearRough, wearWgsl } from "./wear.wgsl.js";
 import { GLASS, MATERIAL_FLOATS, worldWgsl } from "./world.wgsl.js";
 /** Matrices rewritten every frame, for whatever is not instanced; the instanced sets follow and stay. */
-const LOOSE = 8192, MATERIALS = 4096;
+/** What the tables start with room for: they grow. */ const LOOSE = 8192, MATERIALS = 4096;
 interface Slot { buffer: GPUBuffer; offset: number }
 /** The same corners with what lies in one buffer bound once: `slots` for each, in the order of `layouts`. */ interface Joined { slots: Slot[]; layouts: GPUVertexBufferLayout[] }
 interface Shape { /** The geometry's own notes. */ user?: Record<string, unknown>; buffers: Slot[]; layouts: GPUVertexBufferLayout[]; /** For the world's own pass, without the leaves' place on their card and with it. */ plain: Joined; whole: Joined; /** Clothes of people in the street, with where each corner is on the cutter's paper. */ sewn: Joined | null; key: string; /** A number for that key. */ id: number; index: GPUBuffer | null; wide: boolean; count: number; /** Which writing of a moving one the card has. */ live?: number }
@@ -26,8 +26,8 @@ type Attribute = THREE.BufferAttribute | THREE.InterleavedBufferAttribute;
 export class WorldPass {
   readonly drawn = { triangles: 0, calls: 0 };
   private readonly device: GPUDevice; private readonly world: Binds; private readonly glassBinds: Binds; private readonly pipelines = new Map<number, { p: GPURenderPipeline; order: number }>(); private readonly keys = new Map<string, number>(); private readonly shapes = new WeakMap<THREE.BufferGeometry, Shape>(); private readonly sewn = new WeakMap<THREE.BufferAttribute, { buffer: GPUBuffer; users: number }>();
-  private matrices: GPUBuffer; private capacity = 65536; private next = LOOSE; private readonly loose = new Float32Array(LOOSE * 16); private used = 0; private readonly sets = new Map<THREE.InstancedMesh, { first: number; version: number }>();
-  private readonly materials: GPUBuffer; private readonly table = new Float32Array(MATERIALS * MATERIAL_FLOATS); private readonly slots = new Map<THREE.Material, number>();
+  private matrices: GPUBuffer; private capacity = 65536; private next = LOOSE; private room = LOOSE; private loose = new Float32Array(LOOSE * 16); private used = 0; private readonly sets = new Map<THREE.InstancedMesh, { first: number; version: number }>();
+  private materials: GPUBuffer; private table = new Float32Array(MATERIALS * MATERIAL_FLOATS); /** Places let go of by materials that are gone, and the highest yet used. */ private readonly free: number[] = []; private high = 0; private readonly slots = new Map<THREE.Material, number>();
   private readonly details: GPUTextureView; private readonly leaf: GPUTextureView; /** What is written on the signs (town/signs.ts). */ private lettersView: GPUTextureView; private readonly rich: GPUSampler; private readonly repeated: GPUSampler; private readonly layerOf: Map<THREE.Texture, number>;
   private readonly frustum = new THREE.Frustum(); private readonly narrow = new THREE.Frustum(); private readonly vp = new THREE.Matrix4(); private readonly schedule: GPUTexture; private readonly scheduleView: GPUTextureView; private scheduleVersion = -1;
   constructor(gpu: Gpu, private readonly frame: GPUBuffer, private readonly scheduleTexture: THREE.DataTexture, /** What keeps rain off (rain.ts). */ private readonly top: GPUBuffer) {
@@ -123,9 +123,11 @@ export class WorldPass {
       primitive: { topology: "triangle-list", frontFace: "cw", cullMode: m.side === THREE.DoubleSide ? "none" : "back" }, depthStencil: { format: "depth32float", depthWriteEnabled: !mark && !worn, depthCompare: "greater-equal", ...(m.polygonOffset && { depthBias: -m.polygonOffsetUnits, depthBiasSlopeScale: -m.polygonOffsetFactor }) } });
     if (worn) this.rubbed.set(p, wearRough(m.roughness)); const made = { p, order: this.pipelines.size }; this.pipelines.set(key, made); return made;
   }
-  private slot(m: THREE.Material): number { let i = this.slots.get(m); if (i === undefined) { i = this.slots.size; if (i >= MATERIALS) throw new Error("more materials than the table holds: raise MATERIALS"); this.slots.set(m, i); } return i; }
+  private slot(m: THREE.Material): number { let i = this.slots.get(m); if (i === undefined) { i = this.free.pop() ?? this.high++; if ((i + 1) * MATERIAL_FLOATS > this.table.length) { const more = new Float32Array(this.table.length * 2); more.set(this.table); this.table = more; this.materials.destroy(); this.materials = this.table_(more.byteLength); } this.slots.set(m, i); const gone = (): void => { m.removeEventListener("dispose", gone); const at = this.slots.get(m); if (at !== undefined) { this.slots.delete(m); this.free.push(at); } }; m.addEventListener("dispose", gone); } return i; }
+  /** Twice the room for what is placed one at a time. Those placed many at a time lie after it, so they move up and are sent again. */
+  private grow(): void { this.room *= 2; const more = new Float32Array(this.room * 16); more.set(this.loose); this.loose = more; this.sets.clear(); this.next = this.room; if (this.room * 2 > this.capacity) { while (this.room * 2 > this.capacity) this.capacity *= 2; this.matrices.destroy(); this.matrices = this.table_(this.capacity * 64); } }
   /** A matrix's place in the table, with its material's number tucked into it. */
-  private put(m: THREE.Matrix4, material: number, a = 0, b = 0): number { const i = this.used++; if (i >= LOOSE) throw new Error("more meshes than the table holds: raise LOOSE"); this.loose.set(m.elements, i * 16); this.loose[i * 16 + 3] = material; this.loose[i * 16 + 7] = a; this.loose[i * 16 + 11] = b; return i; }
+  private put(m: THREE.Matrix4, material: number, a = 0, b = 0): number { const i = this.used++; if (i >= this.room) this.grow(); this.loose.set(m.elements, i * 16); this.loose[i * 16 + 3] = material; this.loose[i * 16 + 7] = a; this.loose[i * 16 + 11] = b; return i; }
   private instanced(mesh: THREE.InstancedMesh, material: number): number {
     const room = mesh.instanceMatrix.count; let s = this.sets.get(mesh); if (!s) { this.sets.set(mesh, (s = { first: this.next, version: -1 })); this.next += room; }
     if (this.next > this.capacity) { while (this.next > this.capacity) this.capacity *= 2; this.matrices.destroy(); this.matrices = this.table_(this.capacity * 64); for (const x of this.sets.values()) x.version = -1; }
@@ -137,8 +139,10 @@ export class WorldPass {
   /** Brushed steel that stands still is in view (stillsteel.wgsl.ts). */ steel = false;
   /** Read the scene: what is in view, and everything the card needs to draw it. */
   gather(scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
+    if (this.used > this.room / 2) this.grow(); /* before it is needed, and not halfway through */
     this.frustum.setFromProjectionMatrix(this.vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)); this.draws.length = 0; this.used = 0; this.steel = false; const seen = this.seen; seen.clear();
-    for (let pass = 0; pass < 2; pass++) { // Twice if the matrices' table had to grow, which empties it.
+    for (let pass = 0; pass < 8; pass++) { // Again if a table of matrices had to grow, which empties it.
+      const room = this.room;
       const capacity = this.capacity;
       scene.traverseVisible((o) => {
         const mesh = o as THREE.Mesh; if (!mesh.isMesh) return; const copies = (mesh as THREE.InstancedMesh).isInstancedMesh ? (mesh as THREE.InstancedMesh).count : 1; if (!copies || (mesh.frustumCulled && !this.frustum.intersectsObject(mesh))) return;
@@ -149,11 +153,11 @@ export class WorldPass {
         // A hedge close by: its leaves stand out from its shape, layer on layer.
         if (f.more === LEAFY && !f.leaf && (copies > 1 || (mesh as THREE.InstancedMesh).isInstancedMesh || this.centre.distanceTo(camera.position) - (mesh.geometry.boundingSphere?.radius ?? 0) * mesh.matrixWorld.getMaxScaleOnAxis() < 34)) for (let k = 1; k <= SHELLS; k++) { const p = this.pipeline(shape, m, false, k); this.add(mesh, shape, slots, p.p, first, copies, false, p.order * 1e6); }
       });
-      if (capacity === this.capacity) break; this.draws.length = 0; this.used = 0;
+      if (capacity === this.capacity && room === this.room) break; this.draws.length = 0; this.used = 0;
     }
     this.draws.sort((a, b) => a.late === b.late ? (a.order < b.order ? -1 : a.order > b.order ? 1 : 0) : a.late ? 1 : -1);
     for (const m of seen) { const i = this.slot(m) * MATERIAL_FLOATS, f = surfaceOf(m), e = m.emissive, k = m.emissiveIntensity; const T = this.table; T[i] = m.color.r; T[i + 1] = m.color.g; T[i + 2] = m.color.b; T[i + 3] = m.roughness; T[i + 4] = e.r * k; T[i + 5] = e.g * k; T[i + 6] = e.b * k; T[i + 7] = f.kind; T[i + 8] = f.detail ? this.layerOf.get(f.detail)! : ((m.userData.slip as number | undefined) ?? 0); T[i + 9] = f.scale; T[i + 10] = f.more; T[i + 11] = this.grassy ? 1 : 0; for (let j = 0; j < 4; j++) T[i + 12 + j] = f.car ? f.car[j]! : 0; }
-    const q = this.device.queue; q.writeBuffer(this.materials, 0, this.table, 0, this.slots.size * MATERIAL_FLOATS);
+    const q = this.device.queue; q.writeBuffer(this.materials, 0, this.table, 0, this.high * MATERIAL_FLOATS);
     if (this.scheduleVersion !== this.scheduleTexture.version) { this.scheduleVersion = this.scheduleTexture.version; const s = this.scheduleTexture.image; q.writeTexture({ texture: this.schedule }, s.data as unknown as Uint8Array<ArrayBuffer>, { bytesPerRow: s.width * 4 }, [s.width, s.height]); }
   }
   /** The see-through panes in view: their draws, gathered after the rest so one upload serves both. */

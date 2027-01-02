@@ -11,7 +11,7 @@ import crypto from "node:crypto"; import fs from "node:fs"; import os from "node
 import * as THREE from "three"; import { MeshoptDecoder } from "meshoptimizer"; import { MeshBVH } from "three-mesh-bvh";
 import { BLOCK, blockAt, blockOf, cut } from "../src/town/blocks.js"; import { type Index, propsOf, squeeze, VERSION, write } from "../src/town/lists.js"; import { isClearGlass, isDecal, specOf } from "../src/town/materials.js"; import type { Manifest, Part } from "../src/town/types.js";
 /** How high an eye may be over a floor: crouched, and a camera behind somebody who jumps. */ const LOW = 0.4, HIGH = 3.4, SQUARE = 64;
-/** Rays from each point, and how many points a place has at most. */ const RAYS = 320, POINTS = 8;
+/** Rays from each point, and how many points a place has at most. */ const RAYS = 640, POINTS = 8;
 const root = path.resolve(process.env.LAB_ROOT ?? process.cwd());
 interface Mesh { at: Float32Array; index: Uint32Array; roots: ArrayBuffer[]; order: Uint32Array; /** The block each triangle is counted to. */ of: Int32Array }
 interface Job { solid: Mesh; thin: Mesh | null; /** Blocks by their place: number, then those of every tile there. */ blocks: { no: Float64Array; from: Uint32Array; list: Uint32Array; count: number }; props: Float32Array; cell: number[]; cells: Float32Array; starts: Uint32Array; next: Int32Array }

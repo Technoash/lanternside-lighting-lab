@@ -42,6 +42,7 @@ vec3 probeLight(vec3 P, vec3 n, float lobe) {
 const TOUCHED = 1e6, NEW = 1e9;
 /** Most probes one frame can take, and the rays each fires. */
 const ROWS = 2048, RAYS = 24;
+/** Points of light traced a second (384 a frame at 60), and the seconds a point waits between traces at that rate, by which `blend` is said. */ const A_SECOND = 23040, BETWEEN = 0.75;
 export const PROBE_RAYS = RAYS;
 // Same ray, same place in the pattern, wherever it is asked for: the tracing pass and the gathering pass both call this.
 const PATTERN = /* glsl */ `
@@ -101,7 +102,7 @@ void main() { ivec2 p = ivec2(gl_FragCoord.xy); o0 = texelFetch(s0, p, 0); o1 = 
 const target = (): THREE.WebGLRenderTarget => new THREE.WebGLRenderTarget(AW, AH, { count: 5, type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
 
 export class ProbeCache {
-  budget = 384; /** How far a probe goes toward what it sees now. */ blend = 0.18;
+  /** Points a second, as a share of what is usual. */ budget = 384; /** How far a probe goes toward what it sees now. */ blend = 0.18;
   /** The sun is moving, or something has just changed. Otherwise the cache is already right, and a third of the rays keep it so. */
   active = true; frozen = false;
   readonly uniforms: Record<string, THREE.IUniform>;
@@ -112,7 +113,8 @@ export class ProbeCache {
   /** `origin` as three sends an ivec3 array: plain numbers in a row. Given vectors it sends zeros and says nothing. */
   private readonly originInts = new Int32Array(RINGS * 3);
   /** Per slot: the grid point stored there, frames since it was traced (NEW: never; TOUCHED: something near it changed), and how much its place matters. */
-  private readonly held = new Int32Array(PER * RINGS * 3); private readonly age = new Float32Array(PER * RINGS).fill(NEW); private readonly weight = new Float32Array(PER * RINGS); private readonly key = new Float32Array(PER * RINGS);
+  private readonly held = new Int32Array(PER * RINGS * 3); private readonly age = new Float32Array(PER * RINGS).fill(NEW); private readonly weight = new Float32Array(PER * RINGS); private readonly key = new Float32Array(PER * RINGS); /** When each was last traced, and how many of its next answers are taken more eagerly. */ private readonly when = new Float64Array(PER * RINGS); private readonly settle = new Uint8Array(PER * RINGS); private last = 0;
+  /** Slots that now stand for another place and have not been traced there: whoever keeps the light empties them. */ readonly cleared: number[] = [];
   private readonly points: THREE.Points[]; private readonly probes: THREE.BufferAttribute[]; private readonly rowOf: THREE.BufferAttribute[]; private readonly scene = new THREE.Scene(); private readonly camera = new THREE.Camera();
   private readonly copyScene = new THREE.Scene(); private readonly traceScene = new THREE.Scene(); private readonly seedFrame = { value: 0 };
   waiting = 0;
@@ -144,7 +146,7 @@ export class ProbeCache {
     const o = this.origin[r]!, h = this.held, [X, Y, Z] = DIM;
     for (let z = 0; z < Z; z++) for (let y = 0; y < Y; y++) for (let x = 0; x < X; x++) {
       const gx = o.x + x, gy = o.y + y, gz = o.z + z, s = r * PER + ((((gz % Z) + Z) % Z) * Y + (((gy % Y) + Y) % Y)) * X + (((gx % X) + X) % X), i = s * 3;
-      if (h[i] !== gx || h[i + 1] !== gy || h[i + 2] !== gz) { h[i] = gx; h[i + 1] = gy; h[i + 2] = gz; this.age[s] = NEW; }
+      if (h[i] !== gx || h[i + 1] !== gy || h[i + 2] !== gz) { h[i] = gx; h[i + 1] = gy; h[i + 2] = gz; this.age[s] = NEW; this.cleared.push(s); }
       const dx = x / X - 0.5, dz = z / Z - 0.5; this.weight[s] = (1.4 - Math.sqrt(dx * dx + dz * dz)) * (r === 0 ? 1.6 : 1);
     }
   }
@@ -154,25 +156,26 @@ export class ProbeCache {
   /** Every probe is out of date: the store they were kept in is not the one about to be read. */
   forget(): void { this.age.fill(NEW); }
   /** Choose this frame's probes: how many, their places in `rowData`, and how far each moves toward its new answer in `rowBlend`. */
-  schedule(eye: THREE.Vector3, frame: number, atOnce = false): number {
-    if (this.frozen) return 0; this.empty = false;
+  schedule(eye: THREE.Vector3, frame: number, atOnce = false, seconds = performance.now() / 1000): number {
+    if (this.frozen) return 0; this.empty = false; this.cleared.length = 0; const dt = Math.min(0.1, Math.max(1 / 240, this.last ? seconds - this.last : 1 / 60)); this.last = seconds;
     for (let r = 0; r < RINGS; r++) {
       const sp = SPACING[r]!, o = this.origin[r]!, x = Math.round(eye.x / sp - DIM[0] / 2), y = Math.max(r === 0 ? -1e6 : Math.floor(-6 / sp), Math.round(eye.y / sp - DIM[1] * 0.4)), z = Math.round(eye.z / sp - DIM[2] / 2);
       if (r === 0 && atOnce && Math.max(Math.abs(o.x - x), Math.abs(o.y - y), Math.abs(o.z - z)) > 6) this.startAfresh(); if (o.x !== x || o.y !== y || o.z !== z) { o.set(x, y, z); this.originInts.set([x, y, z], r * 3); this.place(r); }
     }
     const go = atOnce ? this.rush.shift() : 0; if (go) {
       this.empty = this.rush.length === 7; const { held, rowData, rowBlend } = this, n = this.age.length; for (let s = 0; s < n; s++) { rowData[s * 4] = held[s * 3]!; rowData[s * 4 + 1] = held[s * 3 + 1]!; rowData[s * 4 + 2] = held[s * 3 + 2]!; rowData[s * 4 + 3] = (s / PER) | 0; rowBlend[s] = go; }
-      this.age.fill(0); this.waiting = 0; this.seedFrame.value = frame % 65536; return n;
+      this.age.fill(0); this.when.fill(seconds); this.settle.fill(0); this.cleared.length = 0; this.waiting = 0; this.seedFrame.value = frame % 65536; return n;
     }
     // The most overdue first, found by counting into bins (a full sort of 17,280 every frame cost more than some whole passes).
     const { age, weight, key, counts, held } = this, n = age.length; let waiting = 0; counts.fill(0);
-    for (let s = 0; s < n; s++) { const a = age[s]! + 1; age[s] = a; const due = a >= TOUCHED; if (due) waiting++; const k = due ? 1e7 : a * weight[s]!; key[s] = k; if (k > 12) counts[k >= TOUCHED ? 63 : Math.min(62, (k * 0.25) | 0)]!++; }
-    this.waiting = waiting; const budget = Math.min(ROWS, waiting > 4000 ? this.budget * 3 : this.active || waiting > 0 ? this.budget : Math.ceil(this.budget / 3));
+    for (let s = 0; s < n; s++) { const a = age[s]! + dt * 60 /* in sixtieths of a second */; age[s] = a; const due = a >= TOUCHED; if (due) waiting++; const k = due ? 1e7 : a * weight[s]!; key[s] = k; if (k > 12) counts[k >= TOUCHED ? 63 : Math.min(62, (k * 0.25) | 0)]!++; }
+    this.waiting = waiting; const per = A_SECOND * (this.budget / 384) * dt, budget = Math.min(ROWS, Math.ceil(waiting > 4000 ? per * 3 : this.active || waiting > 0 ? per : per / 3));
     let bin = 63, sum = counts[63]!; while (bin > 0 && sum < budget) sum += counts[--bin]!;
     const floor = bin === 63 ? TOUCHED : Math.max(12, bin * 4); let total = 0, fresh = 0, old = 0;
     for (let i = 0, s = (frame * 7919) % n; i < n && total < budget; i++, s = s + 1 === n ? 0 : s + 1) {
       if (key[s]! <= floor && !(bin === 63 && key[s]! >= floor)) continue; const w = age[s]! >= NEW ? 0 : 1, at = w ? old++ : fresh++, r = (s / PER) | 0, x = held[s * 3]!, y = held[s * 3 + 1]!, z = held[s * 3 + 2]!;
-      this.probes[w]!.setXYZW(at, x, y, z, r); this.rowOf[w]!.setX(at, total); const t = total * 4; this.rowData[t] = x; this.rowData[t + 1] = y; this.rowData[t + 2] = z; this.rowData[t + 3] = r; this.rowBlend[total] = w ? this.blend : 1; age[s] = 0; total++;
+      this.probes[w]!.setXYZW(at, x, y, z, r); this.rowOf[w]!.setX(at, total); const t = total * 4; this.rowData[t] = x; this.rowData[t + 1] = y; this.rowData[t + 2] = z; this.rowData[t + 3] = r; /* One seen for the first time is taken as it is; one just touched takes a half, a third, a quarter, and settles at once; the rest by how long they have waited. */ if (!w) this.settle[s] = 3; else if (age[s]! >= TOUCHED) this.settle[s] = 3;
+      const again = this.settle[s]!; let take = 1; if (w) { take = 1 - Math.pow(1 - this.blend, Math.min(8, (seconds - this.when[s]!) / BETWEEN)); if (again) { take = Math.max(take, 1 / (5 - again)); this.settle[s] = again - 1; } } this.rowBlend[total] = take; this.when[s] = seconds; if (!w) { const c = this.cleared.indexOf(s); if (c >= 0) this.cleared.splice(c, 1); } age[s] = 0; total++;
     }
     this.fresh = fresh; this.old = old; this.seedFrame.value = frame % 65536; return total;
   }

@@ -320,7 +320,9 @@ fn probeRing(P: vec3f) -> i32 {
   return -1;
 }
 fn probeLight(P: vec3f, n: vec3f, lobe: f32) -> vec3f {
-  let ring = probeRing(P); if (ring < 0) { return skyRadiance(normalize(n + vec3f(0.0, 0.6, 0.0))) * 0.6; }
+  let first = probeRing(P); if (first < 0) { return skyRadiance(normalize(n + vec3f(0.0, 0.6, 0.0))) * 0.6; }
+  // A grid with nothing to say here (its points not yet traced) leaves it to the next wider one.
+  for (var ring = first; ring < ${SPACING.length}; ring++) {
   let s = probeSpacing(ring); let g = P / s; let b = vec3i(floor(g)); let f = g - vec3f(b); var sum = vec3f(0.0); var total = 0.0;
   for (var i = 0; i < 8; i++) {
     let o = vec3i(i & 1, (i >> 1u) & 1, i >> 2u); let c = b + o; let at = probeSlot(c, ring); let c0 = halves(probes[at]); if (c0.a < 0.02) { continue; }
@@ -331,18 +333,22 @@ fn probeLight(P: vec3f, n: vec3f, lobe: f32) -> vec3f {
     let L = c0.rgb + lobe * vec3f(dot(halves(probes[at + 1u]).xyz, n), dot(halves(probes[at + 2u]).xyz, n), dot(halves(probes[at + 3u]).xyz, n));
     sum += max(L, vec3f(0.0)) * w; total += w;
   }
-  if (total > 1e-5) { return sum / total; } return vec3f(0.0);
+  if (total > 1e-5) { return sum / total; } }
+  return vec3f(0.0);
 }
 /** The same for air, which faces no way: probeLight(P, up, 0), without reading what only a surface asks for. */
 fn probeAir(P: vec3f) -> vec3f {
-  let ring = probeRing(P); if (ring < 0) { return skyRadiance(vec3f(0.0, 1.0, 0.0)) * 0.6; }
+  let first = probeRing(P); if (first < 0) { return skyRadiance(vec3f(0.0, 1.0, 0.0)) * 0.6; }
+  // A grid with nothing to say here (its points not yet traced) leaves it to the next wider one.
+  for (var ring = first; ring < ${SPACING.length}; ring++) {
   let s = probeSpacing(ring); let g = P / s; let b = vec3i(floor(g)); let f = g - vec3f(b); var sum = vec3f(0.0); var total = 0.0;
   for (var i = 0; i < 8; i++) {
     let o = vec3i(i & 1, (i >> 1u) & 1, i >> 2u); let c = b + o; let at = probeSlot(c, ring); let c0 = halves(probes[at]); if (c0.a < 0.02) { continue; }
     let w3 = mix(1.0 - f, f, vec3f(o)); let to = P - vec3f(c) * s; let d = length(to); let r = halves(probes[at + 4u]); let sees = max(0.15 * s, r.x + dot(r.yzw, to / max(d, 1e-3)));
     let w = w3.x * w3.y * w3.z * c0.a * max(0.002, 1.0 - smoothstep(0.8, 1.6, d / sees)) * (0.2 + max(0.0, 0.4 - to.y / max(d, 1e-3))); sum += max(c0.rgb, vec3f(0.0)) * w; total += w;
   }
-  if (total > 1e-5) { return sum / total; } return vec3f(0.0);
+  if (total > 1e-5) { return sum / total; } }
+  return vec3f(0.0);
 }`;
 /** Needs \`lightTable\` and \`lightGrid\`. */
 export const LIGHTS_WGSL = /* wgsl */ `
