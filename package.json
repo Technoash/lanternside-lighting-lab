@@ -12,6 +12,7 @@
     "test:tracks": "node --experimental-strip-types --test tests/tracks.test.ts",
     "test:haze": "node --experimental-strip-types --test tests/haze.test.ts",
     "test:surfaces": "node --experimental-strip-types --test tests/surfaces.test.ts",
+    "sight": "esbuild scripts/sight.ts --bundle --platform=node --format=esm --packages=external --log-level=error --outfile=node_modules/.cache/sight.mjs && node --max-old-space-size=8000 node_modules/.cache/sight.mjs",
     "keys": "node --experimental-strip-types scripts/keys-doc.mjs",
     "test:keys": "node --experimental-strip-types scripts/keys-doc.mjs --check && esbuild tests/keys.test.ts --bundle --platform=node --format=esm --packages=external --log-level=error --outfile=node_modules/.cache/keys.test.mjs && node node_modules/.cache/keys.test.mjs",
     "test:input": "esbuild tests/input.test.ts --bundle --platform=node --format=esm --packages=external --log-level=error --outfile=node_modules/.cache/input.test.mjs && node node_modules/.cache/input.test.mjs",
