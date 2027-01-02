@@ -14,6 +14,7 @@ The sample town that comes with the lab uses the first two parts. The third part
 | What | How far |
 |---|---|
 | Sun, lamps, bounced light and reflections traced as the frame is drawn, nothing baked | seen, thirty stored moments checked |
+| Only what can be seen is drawn, from lists made beforehand; tiles asked for ahead of the eye; light by the second | tested, shaders compile, not seen |
 | The hour runs, clouds come and go, rain wets streets, cars, glass and people | seen |
 | Rooms by day: the eye opens to the room it is in, and a bright window keeps its shapes | seen |
 | Mirrors: silvered glass, sharper than polished metal | seen |

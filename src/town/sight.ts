@@ -9,7 +9,7 @@ import type { Manifest } from "./types.js";
 export class Sight {
   private index: Index | null = null; private readonly squares = new Map<string, Map<number, Int32Array> | "coming">();
   /** A tile's blocks, by the number of the block. */ private readonly blocks = new Map<string, Map<number, number>>(); private next = 0;
-  /** Tiles that are no longer as they were when the lists were made. */ private readonly stale = new Set<string>(); /** Those the lists were made from. */ private readonly made = new Set<string>(); private waiting = false;
+  /** Tiles that are no longer as they were when the lists were made. */ private readonly stale = new Set<string>(); /** Those the lists were made from. */ private readonly made = new Set<string>(); private waiting = false; /** The last answer, and what it was for. */ private key = ""; private answer: { now: Set<number>; soon: Set<number> } | null = null;
   /** Goes up when a square arrives. */ version = 0;
   constructor(private readonly manifest: Pick<Manifest, "protos" | "tiles">, private readonly url: (path: string) => string) {
     void this.open().catch(() => { /* No lists: everything is drawn by distance. */ });
@@ -18,6 +18,7 @@ export class Sight {
     const r = await fetch(this.url("sight/index.json")); if (!r.ok) return; const x = (await r.json()) as Index; if (!suits(x, this.manifest)) return;
     const hash = new Map(this.manifest.tiles.map((t) => [t.name, t.hash])); for (const [name, h] of x.tiles) this.made.add(name); for (const [name, h] of x.tiles) if (hash.get(name) !== h) this.stale.add(name); this.index = x;
   }
+  /** How many tiles are not as the lists were made from. */ get spoilt(): number { return this.stale.size; }
   /** A tile that has had something added. */ spoil(tile: string): void { this.stale.add(tile); }
   /** The number of a block of a tile (a prop's is below zero); undefined where the lists cannot say, and it is drawn. */
   block(tile: string, no: number): number | undefined { return this.stale.has(tile) || !this.made.has(tile) ? undefined : (this.blocks.get(tile)?.get(no) ?? UNLISTED); }
@@ -45,8 +46,11 @@ export class Sight {
   }
   /** What can be seen from about here, and from where the eye is going; null where there is no list to go by. */
   from(x: number, y: number, z: number, vx: number, vy: number, vz: number): { now: Set<number>; soon: Set<number> } | null {
-    if (!this.index) return null; const now = new Set<number>(), soon = new Set<number>(); if (!this.joined(x, y, z, now)) return null;
-    if (Math.hypot(vx, vy, vz) > 0.5) for (const t of AHEAD) this.joined(x + vx * t, y + vy * t, z + vz * t, soon);
-    return { now, soon };
+    if (!this.index) return null;
+    // The same places give the same answer, until a square arrives or a tile is spoilt.
+    const c = this.index.cell, moving = Math.hypot(vx, vy, vz) > 0.5, at = (t: number): string => `${Math.floor((x + vx * t) / c[0]!)},${Math.floor((y + vy * t) / c[1]!)},${Math.floor((z + vz * t) / c[2]!)}`, key = `${this.version};${this.stale.size};${at(0)};${moving ? AHEAD.map(at).join(";") : ""}`;
+    if (key === this.key) return this.answer; this.key = key; this.answer = null; const now = new Set<number>(), soon = new Set<number>(); if (!this.joined(x, y, z, now)) return null;
+    if (moving) for (const t of AHEAD) this.joined(x + vx * t, y + vy * t, z + vz * t, soon);
+    return (this.answer = { now, soon });
   }
 }

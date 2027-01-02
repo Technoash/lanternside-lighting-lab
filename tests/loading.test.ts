@@ -5,7 +5,7 @@ test("cut keeps every triangle, and the runs of all blocks are the whole list", 
   const vertices = new Uint8Array(16 * 12), u = new Uint16Array(vertices.buffer), at = [[0, 0], [60000, 0], [0, 60000], [100, 100], [200, 100], [100, 200], [40000, 40000], [40100, 40000], [40000, 40100], [300, 300], [400, 300], [300, 400]];
   at.forEach(([x, z], v) => { u[v * 8] = x!; u[v * 8 + 2] = z!; }); const p: Part = { mat: "brick", layer: "shell", vertices, index: Uint32Array.from({ length: 12 }, (_, i) => i) };
   const c = cut(p, { min: [0, 0, 0], size: [20, 3, 20] }); assert.deepEqual([...p.index].sort((a, b) => a - b), Array.from({ length: 12 }, (_, i) => i)); assert.equal(c.plain, 3);
-  assert.deepEqual(runsOf(c, () => true), [[0, 12]]); assert.deepEqual(runsOf(c, () => false), [[0, 3]]); assert.equal(runsOf(c, (b) => b === blockAt(0, 0, 0)).reduce((n, r) => n + r[1], 0), 9);
+  assert.deepEqual(runsOf(c, () => true, 0), [[0, 12]]); assert.deepEqual(runsOf(c, () => false, 0), [[0, 3]]); assert.equal(runsOf(c, (i) => c.blocks[i] === blockAt(0, 0, 0), 0).reduce((n, r) => n + r[1], 0), 9);
 });
 test("the lists read back as written, squeezed too", async () => {
   const l: Listed = { tile: Uint16Array.of(0, 1, 1), block: Float64Array.of(5e11, 5e11 + 3, 7), prop: Uint32Array.of(2, 9000), cells: Int32Array.of(-3, 0, 4, -2, 0, 4, -2, 1, 4), start: Uint32Array.of(0, 3, 5, 5), things: Uint32Array.of(0, 1, 4, 1, 3) };

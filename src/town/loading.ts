@@ -20,9 +20,10 @@ export class Chooser {
   }
 }
 
+/** Corners left out between two runs for which it is not worth a draw of its own: they are drawn with them. */ export const GAP = 600;
 /** The runs of a cut mesh's list of corners that are drawn: what is large, then each block that `shows`, runs that touch made one. */
-export function runsOf(c: { plain: number; blocks: Float64Array; ends: Uint32Array }, shows: (block: number) => boolean): [number, number][] {
+export function runsOf(c: { plain: number; blocks: Float64Array; ends: Uint32Array }, shows: (i: number) => boolean, gap = GAP): [number, number][] {
   const out: [number, number][] = c.plain ? [[0, c.plain]] : []; let from = c.plain;
-  c.blocks.forEach((b, i) => { const to = c.ends[i]!; if (shows(b)) { const l = out.at(-1); if (l && l[0] + l[1] === from) l[1] += to - from; else out.push([from, to - from]); } from = to; });
+  c.ends.forEach((to, i) => { if (shows(i)) { const l = out.at(-1); if (l && from - (l[0] + l[1]) <= gap) l[1] = to - l[0]; else out.push([from, to - from]); } from = to; });
   return out;
 }

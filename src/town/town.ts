@@ -168,7 +168,7 @@ export class Town {
     const seen = this.mode === "rays" ? (this.sight?.from(eye.x, eye.y, eye.z, this.going.x, this.going.y, this.going.z) ?? null) : null; this.lists = !!seen; if (seen) this.chosen.update(seconds, eye.x, eye.y, eye.z, seen.now, seen.soon);
     // Where there is no list, everything is drawn, as by distance.
     const now = seen ? `${this.chosen.version}:${this.sight!.version}` : "all";
-    if (now !== this.shown) { this.shown = now; for (const [name, t] of this.tiles) for (const o of t.group.children) { const g = (o as THREE.Mesh).geometry, c = g.userData.cut as Part["cut"]; if (c) g.userData.runs = seen ? runsOf(c, (b) => { const id = this.sight!.block(name, b); return id === undefined || this.chosen.has(id); }) : undefined; } this.at.set(1e9, 1e9, 1e9); }
+    if (now !== this.shown) { this.shown = now; for (const [name, t] of this.tiles) for (const o of t.group.children) { const g = (o as THREE.Mesh).geometry, c = g.userData.cut as Part["cut"]; if (!c) continue; if (!seen) { g.userData.runs = undefined; continue; } /* The blocks' numbers in the lists, looked up once for each state of them. */ const key = `${this.sight!.version}:${this.sight!.spoilt}`; if (g.userData.ids?.key !== key) g.userData.ids = { key, ids: Array.from(c.blocks, (b) => this.sight!.block(name, b)) }; const ids = (g.userData.ids as { ids: (number | undefined)[] }).ids; g.userData.runs = runsOf(c, (i) => ids[i] === undefined || this.chosen.has(ids[i]!)); } this.at.set(1e9, 1e9, 1e9); }
     this.cullProps(eye);
   }
   get progress(): [number, number] { return [this.tiles.size, this.manifest.tiles.length]; }
