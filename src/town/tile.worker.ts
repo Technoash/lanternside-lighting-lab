@@ -5,7 +5,7 @@ import { MeshoptDecoder } from "meshoptimizer";
 import { buildStructure, pack565, type Quant, type Structure } from "../engine/rays/format.js";
 import { hemmed, hems, type Hem } from "./hems.js";
 import { feathered, leafOut, regrow, squared, thinned } from "./leaves.js";
-import { relight, reprop } from "./roomlamps.js";
+import { paint, relight, repaint, reprop } from "./roomlamps.js";
 import { CLASS, isClearGlass, isDecal, isWorn, specOf } from "./materials.js";
 import { GOODS } from "../engine/gpu/goods.js";
 import { GOODS_LIT, GOODS_PRINT, LIT_DATA, SIGN_LIT } from "../engine/gpu/goods.wgsl.js";
@@ -79,7 +79,7 @@ function traceable(parts: Part[], leafy: boolean): { positions: Uint16Array; str
       const raw = s.class === CLASS.glow || s.class === CLASS.window;
       const shop = s.more === GOODS_PRINT || s.more === GOODS_LIT ? GOODS[p.vertices[o + 2]!] : undefined;
       attributes[ib + t] = shop ? pack565(shop[1], shop[2], shop[3]) : raw ? pack565(...s.colour) : pack565(s.colour[0] * r * r, s.colour[1] * g * g, s.colour[2] * b * b);
-      attributes[ib + t + 1] = s.class;
+      attributes[ib + t + 1] = s.class | (s.class === CLASS.glow ? p.vertices[o + 3]! << 3 : 0) /* its hue, above the class: the rays read both */;
       // A leaf: that it is one (2: one of the thinned), and not a strand of hair. Glow: its random and its kind. Window: its random and its building's occupancy.
       attributes[ib + t + 2] = raw ? (p.vertices[o]! << 8) | p.vertices[o + (s.class === CLASS.glow ? 2 : 1)]! : s.class === CLASS.leaf ? (p.thin ? 2 : 1) : s.more === GOODS_LIT || s.more === SIGN_LIT ? LIT_DATA : s.class === CLASS.plain && p.layer === "interior" ? INSIDE : 0;
       const corners = s.class === CLASS.leaf ? squared(p, t) : [p.index[t]!, p.index[t + 1]!, p.index[t + 2]!]; for (let c = 0; c < 3; c++) index[ib + t + c] = corners[c]! + vb;
@@ -92,6 +92,7 @@ function traceable(parts: Part[], leafy: boolean): { positions: Uint16Array; str
 function unpacked(p: Part): NonNullable<Part["shown"]> {
   const n = p.vertices.length / STRIDE, normal = new Int8Array(n * 4), tint = new Uint8Array(n * 4), s = new Int8Array(p.vertices.buffer), u = new Uint16Array(p.vertices.buffer), i16 = new Int16Array(p.vertices.buffer), min = [1, 1, 1], max = [0, 0, 0];
   for (let v = 0; v < n; v++) { let x = s[v * 16 + 6]! / 127, y = s[v * 16 + 7]! / 127; const z = 1 - Math.abs(x) - Math.abs(y); if (z < 0) [x, y] = [(1 - Math.abs(y)) * (x >= 0 ? 1 : -1), (1 - Math.abs(x)) * (y >= 0 ? 1 : -1)]; const l = Math.hypot(x, y, z) || 1; normal[v * 4] = (x / l) * 127; normal[v * 4 + 1] = (y / l) * 127; normal[v * 4 + 2] = (z / l) * 127; for (let k = 0; k < 3; k++) { tint[v * 4 + k] = p.vertices[v * 16 + 8 + k]!; const q = u[v * 8 + k]! / 65535; if (q < min[k]!) min[k] = q; if (q > max[k]!) max[k] = q; } }
+  if (p.mat === "glow") for (let v = 0; v < n; v++) tint[v * 4 + 3] = p.vertices[v * 16 + 11]!; /* its hue */
   if (isWorn(p.mat)) for (let v = 0; v < n; v++) tint[v * 4 + 3] = p.vertices[v * 16 + 11]!; // how strong it is there: read for nothing else
   let leafUv: Float32Array | null = null; if (specOf(p.mat).class === CLASS.leaf) { leafUv = new Float32Array(n * 2); for (let v = 0; v < n; v++) { leafUv[v * 2] = i16[v * 8 + 6]! / 1024; leafUv[v * 2 + 1] = i16[v * 8 + 7]! / 1024; } }
   return { normal, tint, leafUv, min, max };
@@ -100,16 +101,16 @@ function unpacked(p: Part): NonNullable<Part["shown"]> {
 const told = (lamps: Request["lamps"], reds: number[]): string => { if (!lamps?.length && !reds.some(Boolean)) return ""; let h = 7; for (const l of [...(lamps ?? []), reds]) for (const v of l) h = (Math.imul(h, 31) + Math.round(v * 100)) | 0; return `:lamps${h >>> 0}`; };
 type Kept = { structure: Structure; roots: ArrayBuffer[]; order: Uint32Array; hems: Hem[] };
 self.onmessage = async (e: MessageEvent<Request>) => {
-  const { id, url, key, packs, extra, collide, ends, cell, closed, lamps } = e.data;
+  const { id, url, key, packs, extra, collide, ends, cell, closed, lamps, hues } = e.data;
   try {
     await MeshoptDecoder.ready;
     const res = await fetch(url); if (!res.ok) throw new Error(`${url}: ${res.status}`);
     const bytes = new Uint8Array(await res.arrayBuffer());
-    const cacheKey = `${FORMAT}:${key}:${extra ? JSON.stringify(extra) : ""}${told(lamps, packs.map((p) => p.red ?? 0))}`;
+    const cacheKey = `${FORMAT}:${key}:${extra ? JSON.stringify(extra) : ""}${told(lamps, packs.map((p) => p.red ?? 0))}${told(hues, packs.map((p) => p.hue ?? 0))}`;
     const kept = packs.length ? await cacheGet<(Kept | null)[]>(cacheKey) : undefined;
     const keep: (Kept | null)[] = [], out: Built[] = [];
-    packs.forEach(({ spec, rays, leafy, red }, k) => {
-      const parts = decode(bytes, spec, closed); if (lamps) relight(parts, spec, lamps); if (red !== undefined) reprop(parts, red); if (ends) drowned(parts, spec, ends);
+    packs.forEach(({ spec, rays, leafy, red, hue }, k) => {
+      const parts = decode(bytes, spec, closed); if (lamps) relight(parts, spec, lamps); if (red !== undefined) reprop(parts, red); paint(parts, spec, hues ?? []); if (hue) repaint(parts, hue); if (ends) drowned(parts, spec, ends);
       // Before anything else is made of it, and only for the town itself: a prop has no ground.
       const sewn = collide && rays && !closed ? (kept?.[k]?.hems ?? hems(parts, spec, cell)) : []; hemmed(parts, sewn);
       const own = extra?.length ? addBoxes(parts, spec, extra) : { min: spec.min, size: spec.size }, quant = leafy ? (feathered(parts, own), leafOut(parts, own, leafy === "far")) : own;

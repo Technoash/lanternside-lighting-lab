@@ -7,6 +7,8 @@
     "check": "tsc --noEmit",
     "lab": "node tools/lab/lab.mjs",
     "build": "vite build",
+    "surfaces:colour": "esbuild tools/surface-colours.ts --bundle --platform=node --format=esm --packages=external --log-level=error --outfile=node_modules/.cache/surface-colours.mjs && node node_modules/.cache/surface-colours.mjs",
+    "test:hues": "esbuild tests/hues.test.ts --bundle --platform=node --format=esm --packages=external --log-level=error --outfile=node_modules/.cache/hues.test.mjs && node node_modules/.cache/hues.test.mjs",
     "test:dev": "node --enable-source-maps --test --test-concurrency=1 \"tests/dev/*.test.mjs\"",
     "test:pace": "node --enable-source-maps --test --test-concurrency=1 \"tests/pace/*.test.mjs\"",
     "test:tracks": "node --experimental-strip-types --test tests/tracks.test.ts",

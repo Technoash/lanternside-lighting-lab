@@ -1,3 +1,4 @@
+import { hueOf } from "../engine/lighting/lamps.js";
 // The streamed town: tiles arrive nearest first, are drawn, traced and collided
 // with, and are given back when they fall out of range.
 import type { Waters } from "./water.js";
@@ -92,7 +93,7 @@ export class Town {
 
   async loadProps(): Promise<void> {
     this.plates();
-    const list = this.manifest.protos, leafy = (p: { name: string }, l: "near" | "far"): { leafy?: "near" | "far" } => (/hedge/.test(p.name) ? {} : { leafy: l }) /* a clipped hedge keeps its flat sides */, reds = this.manifest.relit?.props, own = (i: number): { red?: number } => (reds?.has(i) ? { red: reds.get(i)! } : {}), near = list.map((p, i) => ({ spec: p.near, rays: true, ...leafy(p, "near"), ...own(i) })), far = list.flatMap((p, i) => (p.far ? [{ spec: p.far, rays: false, ...leafy(p, "far"), ...own(i) }] : []));
+    const list = this.manifest.protos, leafy = (p: { name: string }, l: "near" | "far"): { leafy?: "near" | "far" } => (/hedge/.test(p.name) ? {} : { leafy: l }) /* a clipped hedge keeps its flat sides */, reds = this.manifest.relit?.props, lit = this.propHues(list), own = (i: number): { red?: number; hue?: number } => ({ ...(reds?.has(i) ? { red: reds.get(i)! } : {}), ...(lit.has(i) ? { hue: lit.get(i)! } : {}) }), near = list.map((p, i) => ({ spec: p.near, rays: true, ...leafy(p, "near"), ...own(i) })), far = list.flatMap((p, i) => (p.far ? [{ spec: p.far, rays: false, ...leafy(p, "far"), ...own(i) }] : []));
     const built = await this.ask({ url: this.url(this.manifest.props.file), key: this.manifest.props.hash, packs: [...near, ...far], collide: false }); let f = near.length;
     const traced = built.slice(0, near.length).filter((b) => b.structure), slots = this.rays.placeAll(traced.map((b) => ({ structure: b.structure!, quant: b.quant })), "the town's trees and furniture");
     list.forEach((spec, i) => {
@@ -113,11 +114,17 @@ export class Town {
     this.wayside = new Wayside(c, (m) => this.material(m), this.rays, () => WILD.map((w) => this.protos.filter((p) => w.test(p.name) && p.placed)) as [Proto[], Proto[]], () => this.at.set(1e9, 1e9, 1e9)); for (const m of this.wayside.meshes) { this.drawn.add(m); this.root.add(m); }
   }
 
+  /** A lamp that is a prop is one shape wherever it stands, so all of that make take the hue of the first of its lamps to have one. */ private propHues(list: { name: string; at: number[][] }[]): Map<number, number> {
+    const hued = this.manifest.lamps.filter((l) => l.hue), out = new Map<number, number>(); if (hued.length) list.forEach((p, i) => { if (!/lamp/.test(p.name)) return; for (const at of p.at) { const l = hued.find((q) => Math.hypot(q.at[0]! - at[0]!, q.at[2]! - at[2]!) < 0.8 && Math.abs(q.at[1]! - at[1]!) < 3.2); if (l) { out.set(i, hueOf(l.hue)); break; } } }); return out;
+  }
+  /** Those of a tile that have a hue. */ private huesIn(s: TileSpec): { hues?: [number, number, number, number, number][] } {
+    const l = this.manifest.lamps.filter((q) => q.hue && [0, 1, 2].every((k) => q.at[k]! > s.min[k]! - 2 && q.at[k]! < s.min[k]! + s.size[k]! + 2)); return l.length ? { hues: l.map((q) => [q.at[0]!, q.at[1]!, q.at[2]!, Math.round(q.c[2]! * 255), hueOf(q.hue)]) } : {};
+  }
   /** Those of a tile whose number its rooms decide. */ private lampsIn(s: TileSpec): { lamps?: [number, number, number, number, number][] } { const l = this.manifest.relit?.moved.filter((q) => [0, 1, 2].every((k) => q[k as 0]! > s.min[k]! - 2 && q[k as 0]! < s.min[k]! + s.size[k]! + 2)); return l?.length ? { lamps: l } : {}; }
   private async load(spec: TileSpec): Promise<void> {
     this.pending.add(spec.name); const extra = this.extras.get(spec.name);
     try {
-      const [b] = await this.ask({ url: this.url(spec.file), key: spec.hash, packs: [{ spec, rays: true, leafy: "near" }], collide: true, ...(this.manifest.closed ? { closed: true } : { cell: cellOf(spec, this.grid), ends: [this.grid.x0, this.grid.z0, this.grid.x0 + this.grid.nx * this.grid.size, this.grid.z0 + this.grid.nz * this.grid.size] }), ...(extra && { extra }), ...this.lampsIn(spec) });
+      const [b] = await this.ask({ url: this.url(spec.file), key: spec.hash, packs: [{ spec, rays: true, leafy: "near" }], collide: true, ...(this.manifest.closed ? { closed: true } : { cell: cellOf(spec, this.grid), ends: [this.grid.x0, this.grid.z0, this.grid.x0 + this.grid.nx * this.grid.size, this.grid.z0 + this.grid.nz * this.grid.size] }), ...(extra && { extra }), ...this.lampsIn(spec), ...this.huesIn(spec) });
       const group = new THREE.Group(); group.matrixAutoUpdate = false; const interiors: THREE.Mesh[] = []; let triangles = 0;
       for (const p of b!.parts) { triangles += p.index.length / 3; if (isClearGlass(p.mat)) { const m = this.mesh(p, b!.quant, { rays: this.glassMaterial, maps: this.glassMaterial }); this.drawn.delete(m); this.glass.add(m); m.userData.tile = spec.name; continue; } const m = this.mesh(p, b!.quant, isDecal(p.layer) ? this.decal(p.mat) : this.material(p.mat)); if (isDecal(p.layer)) { m.castShadow = false; m.renderOrder = 1; } if (p.layer === "interior") interiors.push(m); group.add(m); }
       const old = this.tiles.get(spec.name); if (old) this.drop(spec.name);

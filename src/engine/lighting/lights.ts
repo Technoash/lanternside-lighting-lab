@@ -3,7 +3,7 @@
 // fires one ray at it, so ten lamps cost what one does.
 import * as THREE from "three";
 import { lampLevel, glowKindOf, litShare, type GlowKind } from "../time/schedule.js";
-import { LAMPS } from "./lamps.js";
+import { LAMPS, HUES, hueOf } from "./lamps.js";
 import { RawTexture } from "../rays/raw.js";
 import type { LampSpec } from "../../town/types.js";
 
@@ -16,7 +16,7 @@ const KIND: Record<GlowKind, { power: number; reach: number; colour: [number, nu
   interior: { power: 8, reach: 13, colour: [1, 0.83, 0.62] }, signal: null, always: { power: 7, reach: 12, colour: [1, 0.9, 0.75] }, ...LAMPS,
 };
 const KINDS: GlowKind[] = ["street", "porch", "sign", "interior", "signal", "always"];
-interface Light { p: THREE.Vector3; n: THREE.Vector3; kind: GlowKind; random: number; k: number }
+interface Light { p: THREE.Vector3; n: THREE.Vector3; kind: GlowKind; random: number; k: number; hue: number }
 export const MAX_DYNAMIC = 12;
 export interface DynamicLight { position: THREE.Vector3; direction: THREE.Vector3; colour: THREE.Color; power: number; cone: number; /** Metres it is worth working out for: 60 unless it says so. */ reach?: number }
 
@@ -33,7 +33,7 @@ export class LightField {
       const kind = glowKindOf(l.c[2]!), spec = KIND[kind]; if (!spec) continue;
       const id = [Math.round(l.at[0]! / 1.2), Math.round(l.at[1]! / 1.2), Math.round(l.at[2]! / 1.2), kind].join();
       const had = seen.get(id); if (had) { had.k = Math.min(1.6, had.k + 0.2); continue; }
-      const light: Light = { p: new THREE.Vector3(...(l.at as [number, number, number])), n: new THREE.Vector3(...(l.n as [number, number, number])).normalize(), kind, /* As fine as a corner of the lamp itself holds it: the shaders look that up, and the lamp must not be on without its light. */ random: Math.round(l.c[0]! * 255) / 255, k: l.k ?? 1 };
+      const light: Light = { p: new THREE.Vector3(...(l.at as [number, number, number])), n: new THREE.Vector3(...(l.n as [number, number, number])).normalize(), kind, /* As fine as a corner of the lamp itself holds it: the shaders look that up, and the lamp must not be on without its light. */ random: Math.round(l.c[0]! * 255) / 255, k: l.k ?? 1, hue: hueOf(l.hue) };
       seen.set(id, light); this.lights.push(light);
     }
     const rows = Math.max(1, Math.ceil((this.lights.length * 3) / LW));
@@ -60,7 +60,7 @@ export class LightField {
     const c = new THREE.Color();
     this.lights.forEach((l, i) => {
       const s = KIND[l.kind]!, on = lampLevel(l.kind, l.random, elevation, hour) * s.power * l.k, o = i * 12;
-      c.setRGB(...s.colour); if (l.kind === "street" && (l.random * 13.7) % 1 < 0.35) c.setRGB(1, 0.55, 0.22);
+      c.setRGB(...(l.hue ? HUES[l.hue - 1]![1] : s.colour)); if (!l.hue && l.kind === "street" && (l.random * 13.7) % 1 < 0.35) c.setRGB(1, 0.55, 0.22);
       this.data.set([l.p.x + l.n.x * 0.08, l.p.y + l.n.y * 0.08, l.p.z + l.n.z * 0.08, s.reach, c.r * on, c.g * on, c.b * on, 0, l.n.x, l.n.y, l.n.z, l.kind === "street" || l.kind === "interior" || l.kind === "always" || l.kind === "down" || l.kind === "work" ? 1 : 0], o);
     });
     this.table.write(0, this.data);

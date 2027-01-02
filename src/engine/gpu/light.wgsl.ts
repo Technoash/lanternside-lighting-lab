@@ -100,7 +100,8 @@ fn worldAt(uv: vec2f, stored: f32) -> vec3f { return F.eye.xyz + rayAt(uv) * vie
 `;
 /** What a lit pane or lamp gives off. Needs \`schedule\`. */
 export const EMISSION_WGSL = LAMPS_WGSL + /* wgsl */ `
-fn glowRadiance(random: f32, kind: f32) -> vec3f {
+fn glowRadiance(random: f32, kind: f32, hue: u32) -> vec3f {
+  let own = hue > 0u && hue <= HUE_COUNT;
   /* A police lamp, as a ray meets it (police/cars.ts). */ if (kind > 0.0098 && kind < 0.0137) { return select(vec3f(9.0, 0.5, 0.27), vec3f(0.6, 2.4, 12.0), random > 0.5); }
   var row = 5; if (kind < 0.2) { row = 0; } else if (kind < 0.4) { row = 1; } else if (kind < 0.6) { row = 2; } else if (kind < 0.8) { row = 3; } else if (kind <= 0.925) { row = 4; }
   if (lampHome(kind)) { row = 7; } else if (lampDay(kind)) { row = 5; }
@@ -108,7 +109,8 @@ fn glowRadiance(random: f32, kind: f32) -> vec3f {
   if (row == 4) { if (random < 0.2) { return vec3f(1.5, 0.12, 0.06); } if (random < 0.4) { return vec3f(0.75, 0.375, 0.03); } if (random < 0.6) { return vec3f(0.03, 0.45, 0.18); } return vec3f(0.3, 0.075, 0.03); }
   var c = vec3f(1.0, 0.84, 0.6); var power = 2.5;
   if (row == 0) { c = select(vec3f(1.0, 0.8, 0.56), vec3f(1.0, 0.55, 0.22), fract(random * 13.7) < 0.35); power = 9.0; } else if (row == 3) { power = 5.0; }
-  let lamp = lampCode(kind); if (lamp >= 0) { return LAMP_GLOWS[lamp] * on; }
+  let lamp = lampCode(kind); if (lamp >= 0) { if (own) { return HUE_COLOURS[hue - 1u] * LAMP_BRIGHT[lamp] * on; } return LAMP_GLOWS[lamp] * on; }
+  if (own) { c = HUE_COLOURS[hue - 1u]; }
   return c * on * power;
 }
 fn paneRadiance(random: f32, occupancy: f32) -> vec3f {
@@ -222,7 +224,7 @@ fn ${any ? "transmitted" : "trace"}(origin: vec3f, dir: vec3f, tmax: f32) -> ${a
   if (!found) { return Hit(tmax, vec3f(0.0), vec3f(0.0), 0u, 0u, false); }
   let M = mat3x3f(instances[bestInst].xyz, instances[bestInst + 1u].xyz, instances[bestInst + 2u].xyz); // rows as columns: the transpose, which is what carries a normal back
   let n = normalize(M * normal); let kind = bestTri.y & 7u;
-  open_ = select(1.0, 0.12, dot(n, dir) > 0.0 && instances[bestInst + 3u].z > 0.0); loose_ = bestInst < MOVING; back_ = dot(n, dir) > 0.0; return Hit(best, select(n, -n, dot(n, dir) > 0.0), unpack565(select(bestTri.x, u32(instances[bestInst + 3u].y), kind == 4u)), kind, bestTri.z, true);`}
+  open_ = select(1.0, 0.12, dot(n, dir) > 0.0 && instances[bestInst + 3u].z > 0.0); loose_ = bestInst < MOVING; back_ = dot(n, dir) > 0.0; return Hit(best, select(n, -n, dot(n, dir) > 0.0), unpack565(select(bestTri.x, u32(instances[bestInst + 3u].y), kind == 4u)), kind, bestTri.z | select(0u, (bestTri.y >> 3u) << 16u, kind == 2u), true);`}
 }`;
 /** Needs \`nodes\`, \`tris\`, \`instances\`. Between marks, so that a card which gets this wrong can be given the plain one instead (gpu/device.ts). */
 export const traceWgsl = (steps = 384): string => /* wgsl */ `//<trace ${steps}>
@@ -304,7 +306,7 @@ fn transmitted(origin: vec3f, dir: vec3f, tmax: f32) -> vec3f { let w = walk(ori
 fn trace(origin: vec3f, dir: vec3f, tmax: f32) -> Hit {
   let w = walk(origin, dir, tmax, false); if (!w.found) { return Hit(tmax, vec3f(0.0), vec3f(0.0), 0u, 0u, false); }
   let A = tris[w.tri]; let B = tris[w.tri + 1u]; let C = tris[w.tri + 2u]; let a = corner(A); let c = cross(corner(B) - a, corner(C) - a); let r0 = instances[w.inst].xyz; let r1 = instances[w.inst + 1u].xyz; let r2 = instances[w.inst + 2u].xyz; var n = normalize(r0 * c.x + r1 * c.y + r2 * c.z); loose_ = w.inst < MOVING; open_ = 1.0; back_ = dot(n, dir) > 0.0; if (back_) { n = -n; if (instances[w.inst + 3u].z > 0.0) { open_ = 0.12; } }
-  let kind = (B.y / 65536u) % 8u; var colour = A.y / 65536u; if (kind == 4u) { colour = u32(instances[w.inst + 3u].y); } return Hit(w.t, n, unpack565(colour), kind, C.y / 65536u, true);
+  let kind = (B.y / 65536u) % 8u; var colour = A.y / 65536u; if (kind == 4u) { colour = u32(instances[w.inst + 3u].y); } return Hit(w.t, n, unpack565(colour), kind, (C.y / 65536u) | select(0u, (B.y / 524288u) << 16u, kind == 2u), true);
 }
 `;
 
@@ -384,7 +386,7 @@ fn pickLamp(P: vec3f, N: vec3f, u: f32) -> Pick {
   return Pick(total > 2e-4, pick * total, L);
 }`;
 export const SHADE_WGSL = /* wgsl */ `
-fn emissionOf(h: Hit) -> vec3f { let a = f32(h.data >> 8u) / 255.0; let b = f32(h.data & 255u) / 255.0; if (h.kind == 2u) { return glowRadiance(a, b); } if (h.kind == 3u) { return paneRadiance(a, b); } ${LIT_RAY} if (h.kind == 0u && h.data > 7u) { return select(vec3f(0.13, 0.19, 0.23) /* a screen is mostly black: this is its average */ * F.craft.x, vec3f(1.0, 0.86, 0.66) * F.craft.y, h.data == 9u); } return vec3f(0.0); }
+fn emissionOf(h: Hit) -> vec3f { let a = f32((h.data >> 8u) & 255u) / 255.0; let b = f32(h.data & 255u) / 255.0; if (h.kind == 2u) { return glowRadiance(a, b, h.data >> 16u); } if (h.kind == 3u) { return paneRadiance(a, b); } ${LIT_RAY} if (h.kind == 0u && h.data > 7u) { return select(vec3f(0.13, 0.19, 0.23) /* a screen is mostly black: this is its average */ * F.craft.x, vec3f(1.0, 0.86, 0.66) * F.craft.y, h.data == 9u); } return vec3f(0.0); }
 /** Inside something: what the light there is no probe is near enough to know (7: a lining or a seat, 8: a screen, 9: a cabin's lamp; craft/build.ts). */
 fn indoors(h: Hit) -> bool { return h.kind == 0u && h.data > 6u; }
 fn keyLight(P: vec3f, N: vec3f, u: vec2f, reach: f32) -> vec3f {

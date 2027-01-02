@@ -39,5 +39,13 @@ export function relight(parts: { mat: string; vertices: Uint8Array }[], q: { min
   const by = new Map<number, Relit[]>(); for (const l of lamps) { const k = by.get(l[3]); if (k) k.push(l); else by.set(l[3], [l]); }
   for (const p of parts) { if (p.mat !== "glow") continue; const u = new Uint16Array(p.vertices.buffer, p.vertices.byteOffset, p.vertices.byteLength >> 1); for (let v = 0; v * 16 < p.vertices.length; v++) { const list = by.get(p.vertices[v * 16 + 10]!); if (!list) continue; const x = q.min[0]! + (u[v * 8]! / 65535) * q.size[0]!, y = q.min[1]! + (u[v * 8 + 1]! / 65535) * q.size[1]!, z = q.min[2]! + (u[v * 8 + 2]! / 65535) * q.size[2]!; let best: Relit | null = null, d = 2.6; for (const l of list) { const e = (l[0] - x) ** 2 + (l[2] - z) ** 2 + 4 * (l[1] - y) ** 2; if (e < d) { d = e; best = l; } } if (best) p.vertices[v * 16 + 8] = best[4]; } }
 }
+/** A lamp's place, its kind as a byte and its hue's number. */ export type Hued = [x: number, y: number, z: number, kind: number, hue: number];
+/** In a tile's loader: every fitting's glow is given the hue of the lamp it is, in its corners' spare fourth byte, and none where no lamp has one. */
+export function paint(parts: { mat: string; vertices: Uint8Array }[], q: { min: number[]; size: number[] }, lamps: readonly Hued[]): void {
+  const by = new Map<number, Hued[]>(); for (const l of lamps) { const k = by.get(l[3]); if (k) k.push(l); else by.set(l[3], [l]); }
+  for (const p of parts) { if (p.mat !== "glow") continue; const u = new Uint16Array(p.vertices.buffer, p.vertices.byteOffset, p.vertices.byteLength >> 1); for (let v = 0; v * 16 < p.vertices.length; v++) { let hue = 0, d = 2.6; const list = by.get(p.vertices[v * 16 + 10]!); if (list) { const x = q.min[0]! + (u[v * 8]! / 65535) * q.size[0]!, y = q.min[1]! + (u[v * 8 + 1]! / 65535) * q.size[1]!, z = q.min[2]! + (u[v * 8 + 2]! / 65535) * q.size[2]!; for (const l of list) { const e = (l[0] - x) ** 2 + (l[2] - z) ** 2 + 4 * (l[1] - y) ** 2; if (e < d) { d = e; hue = l[4]; } } } p.vertices[v * 16 + 11] = hue; } }
+}
+/** The same for a prop, which is one shape wherever it stands. */
+export function repaint(parts: { mat: string; vertices: Uint8Array }[], hue: number): void { for (const p of parts) if (p.mat === "glow") for (let o = 0; o < p.vertices.length; o += 16) p.vertices[o + 11] = hue; }
 /** The same for a prop, whose home lamps all go by one number. */
 export function reprop(parts: { mat: string; vertices: Uint8Array }[], red: number): void { for (const p of parts) if (p.mat === "glow") for (let o = 0; o < p.vertices.length; o += 16) { const k = lampOf(p.vertices[o + 10]! / 255); if (k === "shade" || k === "down") p.vertices[o + 8] = red; } }
