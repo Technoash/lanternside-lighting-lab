@@ -10,6 +10,7 @@
     "test:dev": "node --enable-source-maps --test --test-concurrency=1 \"tests/dev/*.test.mjs\"",
     "test:pace": "node --enable-source-maps --test --test-concurrency=1 \"tests/pace/*.test.mjs\"",
     "test:tracks": "node --experimental-strip-types --test tests/tracks.test.ts",
+    "test:haze": "node --experimental-strip-types --test tests/haze.test.ts",
     "test:surfaces": "node --experimental-strip-types --test tests/surfaces.test.ts",
     "keys": "node --experimental-strip-types scripts/keys-doc.mjs",
     "test:keys": "node --experimental-strip-types scripts/keys-doc.mjs --check && esbuild tests/keys.test.ts --bundle --platform=node --format=esm --packages=external --log-level=error --outfile=node_modules/.cache/keys.test.mjs && node node_modules/.cache/keys.test.mjs",

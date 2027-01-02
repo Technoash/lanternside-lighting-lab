@@ -16,14 +16,16 @@ const die = (n: number): number => { let h = Math.imul(n | 0, 747796405) ^ 0x2f6
 /** From one number a whole step apart to the next, with no corners. */
 const along = (t: number): number => { const i = Math.floor(t); return die(i) + (die(i + 1) - die(i)) * ease(0, 1, t - i); };
 function clear(hour: number): number { let k = 1; while (k < CLEAR.length - 1 && hour > CLEAR[k]![0]) k++; const [a, x] = CLEAR[k - 1]!, [b, y] = CLEAR[k]!; return x + (y - x) * ease(a, b, hour); }
+/** What rain adds: most of it with the first of the rain, but never all at once, so that rain beginning is no step. */
+const wash = (rain: number): number => { const r = Math.min(1, Math.max(0, rain)); return r * (2 - r); };
 /** How misty the morning of a day is, 0 to 1: most hardly, one in a while a good deal. */
-export const mistOf = (day: number): number => 0.15 + 0.85 * die(day * 2 + 901) ** 2;
+export const mistOf = (day: number): number => 0.05 + 0.95 * die(day * 2 + 901) ** 3;
 /** How hazy it is. Runs on without a step from one day into the next. */
 export function hazeAt(day: number, hour: number, w: Weather): number {
   // Mist lies in still air about sunrise and is gone by mid-morning. Wind carries it off, and rain has its own.
-  const mist = 0.4 * mistOf(day) * ease(4.5, 7, hour) * (1 - ease(7.5, 10.5, hour)) * (1 - ease(2, 5, w.wind)) * (1 - 0.7 * w.rain);
+  const mist = 0.35 * mistOf(day) * ease(4.5, 7, hour) * (1 - ease(7.5, 10.5, hour)) * (1 - ease(2, 5, w.wind)) * (1 - 0.7 * w.rain);
   const drifts = 0.05 * (2 * along((day * 24 + hour) / 3) - 1), grey = 0.15 * ease(0.7, 1.3, w.cover);
-  return Math.min(1, Math.max(0.3, clear(hour) + drifts + mist + grey + 0.35 * Math.sqrt(Math.max(0, w.rain))));
+  return Math.min(1, Math.max(0.3, clear(hour) + drifts + mist + grey + 0.35 * wash(w.rain)));
 }
 /** The air as time goes by. */
 export class Haze {
